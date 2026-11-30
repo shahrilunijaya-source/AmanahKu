@@ -62,9 +62,12 @@ use Laravel\Mcp\Server\Attributes\Version;
     save_timesheet_draft then takes work_item_id + percentage (+ optional
     sub_pillar_id/description) per row and derives category and project from the
     card server-side; a card without its effort type set on the board yet is
-    refused with a message pointing there. Cards you did not actually work on
-    still show as suggestions — striking them off is a capture-screen action this
-    server does not expose, so leave them for the human to dismiss in the app.
+    refused with a message pointing there. Every card in `suggested` is a line the
+    timesheet screen prefills for that day. One with `category_id: null` blocks
+    Submit on the screen until it is logged or struck off; one with a category
+    does not block, but still clutters the day. Log a card that was worked with a
+    percentage; strike off one that was not with save_timesheet_draft's `dismiss`
+    (the screen's ×, restorable there).
     timesheet_options is reference/lookup data only now (category and project
     names, for reading a report, or for the timesheet_category_id you pass to
     create_card/update_card when a card needs its effort type set) — it is not
