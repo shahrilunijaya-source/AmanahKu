@@ -10,11 +10,13 @@ use App\Models\Employee;
 use App\Models\Project;
 use App\Models\Timesheet;
 use App\Models\TimesheetCategory;
+use App\Models\TimesheetDay;
 use App\Models\WorkItem;
 use App\Services\FeatureManager;
 use App\Support\ApiCaller;
 use App\Tenancy\CurrentTenant;
 use App\Timesheet\BoardSuggestions;
+use App\Timesheet\DayRules;
 use App\Timesheet\WeekWriter;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Http\Request as HttpRequest;
@@ -68,7 +70,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
  */
 #[Name('save_timesheet_draft')]
 #[IsReadOnly]
-#[Description("Preview saving a change to one or more days of YOUR OWN timesheet week, as a draft. Each row names a board card (work_item_id) — the card's own effort type and project are used, they are not picked here; only when the card has NO effort type set on the board does the row's own category_id fill in for it (timesheet_options lists the ids), landing on the entry without touching the card. Unmentioned days keep whatever is already saved. A mentioned day gets its rows ADDED to whatever is already saved for that day — this tool merges, it never wipes the week or a day. Re-saving the same card on the same day updates that line rather than duplicating it; two different cards on the same day (even the same project) both survive. To deliberately remove a line you did not just send (e.g. correcting a day that was wrongly split across two cards), pass its date in replace_days to fully replace that day instead of merging into it. A card that is not yours is refused; so is a row where neither the card nor the row supplies an effort type. Cards you did not actually work on still show up as suggestions on the timesheet screen — strike them off there, this tool does not touch dismissals. A day pushed over its capacity (100%, or 50% on the first Saturday of the month) is refused. Only works on a draft week (a submitted week is refused). Never submits. Requires timesheets:write. Returns a summary and a confirm_token, with the FULL resulting week shown day by day — nothing is saved until confirm_write is called.")]
+#[Description("Preview saving a change to one or more days of YOUR OWN timesheet week, as a draft. Each row names a board card (work_item_id) — the card's own effort type and project are used, they are not picked here; only when the card has NO effort type set on the board does the row's own category_id fill in for it (timesheet_options lists the ids), landing on the entry without touching the card. Unmentioned days keep whatever is already saved. A mentioned day gets its rows ADDED to whatever is already saved for that day — this tool merges, it never wipes the week or a day. Re-saving the same card on the same day updates that line rather than duplicating it; two different cards on the same day (even the same project) both survive. To deliberately remove a line you did not just send (e.g. correcting a day that was wrongly split across two cards), pass its date in replace_days to fully replace that day instead of merging into it. A card that is not yours is refused; so is a row where neither the card nor the row supplies an effort type. A card the screen prefills that you did not work on that day can be struck off with dismiss (the screen's ×, restorable there) — it matters most for a prefilled card with no category, the kind of empty line that blocks Submit on the screen; entries may be left out when a call only strikes lines off a week that already has a saved timesheet. A day pushed over its capacity (100%, or 50% on the first Saturday of the month) is refused. Only works on a draft week (a submitted week is refused). Never submits. Requires timesheets:write. Returns a summary and a confirm_token, with the FULL resulting week shown day by day — nothing is saved until confirm_write is called.")]
 class SaveTimesheetDraftTool extends Tool
 {
     use PreviewsWrites;
@@ -76,7 +78,7 @@ class SaveTimesheetDraftTool extends Tool
     /** Built at most once per request by categoryMenu(). */
     private ?string $categoryMenu = null;
 
-    public function __construct(private WeekWriter $weekWriter) {}
+    public function __construct(private WeekWriter $weekWriter, private DayRules $dayRules) {}
 
     public function handle(Request $request): Response
     {
@@ -95,7 +97,7 @@ class SaveTimesheetDraftTool extends Tool
 
         $data = $request->validate([
             'week_start' => ['required', 'date'],
-            'entries' => ['required', 'array', 'min:1'],
+            'entries' => ['array', 'required_without:dismiss'],
             'entries.*.entry_date' => ['required', 'date'],
             'entries.*.work_item_id' => ['required', 'integer'],
             // Fallback only — resolveCardEntries() ignores it whenever the card carries
@@ -107,7 +109,12 @@ class SaveTimesheetDraftTool extends Tool
             'entries.*.description' => ['nullable', 'string', 'max:10000'],
             'replace_days' => ['array'],
             'replace_days.*' => ['date'],
+            'dismiss' => ['array'],
+            'dismiss.*.entry_date' => ['required', 'date_format:Y-m-d'],
+            'dismiss.*.work_item_id' => ['required', 'integer'],
         ]);
+        $data['entries'] ??= [];
+        $data['dismiss'] ??= [];
 
         $weekStart = Carbon::parse($data['week_start']);
         if (! $weekStart->isMonday()) {
@@ -132,6 +139,13 @@ class SaveTimesheetDraftTool extends Tool
         }
         $entries = $resolved['entries'];
 
+        // Striking lines off a week nothing is saved for would create an empty sheet,
+        // and a sheet's creation day starts the backdate window (DayRules::windowApplies)
+        // — a model tidying several unfilled past weeks would freeze every one of them.
+        if ($existing === null && $data['entries'] === [] && $data['dismiss'] !== []) {
+            return Response::error("Nothing is saved for the week of {$weekStart->toDateString()} yet — send that week's entries in the same call as dismiss.");
+        }
+
         // Refused before anything else runs — a day pushed over capacity is not
         // a "resulting week that happens to look wrong", it is a request that
         // must not be previewed as if it were fine.
@@ -151,6 +165,12 @@ class SaveTimesheetDraftTool extends Tool
         $existingKeys = array_flip($existingKeys);
 
         $merged = $this->weekWriter->mergePartialIntoExisting($employee, $weekStart, $entries, $replaceDays);
+
+        $struck = $this->guarded(fn () => ['days' => $this->resolveDismissals($data['dismiss'], $employee, $weekStart->toDateString(), $existing, $merged)]);
+        if (isset($struck['error'])) {
+            return Response::error($struck['error']);
+        }
+        $struckOff = $struck['days'];
 
         // resolveWeek() is the exact same pipeline save() runs (locked-day filtering,
         // the in-week date check, normalisation, the locked-row merge), so the preview
@@ -174,16 +194,22 @@ class SaveTimesheetDraftTool extends Tool
             // have changed on the board in between.
             'partial_entries' => $data['entries'],
             'replace_days' => $replaceDays,
+            // Raw too, and re-resolved at confirm for the same reason as the rows.
+            'dismiss' => $data['dismiss'],
         ];
+
+        $struckCount = array_sum(array_map('count', $struckOff));
 
         return $this->preview(
             $httpRequest,
             $payload,
-            'Save '.$weekStart->toDateString().' as a draft — resulting week has '.count($resulting).' '.(count($resulting) === 1 ? 'entry' : 'entries').' across '.count($this->byDate($resulting)).' day(s).',
+            'Save '.$weekStart->toDateString().' as a draft — resulting week has '.count($resulting).' '.(count($resulting) === 1 ? 'entry' : 'entries').' across '.count($this->byDate($resulting)).' day(s).'
+                .($struckCount > 0 ? ' Strikes off '.$struckCount.' prefilled '.($struckCount === 1 ? 'line' : 'lines').' on the timesheet screen (restorable there).' : ''),
             [
                 'week_start' => $weekStart->toDateString(),
                 'resulting_week' => $this->renderByDate($resulting, $tid, $existingKeys),
                 'dropped' => $this->renderDropped($result['dropped'], $tid),
+                'struck_off' => array_map('array_values', $struckOff),
             ],
         );
     }
@@ -199,6 +225,11 @@ class SaveTimesheetDraftTool extends Tool
             abort_unless($employee->id === $payload['employee_id'], 403, 'You can only save your own timesheet.');
 
             $weekStart = $payload['week_start'];
+
+            // The week can be submitted while the token sits; preview's refusal must hold here too.
+            $timesheet = Timesheet::where('employee_id', $employee->id)->forWeek($weekStart)->first();
+            abort_if($timesheet !== null && $timesheet->status !== 'draft', 422, 'This week has already been submitted and cannot be edited.');
+
             $entries = $this->resolveCardEntries($payload['partial_entries'], $employee);
             $replaceDays = $payload['replace_days'] ?? [];
 
@@ -210,12 +241,26 @@ class SaveTimesheetDraftTool extends Tool
 
             $merged = $this->weekWriter->mergePartialIntoExisting($employee, $weekStart, $entries, $replaceDays);
 
+            // Merged onto what is struck off NOW, not at preview: the browser may have
+            // struck off or restored a line while the token sat. Null leaves the column
+            // alone when this call strikes nothing off — see WeekWriter::save().
+            $struckOff = $this->resolveDismissals($payload['dismiss'] ?? [], $employee, $weekStart, $timesheet, $merged);
+            $dismissed = null;
+            if ($struckOff !== []) {
+                $dismissed = $timesheet->dismissed_suggestions ?? [];
+                foreach ($struckOff as $iso => $cards) {
+                    $dismissed[$iso] = array_values(array_unique([...($dismissed[$iso] ?? []), ...array_keys($cards)]));
+                }
+                ksort($dismissed);
+            }
+
             $result = $this->weekWriter->save(
                 $employee,
                 $weekStart,
                 $merged,
                 $payload['week_label'],
                 false,
+                $dismissed,
             );
 
             AuditLog::record('Saved timesheet draft'.$this->keySuffix($httpRequest), $weekStart.' · '.count($result['entries']).' entries');
@@ -379,6 +424,83 @@ class SaveTimesheetDraftTool extends Tool
         return $out;
     }
 
+    /**
+     * The prefilled lines this call strikes off — the capture screen's × — as
+     * date => [card id => title]. A struck-off card is kept off the grid and so off
+     * the cost report, which makes it a claim like a logged row: refused for a card
+     * the caller neither owns nor participates in (BoardSuggestions' membership rule).
+     * Refused too on any day the screen's × is not offered — outside the week, not a
+     * working day, not yet happened, or frozen the way WeekWriter::save() freezes it
+     * (submitted/approved, or past the backdate window without an unlock): the
+     * browser's next save keeps editable days' dismissals only and would quietly undo
+     * it. And refused for a card logged that day: on the screen × deletes that line,
+     * so a card both logged and struck off is a state the screen cannot show.
+     * Refused rather than silently dropped the way TimesheetController::cleanDismissed()
+     * does, since a model needs to be told.
+     *
+     * @param  array<int, array{entry_date:string, work_item_id:int|string}>  $rows
+     * @param  array<int, array<string, mixed>>  $merged  the week's rows after this call's merge
+     * @return array<string, array<int, string>>
+     */
+    private function resolveDismissals(array $rows, Employee $employee, string $weekStart, ?Timesheet $timesheet, array $merged): array
+    {
+        if ($rows === []) {
+            return [];
+        }
+
+        $start = Carbon::parse($weekStart)->startOfDay();
+        $today = Carbon::now()->startOfDay();
+        $workingDays = array_flip($this->dayRules->weekWorkingDays($start));
+        $windowApplies = $this->dayRules->windowApplies($timesheet, $today);
+        $earliestEditable = $this->dayRules->earliestEditable($today);
+        $days = $timesheet === null ? collect() : $timesheet->days()->get()->keyBy(fn (TimesheetDay $d) => $d->entry_date->toDateString());
+
+        $logged = [];
+        foreach ($merged as $row) {
+            if (! empty($row['work_item_id'])) {
+                $logged[Carbon::parse($row['entry_date'])->toDateString()][(int) $row['work_item_id']] = true;
+            }
+        }
+
+        $titles = WorkItem::query()
+            ->whereIn('id', collect($rows)->pluck('work_item_id')->map(fn ($id) => (int) $id)->unique())
+            ->where(fn ($q) => $q->where('employee_id', $employee->id)
+                ->orWhereHas('participants', fn ($p) => $p->where('employees.id', $employee->id)))
+            ->pluck('title', 'id');
+
+        $problems = [];
+        $out = [];
+        foreach ($rows as $row) {
+            $id = (int) $row['work_item_id'];
+            $date = Carbon::parse($row['entry_date'])->startOfDay();
+
+            $iso = $date->toDateString();
+            $day = $days->get($iso);
+
+            if (! $titles->has($id)) {
+                $problems[] = "Card id {$id} is not yours to strike off.";
+            } elseif (! isset($workingDays[$iso]) || $date->gt($today)) {
+                $problems[] = "{$iso} is not a working day of the week of {$start->toDateString()} that has happened yet.";
+            } elseif ($day !== null && $day->isLockedForStaff()) {
+                $problems[] = $date->format('D, j M').' is submitted and locked — ask your manager to return it for correction.';
+            } elseif ($windowApplies && $date->lt($earliestEditable) && ($day === null || $day->unlocked_at === null)) {
+                $problems[] = $date->format('D, j M').' is more than '.((int) config('manday.edit_window_working_days', 3)).' working days back — ask your manager to unlock it.';
+            } elseif (isset($logged[$iso][$id])) {
+                $problems[] = "'{$titles[$id]}' is logged on {$iso} — drop or replace that line instead of striking it off.";
+            } else {
+                $out[$iso][$id] = $titles[$id];
+            }
+        }
+
+        if ($problems !== []) {
+            throw ValidationException::withMessages(['dismiss' => array_values(array_unique($problems))]);
+        }
+
+        ksort($out);
+
+        return $out;
+    }
+
     /** @return array<string, array<int, array<string, mixed>>> */
     private function byDate(array $entries): array
     {
@@ -477,8 +599,12 @@ class SaveTimesheetDraftTool extends Tool
                 'sub_pillar_id' => $schema->integer(),
                 'percentage' => $schema->number(),
                 'description' => $schema->string(),
-            ]))->description('The changed day(s) only. Each row names a board card (work_item_id) — its category and project are read off the card, not supplied here; category_id is a fallback used ONLY when the card has no effort type set on the board (timesheet_options lists the ids), and is ignored whenever the card carries its own. Any day not mentioned here keeps whatever is already saved for that day. A day that IS mentioned gets these rows ADDED to what is already saved for it — re-sending the same card on the same day updates that line, a different card is kept alongside it.')->required(),
+            ]))->description('The changed day(s) only. Each row names a board card (work_item_id) — its category and project are read off the card, not supplied here; category_id is a fallback used ONLY when the card has no effort type set on the board (timesheet_options lists the ids), and is ignored whenever the card carries its own. Any day not mentioned here keeps whatever is already saved for that day. A day that IS mentioned gets these rows ADDED to what is already saved for it — re-sending the same card on the same day updates that line, a different card is kept alongside it. May be left out when the call only strikes lines off with dismiss, on a week that already has a saved timesheet.'),
             'replace_days' => $schema->array()->items($schema->string())->description('Dates (YYYY-MM-DD, must also appear in entries) whose stored rows should be fully REPLACED rather than merged into — the only way to remove a line this call did not itself send, e.g. correcting a day that was wrongly split across two cards.'),
+            'dismiss' => $schema->array()->items($schema->object([
+                'entry_date' => $schema->string(),
+                'work_item_id' => $schema->integer(),
+            ]))->description('Prefilled lines to strike off: a card timesheet_week lists in `suggested` for a day you did not work on it. The same as × on the timesheet screen, and restorable there. Added to whatever is already struck off. Only your own cards, never a card logged that day, and only days the screen still lets you edit (a working day of this week that has happened, not submitted, not past the backdate window).'),
         ];
     }
 }
