@@ -21,6 +21,7 @@ use App\Models\Scopes\ParentOnly;
 use App\Models\Tenant;
 use App\Models\Timesheet;
 use App\Models\TimesheetCategory;
+use App\Models\TimesheetDay;
 use App\Models\TimesheetEntry;
 use App\Models\TotSession;
 use App\Models\User;
@@ -1006,6 +1007,214 @@ class AmanahkuWriteToolsTest extends TestCase
         ], $headers);
 
         $this->assertTrue($this->toolIsError($response));
+    }
+
+    // --- save_timesheet_draft: striking off prefilled lines ------------------
+
+    /** A draft week for staffEmpA, optionally logging $loggedMonday at 100% on Monday. */
+    private function draftWeek(array $dismissed = [], ?WorkItem $loggedMonday = null): Timesheet
+    {
+        app(CurrentTenant::class)->set($this->tenantA);
+        $timesheet = Timesheet::create([
+            'tenant_id' => $this->tenantA->id, 'employee_id' => $this->staffEmpA->id,
+            'week_start' => self::WEEK, 'status' => 'draft',
+            'dismissed_suggestions' => $dismissed ?: null,
+        ]);
+        if ($loggedMonday !== null) {
+            TimesheetEntry::create([
+                'tenant_id' => $this->tenantA->id, 'timesheet_id' => $timesheet->id,
+                'entry_date' => self::WEEK, 'work_item_id' => $loggedMonday->id,
+                'category_id' => $this->categoryA->id, 'project_id' => $this->projectA->id,
+                'percentage' => 100, 'hours' => 8,
+            ]);
+        }
+        app(CurrentTenant::class)->set(null);
+
+        return $timesheet;
+    }
+
+    /**
+     * A prefilled card nobody worked on is struck off over MCP the way the screen's ×
+     * does it: into dismissed_suggestions, ADDED to what is already struck off — both
+     * before the preview and by the browser while the token sat — with no entries
+     * needed alongside. Nothing is written until confirm.
+     */
+    public function test_dismiss_strikes_cards_off_on_top_of_earlier_dismissals(): void
+    {
+        $struckEarlier = $this->card();
+        $struckInBrowser = $this->card();
+        $unworked = $this->card();
+        $tuesday = date('Y-m-d', strtotime(self::WEEK.' +1 day'));
+        $timesheet = $this->draftWeek([self::WEEK => [$struckEarlier->id]], loggedMonday: $this->card());
+
+        $headers = $this->bearer($this->staffA, $this->tenantA, ['timesheets:write']);
+
+        $preview = $this->callTool(SaveTimesheetDraftTool::class, [
+            'week_start' => self::WEEK,
+            'dismiss' => [
+                ['entry_date' => self::WEEK, 'work_item_id' => $unworked->id],
+                ['entry_date' => $tuesday, 'work_item_id' => $unworked->id],
+            ],
+        ], $headers);
+
+        $this->assertFalse($this->toolIsError($preview), (string) $preview->json('result.content.0.text'));
+        $data = $this->toolData($preview);
+        $this->assertSame([$unworked->title], $data['changes']['struck_off'][self::WEEK]);
+        $this->assertSame([$unworked->title], $data['changes']['struck_off'][$tuesday]);
+        $this->assertStringContainsString('Strikes off 2 prefilled lines', $data['summary']);
+
+        app(CurrentTenant::class)->set($this->tenantA);
+        $this->assertSame([self::WEEK => [$struckEarlier->id]], $timesheet->fresh()->dismissed_suggestions);
+        $timesheet->update(['dismissed_suggestions' => [self::WEEK => [$struckEarlier->id], $tuesday => [$struckInBrowser->id]]]);
+        app(CurrentTenant::class)->set(null);
+
+        $confirm = $this->confirm($data['confirm_token'], $headers);
+        $this->assertFalse($this->toolIsError($confirm), (string) $confirm->json('result.content.0.text'));
+
+        app(CurrentTenant::class)->set($this->tenantA);
+        $timesheet->refresh();
+        $this->assertSame([
+            self::WEEK => [$struckEarlier->id, $unworked->id],
+            $tuesday => [$struckInBrowser->id, $unworked->id],
+        ], $timesheet->dismissed_suggestions);
+        $this->assertSame(1, $timesheet->entries()->whereNull('source')->count());
+        $this->assertSame('draft', $timesheet->status);
+        app(CurrentTenant::class)->set(null);
+    }
+
+    /**
+     * Striking a card off hides it from the cost report, so it is a claim like any
+     * logged row, and only where the screen's × is offered. Every bad row is named in
+     * one refusal: someone else's card, a submitted day, a card logged that day, a day
+     * not happened yet, a non-working day, a day outside the week. A dismiss-only call
+     * on a week with nothing saved is refused before any of that, since it would open
+     * an empty sheet and start its backdate window.
+     */
+    public function test_dismiss_refuses_cards_and_days_the_screen_would_not_let_you_strike(): void
+    {
+        $othersCard = $this->card(employee: $this->otherEmpA);
+        $ownCard = $this->card();
+        $loggedCard = $this->card();
+        $headers = $this->bearer($this->staffA, $this->tenantA, ['timesheets:write']);
+
+        $noSheet = $this->callTool(SaveTimesheetDraftTool::class, [
+            'week_start' => self::WEEK,
+            'dismiss' => [['entry_date' => self::WEEK, 'work_item_id' => $ownCard->id]],
+        ], $headers);
+        $this->assertTrue($this->toolIsError($noSheet));
+        $this->assertStringContainsString('Nothing is saved', (string) $noSheet->json('result.content.0.text'));
+
+        $nothing = $this->callTool(SaveTimesheetDraftTool::class, ['week_start' => self::WEEK, 'entries' => []], $headers);
+        $this->assertTrue($this->toolIsError($nothing));
+
+        $timesheet = $this->draftWeek(loggedMonday: $loggedCard);
+        app(CurrentTenant::class)->set($this->tenantA);
+        TimesheetDay::create([
+            'tenant_id' => $this->tenantA->id, 'timesheet_id' => $timesheet->id,
+            'entry_date' => self::WEEK, 'status' => 'submitted', 'submitted_at' => now(),
+        ]);
+        app(CurrentTenant::class)->set(null);
+
+        $tuesday = date('Y-m-d', strtotime(self::WEEK.' +1 day'));
+        $thursday = date('Y-m-d', strtotime(self::WEEK.' +3 day'));
+        $sunday = date('Y-m-d', strtotime(self::WEEK.' +6 day'));
+        $nextMonday = date('Y-m-d', strtotime(self::WEEK.' +7 day'));
+
+        $response = $this->callTool(SaveTimesheetDraftTool::class, [
+            'week_start' => self::WEEK,
+            'entries' => [['entry_date' => $tuesday, 'work_item_id' => $loggedCard->id, 'percentage' => 50]],
+            'dismiss' => [
+                ['entry_date' => $tuesday, 'work_item_id' => $othersCard->id],
+                ['entry_date' => self::WEEK, 'work_item_id' => $ownCard->id],
+                ['entry_date' => $tuesday, 'work_item_id' => $loggedCard->id],
+                ['entry_date' => $thursday, 'work_item_id' => $ownCard->id],
+                ['entry_date' => $sunday, 'work_item_id' => $ownCard->id],
+                ['entry_date' => $nextMonday, 'work_item_id' => $ownCard->id],
+            ],
+        ], $headers);
+
+        $this->assertTrue($this->toolIsError($response));
+        $message = (string) $response->json('result.content.0.text');
+        $this->assertStringContainsString("Card id {$othersCard->id} is not yours", $message);
+        $this->assertStringContainsString('submitted and locked', $message);
+        $this->assertStringContainsString("is logged on {$tuesday}", $message);
+        $this->assertStringContainsString($thursday, $message);
+        $this->assertStringContainsString($sunday, $message);
+        $this->assertStringContainsString($nextMonday, $message);
+
+        app(CurrentTenant::class)->set($this->tenantA);
+        $this->assertNull($timesheet->fresh()->dismissed_suggestions);
+        app(CurrentTenant::class)->set(null);
+    }
+
+    /**
+     * Rows and strike-offs in one call: the day gets its percentage and the prefilled
+     * line beside it goes, in a single confirm — on a week with nothing saved yet too.
+     */
+    public function test_entries_and_dismiss_apply_together_in_one_confirm(): void
+    {
+        $worked = $this->card();
+        $unworked = $this->card();
+        $headers = $this->bearer($this->staffA, $this->tenantA, ['timesheets:write']);
+
+        $preview = $this->callTool(SaveTimesheetDraftTool::class, [
+            'week_start' => self::WEEK,
+            'entries' => [['entry_date' => self::WEEK, 'work_item_id' => $worked->id, 'percentage' => 100]],
+            'dismiss' => [['entry_date' => self::WEEK, 'work_item_id' => $unworked->id]],
+        ], $headers);
+
+        $this->assertFalse($this->toolIsError($preview), (string) $preview->json('result.content.0.text'));
+        $confirm = $this->confirm($this->toolData($preview)['confirm_token'], $headers);
+        $this->assertFalse($this->toolIsError($confirm), (string) $confirm->json('result.content.0.text'));
+
+        app(CurrentTenant::class)->set($this->tenantA);
+        $timesheet = Timesheet::where('employee_id', $this->staffEmpA->id)->firstOrFail();
+        $this->assertSame([self::WEEK => [$unworked->id]], $timesheet->dismissed_suggestions);
+        $this->assertEquals(100.0, (float) $timesheet->entries()->where('work_item_id', $worked->id)->value('percentage'));
+        app(CurrentTenant::class)->set(null);
+    }
+
+    /** A call that strikes nothing off leaves what the browser struck off alone. */
+    public function test_an_entries_only_save_leaves_struck_off_lines_alone(): void
+    {
+        $struck = $this->card();
+        $timesheet = $this->draftWeek([self::WEEK => [$struck->id]]);
+        $headers = $this->bearer($this->staffA, $this->tenantA, ['timesheets:write']);
+
+        $preview = $this->callTool(SaveTimesheetDraftTool::class, [
+            'week_start' => self::WEEK,
+            'entries' => [['entry_date' => self::WEEK, 'work_item_id' => $this->card()->id, 'percentage' => 100]],
+        ], $headers);
+        $confirm = $this->confirm($this->toolData($preview)['confirm_token'], $headers);
+        $this->assertFalse($this->toolIsError($confirm), (string) $confirm->json('result.content.0.text'));
+
+        app(CurrentTenant::class)->set($this->tenantA);
+        $this->assertSame([self::WEEK => [$struck->id]], $timesheet->fresh()->dismissed_suggestions);
+        app(CurrentTenant::class)->set(null);
+    }
+
+    /** A week submitted while the token sat is refused at confirm, and nothing is written. */
+    public function test_confirm_refuses_a_week_submitted_after_the_preview(): void
+    {
+        $timesheet = $this->draftWeek();
+        $headers = $this->bearer($this->staffA, $this->tenantA, ['timesheets:write']);
+
+        $preview = $this->callTool(SaveTimesheetDraftTool::class, [
+            'week_start' => self::WEEK,
+            'dismiss' => [['entry_date' => self::WEEK, 'work_item_id' => $this->card()->id]],
+        ], $headers);
+        $this->assertFalse($this->toolIsError($preview), (string) $preview->json('result.content.0.text'));
+
+        app(CurrentTenant::class)->set($this->tenantA);
+        $timesheet->update(['status' => 'submitted']);
+        app(CurrentTenant::class)->set(null);
+
+        $confirm = $this->confirm($this->toolData($preview)['confirm_token'], $headers);
+        $this->assertTrue($this->toolIsError($confirm));
+
+        app(CurrentTenant::class)->set($this->tenantA);
+        $this->assertNull($timesheet->fresh()->dismissed_suggestions);
+        app(CurrentTenant::class)->set(null);
     }
 
     /**
