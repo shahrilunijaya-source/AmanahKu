@@ -158,7 +158,7 @@ footer{border-top:1px solid var(--hairline);margin-top:64px;padding:26px 0 0;fon
         </div>
         <div class="cap">
           <h3 x-data x-text="$store.ui.lang==='en' ? 'Board cards' : 'Kad board'">Board cards</h3>
-          <p x-data x-text="$store.ui.lang==='en' ? 'Work items on the board — title, status, priority, due date, who it\'s assigned to.' : 'Item kerja pada board — tajuk, status, keutamaan, tarikh akhir, siapa yang ditugaskan.'">Work items on the board — title, status, priority, due date, who it's assigned to.</p>
+          <p x-data x-text="$store.ui.lang==='en' ? 'Work items on the board — title, status, priority, due date, who it\'s assigned to and who else is on it.' : 'Item kerja pada board — tajuk, status, keutamaan, tarikh akhir, siapa yang ditugaskan dan siapa lagi dalam kad itu.'">Work items on the board — title, status, priority, due date, who it's assigned to and who else is on it.</p>
         </div>
         <div class="cap">
           <h3 x-data x-text="$store.ui.lang==='en' ? 'TOT sessions' : 'Sesi TOT'">TOT sessions</h3>
