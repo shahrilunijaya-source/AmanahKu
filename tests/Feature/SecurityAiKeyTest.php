@@ -66,19 +66,19 @@ class SecurityAiKeyTest extends TestCase
         $this->assertCount(0, $this->tokensFor($this->user));
     }
 
-    public function test_generates_a_key_with_exactly_the_three_read_abilities_and_tenant(): void
+    public function test_generates_a_key_with_exactly_the_read_abilities_and_tenant(): void
     {
         $response = $this->actingInTenant()->post('/app/security/ai-key/generate', ['password' => 'password']);
 
         $response->assertRedirect();
         $token = $this->tokensFor($this->user)->first();
         $this->assertNotNull($token);
-        $this->assertSame(['timesheets:read', 'board:read', 'tot:read'], $token->abilities);
+        $this->assertSame(['timesheets:read', 'board:read', 'tot:read', 'leave:read'], $token->abilities);
         $this->assertSame($this->tenant->id, $token->tenant_id);
         $this->assertSame('claude-code', $token->name);
     }
 
-    public function test_ticking_allow_writes_mints_all_six_abilities(): void
+    public function test_ticking_allow_writes_mints_the_read_and_write_abilities(): void
     {
         $response = $this->actingInTenant()->post('/app/security/ai-key/generate', ['password' => 'password', 'allow_writes' => '1']);
 
@@ -86,7 +86,7 @@ class SecurityAiKeyTest extends TestCase
         $token = $this->tokensFor($this->user)->first();
         $this->assertNotNull($token);
         $this->assertSame(
-            ['timesheets:read', 'board:read', 'tot:read', 'board:write', 'timesheets:write', 'tot:write', 'invites:write'],
+            ['timesheets:read', 'board:read', 'tot:read', 'leave:read', 'board:write', 'timesheets:write', 'tot:write', 'invites:write'],
             $token->abilities,
         );
     }
@@ -100,7 +100,7 @@ class SecurityAiKeyTest extends TestCase
 
         $tokens = $this->tokensFor($this->user);
         $this->assertCount(1, $tokens);
-        $this->assertSame(['timesheets:read', 'board:read', 'tot:read'], $tokens->first()->abilities);
+        $this->assertSame(['timesheets:read', 'board:read', 'tot:read', 'leave:read'], $tokens->first()->abilities);
     }
 
     public function test_generating_again_leaves_exactly_one_key(): void

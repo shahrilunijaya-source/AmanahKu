@@ -479,6 +479,12 @@ These seven scopes are minted the same way as the ones above
 (`php artisan api:token ... --ability=timesheets:read`) but have no
 corresponding `/api/v1` route — they exist only for the MCP tools.
 
+`leave:read`, the scope of `GET /leave-requests` above, is also checked by the
+MCP `leave_calendar` tool. It reads the same leave rows, narrowed the same way
+(own leave, or the whole tenant for management and HR), plus the tenant's public
+holidays and work week, and answers one row per day: working day or not,
+capacity, holiday name, leave type, portion and status. Never the leave reason.
+
 The `:write` scopes are separate from their matching `:read` scope, so
 a key can browse a tenant's board, timesheets and TOT sessions without ever
 being able to change any of it. Every write tool behind them is two-step (with one exception, below): a
@@ -488,8 +494,9 @@ preview tool validates and authorizes the change and returns a short-lived
 expected to show the preview to a person and wait for approval in between.
 The self-service AI key screen (Account & security) mints the `:write`
 scopes only when its "allow this key to make changes" box is ticked;
-unticked (the default) mints the three `:read` scopes only, same as before
-this flow existed.
+unticked (the default) mints the four read scopes only: the three `:read`
+scopes above plus `leave:read`. A key minted before `leave:read` joined that
+set lacks it; generating the key again on that screen adds it.
 
 Every tool shares one route (`POST /mcp/amanahku`, `throttle:60,1`), since
 the MCP protocol carries the tool name inside the request body rather than
