@@ -97,7 +97,11 @@ use Laravel\Mcp\Server\Attributes\Version;
     assignee; the preview says so plainly. create_card, assign_task and update_card
     all name card participants the same way — `participants: ["Nabil"]` — and
     confirming also emails anyone newly added. Put people on a card when creating
-    or assigning it; do not leave them out and hope to add them later. create_external_tot_event posts onto the Events
+    or assigning it; do not leave them out and hope to add them later.
+    work-items-tool lists each card's current participants by name. update_card's
+    participants replaces that whole list, so start from it and add or remove
+    names; sending only the new name takes everyone else off the card.
+    create_external_tot_event posts onto the Events
     screen (External TOT is no longer a screen of its own) and always requires a
     host, since the host is what marks an event External rather than internal. It
     never tags anyone, on any run, so it never sends a "you're required to
