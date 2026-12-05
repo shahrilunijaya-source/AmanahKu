@@ -457,6 +457,23 @@ class AmanahkuServerTest extends TestCase
         $this->assertSame($shared->id, $row['id']);
     }
 
+    public function test_work_items_tool_lists_each_cards_active_participants_by_name(): void
+    {
+        app(CurrentTenant::class)->set($this->tenantA);
+        $team = WorkItem::create(['tenant_id' => $this->tenantA->id, 'employee_id' => $this->staffEmpA->id, 'title' => 'Team card', 'status' => 'prog', 'due_at' => '2026-08-07']);
+        $gone = Employee::create(['tenant_id' => $this->tenantA->id, 'name' => 'Gone Gina', 'status' => 'active', 'workload' => 'green', 'archived_at' => now()]);
+        $team->participants()->attach([$this->otherEmpA->id, $this->hrEmpA->id, $gone->id]);
+        WorkItem::create(['tenant_id' => $this->tenantA->id, 'employee_id' => $this->staffEmpA->id, 'title' => 'Solo card', 'status' => 'todo', 'due_at' => '2026-08-07']);
+        app(CurrentTenant::class)->set(null);
+
+        $response = $this->callTool(WorkItemsTool::class, [], $this->bearer($this->staffA, $this->tenantA, ['board:read']));
+        $rows = collect($this->toolData($response)['work_items'])->keyBy('title');
+
+        // Sorted by name, archived staff left out: the same people update_card would keep.
+        $this->assertSame([$this->hrEmpA->name, $this->otherEmpA->name], $rows['Team card']['participants']);
+        $this->assertSame([], $rows['Solo card']['participants']);
+    }
+
     public function test_work_items_tool_is_tenant_isolated(): void
     {
         app(CurrentTenant::class)->set($this->tenantA);
