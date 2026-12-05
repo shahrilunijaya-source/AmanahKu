@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Tests\Feature\Mcp;
 
 use App\Mcp\Tools\LeaveCalendarTool;
+use App\Models\ApiClient;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\PublicHoliday;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Models\WorkDayRule;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
@@ -92,7 +94,11 @@ class LeaveCalendarToolTest extends TestCase
     /** @param list<string> $abilities */
     private function callTool(User $user, array $arguments, array $abilities = ['*']): TestResponse
     {
-        $token = $user->mintApiToken($this->tenant, 'test', $abilities);
+        return $this->callWithToken($user->mintApiToken($this->tenant, 'test', $abilities)->plainTextToken, $arguments);
+    }
+
+    private function callWithToken(string $plainTextToken, array $arguments): TestResponse
+    {
         Auth::forgetGuards();
 
         return $this->postJson('/mcp/amanahku', [
@@ -100,7 +106,7 @@ class LeaveCalendarToolTest extends TestCase
             'id' => 1,
             'method' => 'tools/call',
             'params' => ['name' => app(LeaveCalendarTool::class)->name(), 'arguments' => $arguments],
-        ], ['Authorization' => 'Bearer '.$token->plainTextToken]);
+        ], ['Authorization' => 'Bearer '.$plainTextToken]);
     }
 
     private function week(): array
@@ -269,6 +275,56 @@ class LeaveCalendarToolTest extends TestCase
         $this->assertStringContainsString('No employee profile', $this->errorText($this->callTool($nobody, $this->week())));
         $this->assertStringContainsString('employee', $this->errorText($this->callTool($hrWithoutProfile, $this->week())));
         $this->assertSame('Staff Sam', json_decode($this->callTool($hrWithoutProfile, $this->week() + ['employee' => 'Staff Sam'])->json('result.content.0.text'), true)['employee']);
+    }
+
+    public function test_dates_with_a_time_or_offset_are_refused(): void
+    {
+        $this->leave($this->staffEmp, $this->annual, '2026-12-02', '2026-12-02', 'approved');
+
+        foreach (['2026-11-30T00:00:00Z', '2026-11-30 00:00', 'next monday'] as $from) {
+            $this->errorText($this->callTool($this->staff, ['from' => $from, 'to' => '2026-12-06']));
+        }
+    }
+
+    public function test_two_approved_half_days_on_one_date_leave_nothing_to_log(): void
+    {
+        $this->leave($this->staffEmp, $this->annual, '2026-12-02', '2026-12-02', 'approved', 'am');
+        $this->leave($this->staffEmp, $this->medical, '2026-12-02', '2026-12-02', 'approved', 'pm');
+
+        $day = $this->days($this->callTool($this->staff, $this->week()))['2026-12-02'];
+
+        $this->assertSame(['am', 'pm'], array_column($day['leave'], 'portion'));
+        $this->assertSame(0, $day['work_percent']);
+    }
+
+    public function test_a_special_work_day_rule_sets_the_capacity(): void
+    {
+        WorkDayRule::factory()->create(['tenant_id' => $this->tenant->id, 'weekday' => 6, 'weeks' => [1], 'counts' => WorkDayRule::FULL]);
+        WorkDayRule::factory()->create(['tenant_id' => $this->tenant->id, 'weekday' => 7, 'weeks' => [1], 'counts' => WorkDayRule::HALF]);
+
+        $days = $this->days($this->callTool($this->staff, $this->week()));
+
+        $this->assertSame([true, 100], [$days['2026-12-05']['working_day'], $days['2026-12-05']['capacity']]);
+        $this->assertSame([true, 50], [$days['2026-12-06']['working_day'], $days['2026-12-06']['capacity']]);
+    }
+
+    public function test_an_app_key_must_name_someone_and_may_name_anyone(): void
+    {
+        $this->leave($this->staffEmp, $this->annual, '2026-12-01', '2026-12-01', 'approved');
+        $plain = ApiClient::create(['tenant_id' => $this->tenant->id, 'name' => 'Track'])->mintKey(['leave:read'])->plainTextToken;
+
+        $this->assertStringContainsString('Name whose calendar', $this->errorText($this->callWithToken($plain, $this->week())));
+        $this->assertSame('Annual Leave', $this->days($this->callWithToken($plain, $this->week() + ['employee' => 'Staff Sam']))['2026-12-01']['leave'][0]['type']);
+    }
+
+    public function test_narrowed_exactly_like_timesheet_week_management_names_anyone_a_director_does_not(): void
+    {
+        $management = $this->userWithRole('management', 'Mona Manan');
+        $director = $this->userWithRole('director', 'Dina Daud');
+
+        $this->assertSame('Staff Sam', json_decode($this->callTool($management, $this->week() + ['employee' => 'Staff Sam'])->json('result.content.0.text'), true)['employee']);
+        $this->assertStringContainsString('Only management or HR', $this->errorText($this->callTool($director, $this->week() + ['employee' => 'Staff Sam'])));
+        $this->assertSame('Dina Daud', json_decode($this->callTool($director, $this->week())->json('result.content.0.text'), true)['employee']);
     }
 
     public function test_the_range_is_capped_at_62_days_and_must_run_forwards(): void

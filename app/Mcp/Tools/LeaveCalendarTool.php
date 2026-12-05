@@ -29,8 +29,10 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
  *
  * The day rules are LockedDays' (where the timesheet screen's Public Holiday and On Leave
  * rows come from): leave only lands on a working day, a holiday outranks leave, and a
- * half-day leave takes half the day unless the day is itself a half day. Leave reasons,
- * attachments and approver notes are never selected, so they cannot leak.
+ * half-day leave takes half the day unless the day is itself a half day. One difference:
+ * when two approved requests cover the same date (a morning and an afternoon), both count
+ * here, where LockedDays takes only the first. Leave reasons, attachments and approver
+ * notes are never selected, so they cannot leak.
  */
 #[Name('leave_calendar')]
 #[IsReadOnly]
@@ -50,8 +52,10 @@ class LeaveCalendarTool extends Tool
         }
 
         $data = $request->validate([
-            'from' => ['required', 'date'],
-            'to' => ['required', 'date', 'after_or_equal:from'],
+            // Plain dates only: a time or offset ("…T00:00:00Z") would put $day in another
+            // timezone than the leave dates and silently match no leave at all.
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
             'employee' => ['nullable', 'string', 'max:80'],
             'employee_id' => ['nullable', 'integer'],
             'include_pending' => ['sometimes', 'boolean'],
