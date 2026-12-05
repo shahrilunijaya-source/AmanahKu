@@ -46,6 +46,8 @@ class McpDocsPageTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Ask Claude about your AmanahKu account', escape: false);
+        $response->assertSee('Leave days');
+        $response->assertSee('Never the reason given for it.');
     }
 
     public function test_it_links_to_account_and_security(): void
