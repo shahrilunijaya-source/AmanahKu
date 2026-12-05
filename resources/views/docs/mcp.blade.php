@@ -147,9 +147,9 @@ footer{border-top:1px solid var(--hairline);margin-top:64px;padding:26px 0 0;fon
     <section id="see">
       <h2 x-data x-text="$store.ui.lang==='en' ? 'What it can see' : 'Apa yang boleh dilihat'">What it can see</h2>
       <p class="sub" x-data x-text="$store.ui.lang==='en'
-              ? 'Three things, and one rule that never changes.'
-              : 'Tiga perkara, dan satu peraturan yang tidak pernah berubah.'">
-        Three things, and one rule that never changes.
+              ? 'Four things, and one rule that never changes.'
+              : 'Empat perkara, dan satu peraturan yang tidak pernah berubah.'">
+        Four things, and one rule that never changes.
       </p>
       <div class="caps">
         <div class="cap">
@@ -164,11 +164,15 @@ footer{border-top:1px solid var(--hairline);margin-top:64px;padding:26px 0 0;fon
           <h3 x-data x-text="$store.ui.lang==='en' ? 'TOT sessions' : 'Sesi TOT'">TOT sessions</h3>
           <p x-data x-text="$store.ui.lang==='en' ? 'Transfer of Training sessions — date, topic, presenter, who attended.' : 'Sesi Transfer of Training — tarikh, topik, penyampai, siapa yang hadir.'">Transfer of Training sessions — date, topic, presenter, who attended.</p>
         </div>
+        <div class="cap">
+          <h3 x-data x-text="$store.ui.lang==='en' ? 'Leave days' : 'Hari cuti'">Leave days</h3>
+          <p x-data x-text="$store.ui.lang==='en' ? 'Working days, public holidays and leave, day by day: the leave type, whether it is a half day, and whether it is approved yet. Never the reason given for it.' : 'Hari bekerja, cuti umum dan cuti, hari demi hari: jenis cuti, sama ada separuh hari, dan sama ada sudah diluluskan. Sebab cuti tidak pernah ditunjukkan.'">Working days, public holidays and leave, day by day: the leave type, whether it is a half day, and whether it is approved yet. Never the reason given for it.</p>
+        </div>
       </div>
       <p class="sub" style="margin-top:16px;" x-data x-text="$store.ui.lang==='en'
-              ? 'It only ever sees what you can already see in the app when you\'re signed in as yourself. An ordinary staff member sees their own timesheet and their own or unassigned cards. HR and management see the whole company, exactly as they do on screen. TOT sessions are company-wide for everyone, in the app and here.'
-              : 'Ia hanya melihat apa yang anda sendiri boleh lihat dalam app apabila anda log masuk sebagai diri anda. Kakitangan biasa melihat lembaran masa sendiri dan kad sendiri atau yang belum ditugaskan. HR dan pengurusan melihat seluruh syarikat, sama seperti pada skrin. Sesi TOT adalah untuk seluruh syarikat bagi semua orang, dalam app dan di sini.'">
-        It only ever sees what you can already see in the app when you're signed in as yourself. An ordinary staff member sees their own timesheet and their own or unassigned cards. HR and management see the whole company, exactly as they do on screen. TOT sessions are company-wide for everyone, in the app and here.
+              ? 'It only ever sees what you can already see in the app when you\'re signed in as yourself. An ordinary staff member sees their own timesheet, their own leave and their own or unassigned cards. HR and management see the whole company, exactly as they do on screen. TOT sessions are company-wide for everyone, in the app and here.'
+              : 'Ia hanya melihat apa yang anda sendiri boleh lihat dalam app apabila anda log masuk sebagai diri anda. Kakitangan biasa melihat lembaran masa sendiri, cuti sendiri dan kad sendiri atau yang belum ditugaskan. HR dan pengurusan melihat seluruh syarikat, sama seperti pada skrin. Sesi TOT adalah untuk seluruh syarikat bagi semua orang, dalam app dan di sini.'">
+        It only ever sees what you can already see in the app when you're signed in as yourself. An ordinary staff member sees their own timesheet, their own leave and their own or unassigned cards. HR and management see the whole company, exactly as they do on screen. TOT sessions are company-wide for everyone, in the app and here.
       </p>
     </section>
 
