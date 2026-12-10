@@ -30,7 +30,7 @@ class LeaveBalance extends Model
      */
     public function effectiveEntitlement(): float
     {
-        return (float) ($this->entitlement ?? $this->leaveType?->entitlement ?? 0);
+        return (float) ($this->entitlement ?? $this->leaveType->entitlement ?? 0);
     }
 
     /** True when HR gave this person a total different from the type's default. */
