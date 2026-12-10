@@ -831,6 +831,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/app/payroll/summary/{year}', [PayrollExportController::class, 'summary'])->whereNumber('year')->name('payroll.export.summary');
         Route::get('/app/payroll/runs/{run}/statutory-file/{key}', [PayrollExportController::class, 'statutoryFile'])
             ->where('key', '[a-z0-9\-]+')->name('payroll.export.statutory-file');
+        // Payroll → Form's monthly table as Excel or PDF, for checking and filing on paper (not the agency upload).
+        Route::get('/app/payroll/runs/{run}/form-listing/{key}/{format}', [PayrollExportController::class, 'formListing'])
+            ->where('key', '[a-z0-9\-]+')->whereIn('format', ['xlsx', 'pdf'])->name('payroll.export.form-listing');
         Route::get('/app/payroll/zakat/{period}', [PayrollExportController::class, 'zakat'])
             ->where('period', '\d{4}-(0[1-9]|1[0-2])')->name('payroll.export.zakat');
         // PCB 2(II) statement for a CP22A — HR/management only, audited (carries NRIC).
