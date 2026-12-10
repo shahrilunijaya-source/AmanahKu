@@ -14,11 +14,16 @@ use App\Services\Payroll\BankFile\BankFileRegistry;
 use App\Services\Payroll\HrdCorpLevy;
 use App\Services\Payroll\Statutory\MergedPayslips;
 use App\Services\Payroll\Statutory\StatutoryFileRegistry;
+use App\Services\Payroll\Statutory\StatutoryMonth;
 use App\Services\Payroll\Statutory\ZakatMonth;
 use App\Support\Csv;
 use App\Support\StatutoryOptions;
+use App\Support\Xlsx;
 use App\Tenancy\CurrentTenant;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PayrollExportController extends Controller
@@ -268,6 +273,51 @@ class PayrollExportController extends Controller
         return response()->streamDownload(function () use ($body) {
             echo $body;
         }, $file->filename($run, $tenant), ['Content-Type' => $file->contentType()]);
+    }
+
+    /**
+     * Payroll → Form's monthly table (EPF Borang A, PERKESO Borang 8A, HRDF) as an Excel
+     * sheet or a PDF, row for row what the screen shows. A listing for checking and keeping
+     * on file, not the agency upload, so unlike statutoryFile() it never marks the filing
+     * "file ready". Carries NRICs, so audited.
+     */
+    public function formListing(Request $request, PayrollRun $run, string $key, string $format): Response
+    {
+        $this->authorize($request, $run);
+        $file = StatutoryFileRegistry::find($key) ?? abort(404);
+        $tenant = app(CurrentTenant::class)->get();
+        abort_if($tenant === null, 403);
+
+        $data = StatutoryMonth::for($tenant, $run->period, $file);
+        abort_if($data['rows'] === [], 404);
+        $month = CarbonImmutable::createFromFormat('!Y-m', $run->period);
+        $refLabel = $file->refLabel();
+        $name = str($file->label())->before(' (')->slug().'-'.$run->period;
+
+        abort_if($format === 'xlsx' && ! Xlsx::available(), 503, 'Excel export needs the PHP zip extension on this server.');
+
+        AuditLog::record('Exported form listing', $month->format('F Y').' · '.$file->label().' · '.strtoupper($format).' · '.count($data['rows']).' employees · includes NRIC');
+
+        if ($format === 'pdf') {
+            return Pdf::loadView('pdf.form-listing', [
+                'tenant' => $tenant, 'file' => $file, 'month' => $month, 'refLabel' => $refLabel,
+                'rows' => $data['rows'], 'totals' => $data['totals'],
+            ])->setPaper('a4', 'landscape')->download($name.'.pdf');
+        }
+
+        $columns = array_keys($file->columns());
+        $refCell = fn (array $r) => $refLabel === null ? [] : [(string) $r['ref']];
+        $rows = array_map(fn (array $r, int $i) => [$i + 1, $r['name'], $r['ic'], ...$refCell($r), ...array_map(fn ($k) => $r['amounts'][$k], $columns)], $data['rows'], array_keys($data['rows']));
+        $rows[] = [null, 'Total', null, ...($refLabel === null ? [] : [null]), ...array_map(fn ($k) => $data['totals'][$k], $columns)];
+
+        $path = Xlsx::write(
+            $file->label(),
+            ['#', 'Employee', 'IC no.', ...($refLabel === null ? [] : [$refLabel]), ...array_column($file->columns(), 0)],
+            $rows,
+            [count($rows) - 1],
+        );
+
+        return response()->download($path, $name.'.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
     }
 
     /**

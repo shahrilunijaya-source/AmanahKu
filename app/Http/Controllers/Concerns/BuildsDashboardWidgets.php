@@ -939,7 +939,7 @@ trait BuildsDashboardWidgets
                     // so its entitlement is 0 by design — there is no total (yearly or
                     // granted) for "taken" to be measured against, and the row falls back
                     // to its balance alone below.
-                    $entitlement = (float) ($type->entitlement ?? 0);
+                    $entitlement = $b->effectiveEntitlement();
                 }
 
                 $used = max(0.0, $entitlement - $balance);

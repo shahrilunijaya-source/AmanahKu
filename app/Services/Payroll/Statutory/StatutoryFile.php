@@ -45,6 +45,12 @@ abstract class StatutoryFile
         return $column !== null && blank($tenant->{$column}) ? "Set your {$name} in Company Settings." : null;
     }
 
+    /** Heading for each row's agency number on the Form screen and its exports, or null to leave it out. */
+    public function refLabel(): ?string
+    {
+        return ['kwsp-form-a' => 'EPF no.', 'perkeso-8a' => 'SOCSO no.'][$this->key()] ?? null;
+    }
+
     /** PERKESO wages exclude the annual bonus, so its file leaves bonus runs out (spec F10). */
     public function includesBonusRuns(): bool
     {
