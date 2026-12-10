@@ -11,7 +11,7 @@ class LeaveBalance extends Model
 
     protected function casts(): array
     {
-        return ['balance' => 'float', 'last_accrued_on' => 'date'];
+        return ['balance' => 'float', 'entitlement' => 'float', 'last_accrued_on' => 'date'];
     }
 
     public function employee(): BelongsTo
@@ -22,5 +22,20 @@ class LeaveBalance extends Model
     public function leaveType(): BelongsTo
     {
         return $this->belongsTo(LeaveType::class);
+    }
+
+    /**
+     * This person's yearly total for the type: their own override when HR set one,
+     * otherwise the leave type's default. Every "X / Y" on screen reads this.
+     */
+    public function effectiveEntitlement(): float
+    {
+        return (float) ($this->entitlement ?? $this->leaveType?->entitlement ?? 0);
+    }
+
+    /** True when HR gave this person a total different from the type's default. */
+    public function hasCustomEntitlement(): bool
+    {
+        return $this->entitlement !== null;
     }
 }

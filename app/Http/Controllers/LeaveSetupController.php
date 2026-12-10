@@ -45,10 +45,18 @@ class LeaveSetupController extends Controller
             $e->id => $e->leaveBalances->keyBy('leave_type_id')->map(fn ($b) => (float) $b->balance),
         ]);
 
+        // Per-person totals HR set by hand: [employee_id][leave_type_id] => days. A missing
+        // key means the person follows the leave type's default.
+        $entitlementMatrix = $staff->mapWithKeys(fn (Employee $e) => [
+            $e->id => $e->leaveBalances->whereNotNull('entitlement')
+                ->keyBy('leave_type_id')->map(fn ($b) => (float) $b->entitlement),
+        ]);
+
         return [
             'leaveTypes' => $types,
             'setupStaff' => $staff,
             'balanceMatrix' => $matrix,
+            'entitlementMatrix' => $entitlementMatrix,
             'holidays' => PublicHoliday::orderBy('date')->get(),
             // Recent quota grants for the Replacement tab, so HR can see what it has
             // already handed out before granting more. Capped: this is a running log,
@@ -76,6 +84,9 @@ class LeaveSetupController extends Controller
             'applies' => ['array'],
             'applies.*' => ['array'],
             'applies.*.*' => ['nullable', 'boolean'],
+            'entitlements' => ['array'],
+            'entitlements.*' => ['array'],
+            'entitlements.*.*' => ['nullable', 'numeric', 'min:0', 'max:9999'],
         ]);
 
         // Whitelist writable ids from the tenant's own data (both models are tenant-scoped).
@@ -86,10 +97,11 @@ class LeaveSetupController extends Controller
         // is allotted, it is salary not paid for a day not worked, so it carries no quota
         // and is open to everyone — see the 2026_09_01 unpaid-carries-no-quota migration.
         $staffIds = Employee::active()->pluck('id')->flip();
-        $typeIds = LeaveType::whereNull('deducts_from_leave_type_id')
+        $types = LeaveType::whereNull('deducts_from_leave_type_id')
             ->where('is_hr_granted_only', false)
             ->where('is_unpaid', false)
-            ->pluck('id')->flip();
+            ->get()->keyBy('id');
+        $typeIds = $types->map(fn () => true);
 
         $updated = 0;
         $removed = 0;
@@ -101,7 +113,7 @@ class LeaveSetupController extends Controller
         // absent key means the cell was not on the page and nothing is touched.
         $applies = $validated['applies'] ?? [];
 
-        DB::transaction(function () use ($validated, $applies, $staffIds, $typeIds, &$updated, &$removed) {
+        DB::transaction(function () use ($validated, $applies, $staffIds, $typeIds, $types, &$updated, &$removed) {
             foreach ($applies as $employeeId => $byType) {
                 if (! is_array($byType) || ! $staffIds->has((int) $employeeId)) {
                     continue;
@@ -154,6 +166,38 @@ class LeaveSetupController extends Controller
                         ['balance' => (float) $value, 'last_accrued_on' => now()->startOfDay()],
                     );
                     $updated++;
+                }
+            }
+
+            // A person's own yearly total. Blank, or the same as the type's default, is
+            // stored as NULL so the person keeps following the default if HR changes it
+            // later. Only an existing row (or one the loop above just opened) takes one:
+            // a total on a type the person is not offered would mean nothing.
+            foreach ($validated['entitlements'] ?? [] as $employeeId => $byType) {
+                if (! is_array($byType) || ! $staffIds->has((int) $employeeId)) {
+                    continue;
+                }
+
+                foreach ($byType as $typeId => $value) {
+                    if (! $typeIds->has((int) $typeId) || ! (bool) ($applies[$employeeId][$typeId] ?? true)) {
+                        continue;
+                    }
+
+                    $row = LeaveBalance::where('employee_id', (int) $employeeId)
+                        ->where('leave_type_id', (int) $typeId)->first();
+                    if ($row === null) {
+                        continue;
+                    }
+
+                    $custom = ($value === null || $value === '') ? null : (float) $value;
+                    if ($custom !== null && abs($custom - (float) $types[(int) $typeId]->entitlement) < 0.001) {
+                        $custom = null;
+                    }
+
+                    if ($row->entitlement !== $custom) {
+                        $row->update(['entitlement' => $custom]);
+                        $updated++;
+                    }
                 }
             }
         });
