@@ -216,7 +216,7 @@
 
         {{-- Stat row --}}
         <div style="display:flex;gap:16px;flex-wrap:wrap;">
-            <div class="uj-card" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Annual leave' : 'Cuti tahunan'">Annual leave</span></div><div class="uj-stat-value" style="font-size:22px;">{{ $p->annualLeaveBalance() }} <span style="font-size:12px;color:var(--muted);font-weight:400;"><span x-text="$store.ui.lang==='en' ? 'days' : 'hari'">days</span></span></div></div>
+            <div class="uj-card" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Annual leave' : 'Cuti tahunan'">Annual leave</span></div>@php $annualRow = $p->annualLeaveRow(); $trimDays = fn (float $d) => rtrim(rtrim(number_format($d, 1), '0'), '.'); @endphp<div class="uj-stat-value" style="font-size:22px;">{{ $trimDays($p->annualLeaveBalance()) }}@if ($annualRow && $annualRow->effectiveEntitlement() > 0)<span style="font-size:13px;color:var(--muted);font-weight:400;"> / {{ $trimDays($annualRow->effectiveEntitlement()) }}</span>@endif <span style="font-size:12px;color:var(--muted);font-weight:400;"><span x-text="$store.ui.lang==='en' ? 'days' : 'hari'">days</span></span></div></div>
             @if ($kpiGate ?? false)
             <div class="uj-card" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'KPI · H1' : 'KPI · H1'">KPI · H1</span></div><div class="uj-stat-value" style="font-size:22px;color:var(--success);">{{ $p->kpi_pct }}%</div></div>
             @endif
@@ -487,7 +487,7 @@
                                 {{-- A granted type (Replacement) has no yearly entitlement to count
                                      against — its quota is whatever HR granted — so it shows a bare
                                      balance rather than a "/ 0" denominator. --}}
-                                <div style="font-size:16px;color:var(--ink);font-weight:600;font-family:var(--font-mono);">{{ rtrim(rtrim(number_format((float) $b->balance, 1), '0'), '.') }}@if (! $b->leaveType?->is_hr_granted_only) <span style="font-size:11px;color:var(--muted);font-weight:400;">/ {{ rtrim(rtrim(number_format((float) ($b->leaveType?->entitlement ?? 0), 1), '0'), '.') }}</span>@endif</div>
+                                <div style="font-size:16px;color:var(--ink);font-weight:600;font-family:var(--font-mono);">{{ rtrim(rtrim(number_format((float) $b->balance, 1), '0'), '.') }}@if (! $b->leaveType?->is_hr_granted_only && $b->effectiveEntitlement() > 0) <span style="font-size:11px;color:var(--muted);font-weight:400;">/ {{ rtrim(rtrim(number_format((float) $b->effectiveEntitlement(), 1), '0'), '.') }}</span>@endif</div>
                             </div>
                         @empty
                             <div style="padding:24px 4px;text-align:center;font-size:13px;color:var(--muted);width:100%;" x-text="$store.ui.lang==='en' ? 'No leave balances set up.' : 'Tiada baki cuti ditetapkan.'">No leave balances set up.</div>

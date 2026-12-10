@@ -430,6 +430,30 @@ class PayrollPdfTest extends TestCase
         $this->assertStringNotContainsString('Emergency', $html);
     }
 
+    /**
+     * The headline pair used to be picked by the exact names "Annual" and "Medical", so a
+     * company with "Annual Leave" / "Medical Leave" got whichever two rows came first.
+     */
+    public function test_leave_table_finds_annual_and_medical_by_their_longer_names(): void
+    {
+        $annual = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Annual Leave', 'entitlement' => 16]);
+        $emergency = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Emergency', 'entitlement' => 0, 'deducts_from_leave_type_id' => $annual->id]);
+        foreach (['Compassionate' => 2, 'Marriage' => 2, 'Medical Leave' => 14] as $name => $days) {
+            $type = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => $name, 'entitlement' => $days]);
+            $this->emp->leaveBalances()->create(['leave_type_id' => $type->id, 'balance' => $days]);
+        }
+        $this->emp->leaveBalances()->create(['leave_type_id' => $emergency->id, 'balance' => 5]);
+        $this->emp->leaveBalances()->create(['leave_type_id' => $annual->id, 'balance' => 9]);
+        $payslip = $this->payslipFor($this->emp);
+
+        $html = view('pdf.payslip', ['payslips' => collect([app(PayslipPdfData::class)->build($payslip->fresh(['lines']))])])->render();
+
+        $this->assertStringContainsString('Annual Leave', $html);
+        $this->assertStringContainsString('Medical Leave', $html);
+        $this->assertStringNotContainsString('Compassionate', $html);
+        $this->assertStringNotContainsString('Emergency', $html);
+    }
+
     /** The employee record is the salary source; a stale structure basic never wins. */
     public function test_monthly_rate_reads_the_employee_salary_first(): void
     {

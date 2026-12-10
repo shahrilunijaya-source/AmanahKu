@@ -288,4 +288,110 @@ class LeaveSetupTest extends TestCase
             'leave_type_id' => $foreignType->id,
         ]);
     }
+
+    public function test_hr_can_give_one_person_their_own_yearly_total(): void
+    {
+        LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 9]);
+
+        $this->asHr()->post('/app/leave-setup', [
+            'entitlements' => [$this->staff->id => [$this->annual->id => 14]],
+        ])->assertRedirect();
+
+        $row = LeaveBalance::where('leave_type_id', $this->annual->id)->first();
+        $this->assertEqualsWithDelta(14.0, $row->entitlement, 0.001);
+        $this->assertEqualsWithDelta(14.0, $row->effectiveEntitlement(), 0.001);
+        $this->assertTrue($row->hasCustomEntitlement());
+        // Only the total was posted, so the balance is left exactly as it was.
+        $this->assertEqualsWithDelta(9.0, $row->balance, 0.001);
+    }
+
+    public function test_a_total_equal_to_the_default_or_blank_follows_the_type_again(): void
+    {
+        $row = LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 9, 'entitlement' => 14]);
+
+        // Same as the type's default (18): stored as "follow the default".
+        $this->asHr()->post('/app/leave-setup', ['entitlements' => [$this->staff->id => [$this->annual->id => 18]]]);
+        $this->assertNull($row->fresh()->entitlement);
+
+        $row->update(['entitlement' => 14]);
+        $this->asHr()->post('/app/leave-setup', ['entitlements' => [$this->staff->id => [$this->annual->id => '']]]);
+        $this->assertNull($row->fresh()->entitlement);
+
+        // And with no override the person tracks the type, even after HR changes it.
+        $this->annual->update(['entitlement' => 20]);
+        $this->assertEqualsWithDelta(20.0, $row->fresh()->effectiveEntitlement(), 0.001);
+    }
+
+    public function test_a_total_is_never_set_on_a_type_the_person_is_not_offered(): void
+    {
+        // No balance row = not offered. A total on its own must not open one.
+        $this->asHr()->post('/app/leave-setup', ['entitlements' => [$this->staff->id => [$this->annual->id => 14]]]);
+        $this->assertDatabaseMissing('leave_balances', ['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id]);
+
+        // Unticked in the same post: the row goes and the total goes with it.
+        LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 9]);
+        $this->asHr()->post('/app/leave-setup', [
+            'applies' => [$this->staff->id => [$this->annual->id => 0]],
+            'entitlements' => [$this->staff->id => [$this->annual->id => 14]],
+        ]);
+        $this->assertDatabaseMissing('leave_balances', ['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id]);
+    }
+
+    public function test_a_negative_total_is_rejected(): void
+    {
+        LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 9]);
+
+        $this->asHr()->post('/app/leave-setup', ['entitlements' => [$this->staff->id => [$this->annual->id => -1]]])
+            ->assertSessionHasErrors('entitlements.'.$this->staff->id.'.'.$this->annual->id);
+    }
+
+    public function test_the_grid_and_profile_show_days_left_out_of_the_persons_own_total(): void
+    {
+        LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 9, 'entitlement' => 14]);
+
+        $html = $this->asHr()->get('/app/leave-setup')->assertOk()->getContent();
+        // The total input posts only once edited, so an untouched cell sends nothing.
+        $this->assertStringContainsString('name="entitlements['.$this->staff->id.']['.$this->annual->id.']" value="" disabled', $html);
+        $this->assertStringContainsString('\u0022ent\u0022:14', $html);
+
+        $this->asHr()->get('/app/profile?emp='.$this->staff->id)->assertOk()
+            ->assertSeeInOrder(['Annual leave', '9', '/ 14']);
+    }
+
+    public function test_the_annual_card_finds_a_type_named_annual_leave(): void
+    {
+        // The headline card used to match the exact name "Annual", so a company whose
+        // type is "Annual Leave" always saw 0 on everyone's profile.
+        $this->annual->update(['name' => 'Annual Leave']);
+        LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 7.5]);
+
+        $this->assertEqualsWithDelta(7.5, $this->staff->fresh()->annualLeaveBalance(), 0.001);
+    }
+
+    public function test_the_annual_card_prefers_the_type_emergency_draws_from(): void
+    {
+        $this->annual->update(['name' => 'Cuti Tahunan']);
+        LeaveType::create([
+            'tenant_id' => $this->tenant->id, 'name' => 'Emergency', 'entitlement' => 0,
+            'deducts_from_leave_type_id' => $this->annual->id,
+        ]);
+        LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 11]);
+
+        $this->assertEqualsWithDelta(11.0, $this->staff->fresh()->annualLeaveBalance(), 0.001);
+    }
+
+    public function test_the_leave_screen_and_dashboard_count_against_the_persons_own_total(): void
+    {
+        LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 9, 'entitlement' => 12]);
+        $session = ['current_tenant' => $this->tenant->id];
+
+        // Apply form: "9 of 12 left", not the type's default 18.
+        $leave = $this->actingAs($this->employee)->withSession($session)->get('/app/leave')->assertOk()->getContent();
+        $this->assertStringContainsString('of 12 left', $leave);
+        $this->assertStringNotContainsString('of 18 left', $leave);
+
+        // Dashboard leave card: balance over the person's own total.
+        $this->actingAs($this->employee)->withSession($session)->get('/app/dash')->assertOk()
+            ->assertSee('<small>/12</small>', false);
+    }
 }
