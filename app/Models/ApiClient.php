@@ -43,9 +43,9 @@ class ApiClient extends Model implements AuthenticatableContract
      * that read this API has a reason to see anyone's pay, and a checkbox that should
      * never be ticked is better removed than labelled.
      *
-     * `timesheets:read`, `board:read` and `tot:read` are also what the MCP server
-     * (App\Mcp\Servers\AmanahkuServer and its tools) checks for reads — same
-     * catalogue, same super-admin screen, one more caller.
+     * `timesheets:read`, `board:read`, `tot:read` and `leave:read` are also what the
+     * MCP server (App\Mcp\Servers\AmanahkuServer and its tools) checks for reads —
+     * same catalogue, same super-admin screen, one more caller.
      *
      * `board:write`, `timesheets:write` and `tot:write` gate the MCP server's write
      * tools (App\Mcp\Tools\{CreateCard,UpdateCard,...}Tool and ConfirmWriteTool) —

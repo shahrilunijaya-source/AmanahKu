@@ -505,7 +505,7 @@ class LeaveApprovalRoutingTest extends TestCase
         LeaveBalance::updateOrCreate(['employee_id' => $report->id, 'leave_type_id' => $this->type->id], ['balance' => 8]);
         $req = LeaveRequest::create([
             'tenant_id' => $this->tenant->id, 'employee_id' => $report->id,
-            'leave_type_id' => $this->type->id, 'date_from' => '2026-12-01', 'date_to' => '2026-12-02',
+            'leave_type_id' => $this->type->id, 'date_from' => now()->addMonth()->toDateString(), 'date_to' => now()->addMonth()->addDay()->toDateString(),
             'days' => 2, 'status' => 'approved', 'verified_by_id' => $manager->id,
         ]);
 
@@ -523,24 +523,26 @@ class LeaveApprovalRoutingTest extends TestCase
         $mgmt = $this->member('management', 'Director');
         $report = $this->member('employee', 'Reportee', $manager->id);
         LeaveBalance::updateOrCreate(['employee_id' => $report->id, 'leave_type_id' => $this->type->id], ['balance' => 10]);
+        $monday = now()->addWeeks(2)->startOfWeek();
+        $wednesday = $monday->copy()->addDays(2)->toDateString();
         Timesheet::create([
             'tenant_id' => $this->tenant->id, 'employee_id' => $report->id,
-            'week_start' => '2026-12-14', 'status' => 'draft', 'total_hours' => 0,
+            'week_start' => $monday->toDateString(), 'status' => 'draft', 'total_hours' => 0,
         ]);
         $leave = LeaveRequest::create([
             'tenant_id' => $this->tenant->id, 'employee_id' => $report->id,
-            'leave_type_id' => $this->type->id, 'date_from' => '2026-12-16', 'date_to' => '2026-12-16',
+            'leave_type_id' => $this->type->id, 'date_from' => $wednesday, 'date_to' => $wednesday,
             'days' => 1, 'status' => 'verified', 'verified_by_id' => $manager->id,
         ]);
 
         // Approve through the real route (as TimesheetTest does), which reconciles the
         // draft week and seeds the "On Leave" row.
         $this->actingAsEmployee($mgmt)->post("/app/leave/{$leave->id}/approve")->assertRedirect();
-        $this->assertSame('leave', TimesheetEntry::whereDate('entry_date', '2026-12-16')->first()?->source);
+        $this->assertSame('leave', TimesheetEntry::whereDate('entry_date', $wednesday)->first()?->source);
 
         $this->actingAsEmployee($report)->post("/app/leave/{$leave->id}/cancel")->assertRedirect();
 
-        $this->assertNull(TimesheetEntry::whereDate('entry_date', '2026-12-16')->first());
+        $this->assertNull(TimesheetEntry::whereDate('entry_date', $wednesday)->first());
         $this->assertEqualsWithDelta(10.0, (float) LeaveBalance::where('employee_id', $report->id)->where('leave_type_id', $this->type->id)->value('balance'), 0.001);
     }
 
@@ -550,7 +552,7 @@ class LeaveApprovalRoutingTest extends TestCase
         $report = $this->member('employee', 'Reportee', $manager->id);
         $req = LeaveRequest::create([
             'tenant_id' => $this->tenant->id, 'employee_id' => $report->id,
-            'leave_type_id' => $this->type->id, 'date_from' => '2026-12-01', 'date_to' => '2026-12-02',
+            'leave_type_id' => $this->type->id, 'date_from' => now()->addMonth()->toDateString(), 'date_to' => now()->addMonth()->addDay()->toDateString(),
             'days' => 2, 'status' => 'approved', 'verified_by_id' => $manager->id, 'paid_at' => now(),
         ]);
 
@@ -565,7 +567,7 @@ class LeaveApprovalRoutingTest extends TestCase
         $this->request($report, 'approved', $manager->id); // default dates are in the past
         LeaveRequest::create([
             'tenant_id' => $this->tenant->id, 'employee_id' => $report->id,
-            'leave_type_id' => $this->type->id, 'date_from' => '2026-12-01', 'date_to' => '2026-12-02',
+            'leave_type_id' => $this->type->id, 'date_from' => now()->addMonth()->toDateString(), 'date_to' => now()->addMonth()->addDay()->toDateString(),
             'days' => 2, 'status' => 'approved', 'verified_by_id' => $manager->id,
         ]);
 
