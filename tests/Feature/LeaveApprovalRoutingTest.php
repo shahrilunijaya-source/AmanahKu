@@ -38,6 +38,9 @@ class LeaveApprovalRoutingTest extends TestCase
     {
         parent::setUp();
 
+        // The leave dates below are fixed, so "past" and "future" must not depend on the real date.
+        $this->travelTo('2026-08-28 10:00:00');
+
         $this->tenant = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC']);
         $this->type = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Annual', 'entitlement' => 18]);
     }
