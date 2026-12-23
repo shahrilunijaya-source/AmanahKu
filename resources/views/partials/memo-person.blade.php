@@ -1,0 +1,2 @@
+{{-- One line on HR's yellow slip. Params: $person, $read (MemoRead|null), $memo --}}
+<div class="uj-mm-who"><i aria-hidden="true">@if ($read)<svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>@endif</i>{{ $person->display_name }}@if ($read)<span class="uj-mm-num">@include('partials.memo-date', ['date' => $memo->needs_stamp ? $read->stamped_at : $read->created_at, 'format' => 'D MMM, HH:mm'])</span>@endif</div>

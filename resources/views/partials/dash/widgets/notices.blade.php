@@ -1,6 +1,10 @@
 <div class="uj-dw-body">
     @forelse ($w['rows'] ?? [] as $r)
-        @if (($r['kind'] ?? null) === 'plot_twist')
+        @if (($r['kind'] ?? null) === 'memo')
+            <div class="uj-memo-peek" data-memo-peek>
+                @include('partials.memo-card', ['memo' => $r['memo'], 'waiting' => true])
+            </div>
+        @elseif (($r['kind'] ?? null) === 'plot_twist')
             <div class="uj-dw-notice" data-plot-twist="{{ $r['poll_id'] }}">
                 <span class="when">Fri<br>3 PM</span>
                 <span class="txt">

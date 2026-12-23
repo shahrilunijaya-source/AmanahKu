@@ -15,6 +15,7 @@ use App\Http\Requests\UpdateDashboardPrefsRequest;
 use App\Models\AuditLog;
 use App\Models\CompanyEvent;
 use App\Models\Employee;
+use App\Models\Memo;
 use App\Models\Tenant;
 use App\Models\Timesheet;
 use App\Services\FeatureManager;
@@ -309,6 +310,50 @@ class AppController extends Controller
         ];
 
         return $this->wrapScreen($request, 'events', $role, $persona, $employee, $tenant, $page, $data, 'screens.event-show');
+    }
+
+    /** One memo, open on the desk. Opening it is what marks a plain memo as read. */
+    public function memoShow(Request $request, Memo $memo): ViewContract
+    {
+        $data = app(MemoController::class)->show($request, $memo, $request->attributes->get('employee'));
+
+        return $this->memoPage($request, $memo->title, $memo->title, $data, 'screens.memo-show');
+    }
+
+    public function memoCreate(Request $request): ViewContract
+    {
+        $data = app(MemoController::class)->form($request, null, $request->attributes->get('employee'));
+
+        return $this->memoPage($request, 'Write a memo', 'Tulis memo', $data, 'screens.memo-form');
+    }
+
+    public function memoEdit(Request $request, Memo $memo): ViewContract
+    {
+        $data = app(MemoController::class)->form($request, $memo, $request->attributes->get('employee'));
+
+        return $this->memoPage($request, 'Edit memo', 'Sunting memo', $data, 'screens.memo-form');
+    }
+
+    /**
+     * The shell around a single memo sheet. The sheet carries its own heading, so the
+     * shared page heading is switched off ($bareHead).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function memoPage(Request $request, string $title, string $titleMs, array $data, string $view): ViewContract
+    {
+        $role = Permissions::effectiveRole($request->attributes->get('tenantRole', 'employee'));
+        $persona = Permissions::effectiveRole(session('persona', $role));
+        if (! in_array($persona, Amanahku::personaIdsFor($role), true)) {
+            $persona = $role;
+        }
+
+        $page = ['title' => $title, 'title_ms' => $titleMs, 'sub' => '', 'sub_ms' => ''];
+
+        return $this->wrapScreen(
+            $request, 'memos', $role, $persona, $request->attributes->get('employee'),
+            app(CurrentTenant::class)->get(), $page, $data + ['bareHead' => true], $view,
+        );
     }
 
     /**
@@ -624,6 +669,7 @@ class AppController extends Controller
             'surveys' => app(SurveyController::class)->screenData($request, $employee),
             'helpdesk' => app(HelpdeskController::class)->screenData($request, $employee),
             'events' => app(EventController::class)->screenData($request, $employee),
+            'memos' => app(MemoController::class)->screenData($request, $employee),
             'office-requests' => app(OfficeRequestController::class)->screenData($request, $employee),
             'shared-resources' => app(SharedResourceController::class)->screenData($request),
             'offboarding' => app(OffboardingController::class)->screenData($request, $employee),

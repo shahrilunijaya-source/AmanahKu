@@ -15,6 +15,7 @@ use App\Models\Employee;
 use App\Models\KnowledgeEntry;
 use App\Models\KnowledgeRead;
 use App\Models\LeaveRequest;
+use App\Models\Memo;
 use App\Models\PerformanceReview;
 use App\Models\PublicHoliday;
 use App\Models\Tenant;
@@ -450,6 +451,23 @@ trait BuildsDashboardData
             '_sort' => $a->date,
         ]);
 
+        $plain = (bool) DashboardPrefs::forUser($employee?->user?->dashboard_prefs)['plain'];
+        $waiting = $employee ? Memo::waitingFor($employee)->withCount('attachments')->latest()->latest('id')->get() : collect();
+        // The newest memo still waiting lies on top as a sheet of paper; the rest are rows.
+        $peek = $plain ? null : $waiting->first();
+        $rows = $rows->concat(
+            Memo::whereKeyNot($peek->id ?? 0)->latest()->latest('id')->take(5)->get()
+                ->map(fn (Memo $m) => [
+                    'title' => $m->title,
+                    'sub' => (string) $m->body,
+                    'meta' => $m->created_at->format('j M'),
+                    'tag' => 'Memo',
+                    'flag' => ! $waiting->contains('id', $m->id) ? null : ($m->needs_stamp ? 'Please stamp' : 'New memo'),
+                    'url' => route('memos.show', $m),
+                    '_sort' => $m->created_at,
+                ])
+        );
+
         $tenant = app(CurrentTenant::class)->get();
         if (app(FeatureManager::class)->screenAllowed($tenant, 'events')) {
             $rows = $rows->concat(
@@ -475,10 +493,13 @@ trait BuildsDashboardData
         // CR-25: one extra row at the top of the Notice board from reveals_at until
         // the next week's poll reveals in turn — never part of the news sort above,
         // it is not an announcement.
-        $plain = (bool) DashboardPrefs::forUser($employee?->user?->dashboard_prefs)['plain'];
         $plotTwist = app(PlotTwistController::class)->noticeRow($plain);
 
-        return $plotTwist ? array_merge([$plotTwist], $news) : $news;
+        return array_values(array_filter([
+            $peek ? ['kind' => 'memo', 'memo' => $peek] : null,
+            $plotTwist,
+            ...$news,
+        ]));
     }
 
     /** "today" / "tomorrow" / "in 3 days" — the rail's right-hand meta for a dated event. */

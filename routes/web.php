@@ -55,6 +55,7 @@ use App\Http\Controllers\ManagementExceptionsController;
 use App\Http\Controllers\ManagementMeetingController;
 use App\Http\Controllers\McpDocsController;
 use App\Http\Controllers\MemberController;
+use App\Http\Controllers\MemoController;
 use App\Http\Controllers\MessageController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OffboardingController;
@@ -512,6 +513,17 @@ Route::middleware('auth')->group(function () {
         Route::get('/app/events/{event}', [AppController::class, 'eventShow'])->name('events.show');
         Route::post('/app/events/{event}', [EventController::class, 'update'])->name('events.update');
         Route::post('/app/events/{event}/delete', [EventController::class, 'destroy'])->name('events.destroy');
+        // HR memos. The list rides the /app/{screen?} catch-all as 'memos'; the static
+        // segments (new, files) come before {memo} or they would bind as one.
+        Route::get('/app/memos/new', [AppController::class, 'memoCreate'])->name('memos.create');
+        Route::get('/app/memos/files/{memoAttachment}', [MemoController::class, 'attachment'])->name('memos.files.show');
+        Route::post('/app/memos', [MemoController::class, 'store'])->name('memos.store');
+        Route::get('/app/memos/{memo}', [AppController::class, 'memoShow'])->name('memos.show');
+        Route::get('/app/memos/{memo}/edit', [AppController::class, 'memoEdit'])->name('memos.edit');
+        Route::post('/app/memos/{memo}', [MemoController::class, 'update'])->name('memos.update');
+        Route::post('/app/memos/{memo}/stamp', [MemoController::class, 'stamp'])->name('memos.stamp');
+        Route::post('/app/memos/{memo}/remind', [MemoController::class, 'remind'])->name('memos.remind');
+        Route::post('/app/memos/{memo}/delete', [MemoController::class, 'destroy'])->name('memos.destroy');
         // Office Requests (CR-21). GET board itself needs no route here — it rides the
         // /app/{screen?} catch-all below with $screen = 'office-requests'. Static segments
         // (similar, insights) registered ahead of the {officeRequest} wildcard routes, same

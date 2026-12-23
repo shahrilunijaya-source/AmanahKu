@@ -196,7 +196,7 @@
             $wideScreens = ['directory', 'team-board', 'staff-load', 'reports',
                 'roles', 'calendar', 'dash', 'attendance-admin', 'attendance-report', 'timesheet-reports',
                 'messages', 'orgchart', 'board', 'side-quests', 'progression', 'profile',
-                'payroll-my', 'payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form'];
+                'payroll-my', 'payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form', 'memos'];
             $isWide = ! $embed && in_array($screen ?? null, $wideScreens, true);
         @endphp
         <main class="uj-main {{ $embed ? '' : 'uj-measured' }} {{ $isWide ? 'uj-main--wide' : '' }} {{ $hasPins ? 'uj-main--pinned' : '' }}" style="{{ $embed ? 'padding:16px 18px 24px;' : 'flex:1;overflow-y:auto;padding:0 28px 48px;' }}">
@@ -241,7 +241,7 @@
                                  <h1> directly beneath it ("Unijaya Resources / Messages" over a
                                  heading reading "Messages"), and the sidebar already marks where
                                  you are. --}}
-                            @unless ($screen === 'dash')
+                            @unless ($screen === 'dash' || ($bareHead ?? false))
                                 <div x-data="{ t: { en: @js($pageTitle), ms: @js($pageTitleMs) }, s: { en: @js($pageSub), ms: @js($pageSubMs) } }">
                                     <h1 x-text="t[$store.ui.lang] ?? t.en">{{ $pageTitle }}</h1>
                                     <p x-text="s[$store.ui.lang] ?? s.en">{{ $pageSub }}</p>
