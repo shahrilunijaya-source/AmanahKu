@@ -108,8 +108,17 @@
         // Only the two headline entitlements. A granted type (Replacement) does carry a
         // balance now, but it is quota earned by working rest days, not part of the yearly
         // entitlement a payslip reports. Annual then Medical first, whatever the row order.
-        $balances = $emp?->leaveBalances->reject(fn ($b) => $b->leaveType?->is_hr_granted_only)
-            ->sortBy(fn ($b) => match ($b->leaveType?->name) { 'Annual' => 0, 'Medical' => 1, default => 2 })->take(2) ?? collect();
+        // Matched by the same rule as the profile card, not the exact name: a company whose
+        // types are "Annual Leave" / "Medical Leave" otherwise got whichever two rows came
+        // first. A type that spends another's balance (Emergency off Annual) is not its own
+        // entitlement, so it never takes one of the two places.
+        $annualRowId = $emp?->annualLeaveRow()?->id;
+        $balances = $emp?->leaveBalances->reject(fn ($b) => $b->leaveType?->is_hr_granted_only || $b->leaveType?->deducts_from_leave_type_id)
+            ->sortBy(fn ($b) => match (true) {
+                $b->id === $annualRowId => 0,
+                str_starts_with(mb_strtolower((string) $b->leaveType?->name), 'medical') => 1,
+                default => 2,
+            })->take(2) ?? collect();
         $statRows = [['EPF', 'epf'], ['SOCSO', 'socso'], ['EIS', 'eis'], ['PCB', 'pcb'], ['HRDF', 'hrdf']];
         if ($s?->skbbk_opt_in) {
             $statRows[] = ['SKBBK', 'skbbk'];

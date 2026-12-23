@@ -10,6 +10,7 @@ use App\Mcp\Tools\ConfirmWriteTool;
 use App\Mcp\Tools\CreateCardTool;
 use App\Mcp\Tools\CreateCompanyInviteTool;
 use App\Mcp\Tools\CreateExternalTotEventTool;
+use App\Mcp\Tools\LeaveCalendarTool;
 use App\Mcp\Tools\MoveCardTool;
 use App\Mcp\Tools\RestoreCardTool;
 use App\Mcp\Tools\SaveTimesheetDraftTool;
@@ -30,9 +31,9 @@ use Laravel\Mcp\Server\Attributes\Version;
  * tenant the caller's token is bound to, and each tool checks its own scope
  * before doing anything.
  *
- * Reads are direct: TimesheetWeekTool, TimesheetOptionsTool, WorkItemsTool and
- * TotSessionsTool return data straight away, gated by timesheets:read / board:read
- * / tot:read.
+ * Reads are direct: TimesheetWeekTool, TimesheetOptionsTool, WorkItemsTool,
+ * TotSessionsTool and LeaveCalendarTool return data straight away, gated by
+ * timesheets:read / board:read / tot:read / leave:read.
  *
  * Writes are two-step. Every other tool except ConfirmWriteTool is a PREVIEW:
  * it validates and authorizes a change, describes exactly what would happen,
@@ -48,10 +49,11 @@ use Laravel\Mcp\Server\Attributes\Version;
     work board (kanban) cards, and TOT (Transfer of Training) sessions.
 
     READS are direct and require their own scope (timesheets:read, board:read,
-    tot:read), refusing with a clear message naming the scope if missing. A
-    privileged caller (management or HR role) sees the whole tenant. Everyone else
-    sees only their own timesheet and only board cards assigned to them or
-    unassigned. TOT sessions are company-wide and are never narrowed by role.
+    tot:read, leave:read), refusing with a clear message naming the scope if
+    missing. A privileged caller (management or HR role) sees the whole tenant.
+    Everyone else sees only their own timesheet, their own leave calendar, and
+    only board cards assigned to them or unassigned. TOT sessions are
+    company-wide and are never narrowed by role.
 
     Timesheets are board-first: a row is a board card (work_item_id), not a typed
     category/project pair — the card carries its own effort type and project,
@@ -72,6 +74,18 @@ use Laravel\Mcp\Server\Attributes\Version;
     names, for reading a report, or for the timesheet_category_id you pass to
     create_card/update_card when a card needs its effort type set) — it is not
     where a timesheet row's fields come from any more.
+
+    Before drafting or filling timesheet days, call leave_calendar for those
+    dates (up to 62 days a call). Per day it gives working_day, capacity (100,
+    50 on a half day such as the first Saturday, 0 on a day off or public
+    holiday), the holiday name, any leave (type, portion full/am/pm, status) and
+    work_percent: the share of the day still open for work once holidays and
+    approved leave are taken out. Never log more than work_percent on a day; 0
+    means log nothing that day. Only approved leave is listed by default;
+    include_pending: true also lists leave still awaiting a decision (status
+    submitted or verified), which never lowers work_percent, so ask the user
+    before logging work on such a day. Management and HR may pass employee to
+    read someone else's calendar.
 
     WRITES are always two steps, and require their own scope (board:write,
     timesheets:write, tot:write) — separate from the read scopes:
@@ -97,7 +111,11 @@ use Laravel\Mcp\Server\Attributes\Version;
     assignee; the preview says so plainly. create_card, assign_task and update_card
     all name card participants the same way — `participants: ["Nabil"]` — and
     confirming also emails anyone newly added. Put people on a card when creating
-    or assigning it; do not leave them out and hope to add them later. create_external_tot_event posts onto the Events
+    or assigning it; do not leave them out and hope to add them later.
+    work-items-tool lists each card's current participants by name. update_card's
+    participants replaces that whole list, so start from it and add or remove
+    names; sending only the new name takes everyone else off the card.
+    create_external_tot_event posts onto the Events
     screen (External TOT is no longer a screen of its own) and always requires a
     host, since the host is what marks an event External rather than internal. It
     never tags anyone, on any run, so it never sends a "you're required to
@@ -115,6 +133,7 @@ class AmanahkuServer extends Server
         TimesheetOptionsTool::class,
         WorkItemsTool::class,
         TotSessionsTool::class,
+        LeaveCalendarTool::class,
         CreateCardTool::class,
         UpdateCardTool::class,
         MoveCardTool::class,

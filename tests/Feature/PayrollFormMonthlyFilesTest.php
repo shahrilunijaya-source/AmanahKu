@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\PayrollRun;
+use App\Models\PayrollSubmission;
 use App\Models\Payslip;
 use App\Models\SalaryStructure;
 use App\Models\Tenant;
@@ -16,6 +18,7 @@ use App\Services\Payroll\Statutory\StatutoryFileRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
+use ZipArchive;
 
 /** Payroll → Form's monthly tabs: EPF Borang A, Perkeso 8A, Perkeso SIP, CP39, HRDF. */
 class PayrollFormMonthlyFilesTest extends TestCase
@@ -156,5 +159,76 @@ class PayrollFormMonthlyFilesTest extends TestCase
 
         // HRD Corp: TOTAL line.
         $this->assertStringContainsString('TOTAL,,,,10000.00,'.number_format($sum('hrdcorp', 'levy'), 2, '.', ''), StatutoryFileRegistry::find('hrdcorp')->build($this->run, $this->tenant, $slips));
+    }
+
+    private function listing(string $key, string $format, ?PayrollRun $run = null)
+    {
+        return $this->actingAs($this->hr)->withSession(['current_tenant' => $this->tenant->id])
+            ->get(route('payroll.export.form-listing', [$run ?? $this->run, $key, $format]));
+    }
+
+    public function test_the_menu_offers_excel_and_pdf_of_the_table(): void
+    {
+        $this->form('borang-8a')->assertOk()
+            ->assertSee(route('payroll.export.form-listing', [$this->run, 'perkeso-8a', 'xlsx']), false)
+            ->assertSee(route('payroll.export.form-listing', [$this->run, 'perkeso-8a', 'pdf']), false);
+
+        // A month with nothing in it offers nothing to export.
+        $this->assertStringNotContainsString('form-listing', $this->card('borang-8a', '2026-09'));
+    }
+
+    public function test_excel_keeps_ic_numbers_as_text_and_amounts_as_numbers(): void
+    {
+        $this->slip($this->tenant, $this->run, 'Zero Lead', '000819-01-0793');
+        PayrollSubmission::forceCreate(['tenant_id' => $this->tenant->id, 'payroll_run_id' => $this->run->id, 'agency' => 'socso_eis', 'due_on' => '2026-07-15']);
+
+        $response = $this->listing('perkeso-8a', 'xlsx')->assertOk()
+            ->assertDownload('perkeso-borang-8a-2026-06.xlsx');
+
+        $zip = new ZipArchive;
+        $zip->open($response->baseResponse->getFile()->getPathname());
+        $sheet = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+        $zip->close();
+
+        // Leading zeros survive because the IC is a string cell, not a number.
+        $this->assertStringContainsString('<t xml:space="preserve">000819010793</t>', $sheet);
+        $this->assertStringContainsString('<t xml:space="preserve">SOCSO no.</t>', $sheet);
+        $this->assertStringContainsString('<t xml:space="preserve">Tan Wei Ming</t>', $sheet);
+        $this->assertStringContainsString('<v>86.65</v>', $sheet);
+        // Total SOCSO employer across three staff, in the bold money style.
+        $this->assertStringContainsString('s="3"><v>259.95</v>', $sheet);
+
+        // A listing is not the agency upload, so the filing is not marked "file ready".
+        $this->assertNull(PayrollSubmission::where('agency', 'socso_eis')->value('downloaded_at'));
+        $this->assertSame(1, AuditLog::withoutGlobalScopes()->where('action', 'Exported form listing')->count());
+    }
+
+    public function test_pdf_lists_the_month(): void
+    {
+        $response = $this->listing('perkeso-8a', 'pdf')->assertOk()
+            ->assertDownload('perkeso-borang-8a-2026-06.pdf');
+        $this->assertStringStartsWith('%PDF', (string) $response->getContent());
+
+        $this->listing('kwsp-form-a', 'pdf')->assertOk()->assertDownload('kwsp-form-a-2026-06.pdf');
+    }
+
+    public function test_form_listing_is_gated_like_the_other_payroll_exports(): void
+    {
+        $staff = User::create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => Hash::make('password')]);
+        $staff->tenants()->attach($this->tenant->id, ['role' => 'employee']);
+        $this->actingAs($staff)->withSession(['current_tenant' => $this->tenant->id])
+            ->get(route('payroll.export.form-listing', [$this->run, 'perkeso-8a', 'xlsx']))->assertForbidden();
+
+        $other = Tenant::create(['slug' => 'rival', 'name' => 'Rival', 'initials' => 'RV']);
+        $theirs = PayrollRun::forceCreate(['tenant_id' => $other->id, 'period' => '2026-06', 'label' => 'June 2026', 'status' => 'finalized', 'finalized_at' => now()]);
+        // Tenant scoping hides the run entirely.
+        $this->listing('perkeso-8a', 'pdf', $theirs)->assertNotFound();
+
+        $draft = PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-07', 'label' => 'July 2026', 'status' => 'draft']);
+        $this->listing('perkeso-8a', 'pdf', $draft)->assertStatus(422);
+
+        $this->listing('nope', 'pdf')->assertNotFound();
+        $this->actingAs($this->hr)->withSession(['current_tenant' => $this->tenant->id])
+            ->get('/app/payroll/runs/'.$this->run->id.'/form-listing/perkeso-8a/docx')->assertNotFound();
     }
 }

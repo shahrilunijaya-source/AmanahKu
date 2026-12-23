@@ -428,14 +428,26 @@ class Employee extends Model
      * Headline "leave balance" = the Annual leave balance only. The profile and dashboard
      * cards used to sum every type (Annual + Medical + Hospitalization…), which conflates
      * paid annual leave with medical/statutory entitlements into one misleading number.
-     * Annual is the canonical primary type (see LeaveSetupController standard set); matched
-     * by name so a renamed/missing type just yields 0 rather than a wrong total.
      */
     public function annualLeaveBalance(): float
     {
-        return (float) ($this->leaveBalances
-            ->first(fn (LeaveBalance $b) => $b->leaveType && strcasecmp($b->leaveType->name, 'Annual') === 0)
-            ?->balance ?? 0);
+        return (float) ($this->annualLeaveRow()?->balance ?? 0);
+    }
+
+    /**
+     * The person's Annual leave row. Found the way the leave report finds it: the type
+     * other types draw down (Emergency spends it), then any type whose name starts with
+     * "Annual". An exact-name match missed tenants whose type is called "Annual Leave",
+     * so their profile card always read 0.
+     */
+    public function annualLeaveRow(): ?LeaveBalance
+    {
+        $drawnDown = LeaveType::whereNotNull('deducts_from_leave_type_id')
+            ->pluck('deducts_from_leave_type_id');
+
+        return $this->leaveBalances->first(fn (LeaveBalance $b) => $drawnDown->contains($b->leave_type_id))
+            ?? $this->leaveBalances->first(fn (LeaveBalance $b) => $b->leaveType
+                && str_starts_with(mb_strtolower($b->leaveType->name), 'annual'));
     }
 
     /** @return HasMany<LeaveRequest, $this> */

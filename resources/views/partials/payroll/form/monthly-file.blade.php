@@ -14,6 +14,8 @@
     $monthUrl = fn (\Carbon\CarbonImmutable $m) => route('app.screen', ['screen' => 'payroll-form', 'tab' => $tab, 'period' => $m->format('Y-m')]);
     $rm = fn (float $v) => number_format($v, 2);
     $pattern ??= 'A';
+    $refLabel = $file->refLabel();
+    $hasRows = $data['run'] && $data['rows'] !== [];
 @endphp
 <div class="uj-card uj-print-area" data-testid="monthly-file-{{ $tab }}" style="padding:20px;">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
@@ -37,6 +39,12 @@
                         <button type="button" @click="m = false; window.print()" style="display:block;width:100%;text-align:left;padding:8px 10px;font-size:13px;border-radius:6px;" x-text="$store.ui.lang==='en' ? 'Print' : 'Cetak'">Print</button>
                         @if ($downloadUrl)
                             <a href="{{ $downloadUrl }}" style="display:block;padding:8px 10px;font-size:13px;color:var(--ink);text-decoration:none;border-radius:6px;" x-text="$store.ui.lang==='en' ? @js($downloadLabel ?? 'Download file') : @js($downloadLabelMs ?? 'Muat turun fail')">{{ $downloadLabel ?? 'Download file' }}</a>
+                        @endif
+                        @if ($hasRows)
+                            @if (\App\Support\Xlsx::available())
+                                <a href="{{ route('payroll.export.form-listing', [$data['run'], $fileKey, 'xlsx']) }}" style="display:block;padding:8px 10px;font-size:13px;color:var(--ink);text-decoration:none;border-radius:6px;" x-text="$store.ui.lang==='en' ? 'Export to Excel' : 'Eksport ke Excel'">Export to Excel</a>
+                            @endif
+                            <a href="{{ route('payroll.export.form-listing', [$data['run'], $fileKey, 'pdf']) }}" style="display:block;padding:8px 10px;font-size:13px;color:var(--ink);text-decoration:none;border-radius:6px;" x-text="$store.ui.lang==='en' ? 'Export to PDF' : 'Eksport ke PDF'">Export to PDF</a>
                         @endif
                     </div>
                 </div>

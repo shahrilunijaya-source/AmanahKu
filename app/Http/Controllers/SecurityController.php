@@ -15,8 +15,12 @@ class SecurityController extends Controller
     /** Fixed name so "replace the previous key" has one unambiguous row to find. */
     public const AI_KEY_NAME = 'claude-code';
 
-    /** Read-only: the same three scopes the MCP server's read tools check. */
-    public const AI_KEY_ABILITIES = ['timesheets:read', 'board:read', 'tot:read'];
+    /**
+     * Read-only: the scopes the MCP server's read tools check. leave:read is also the REST
+     * scope for GET /api/v1/leave-requests, narrowed the same way: own leave only, unless
+     * the person is management or HR.
+     */
+    public const AI_KEY_ABILITIES = ['timesheets:read', 'board:read', 'tot:read', 'leave:read'];
 
     /**
      * Added on top of AI_KEY_ABILITIES when the user ticks "allow_writes" — the same

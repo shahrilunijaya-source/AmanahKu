@@ -46,6 +46,8 @@ class McpDocsPageTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Ask Claude about your AmanahKu account', escape: false);
+        $response->assertSee('Leave days');
+        $response->assertSee('Never the reason given for it.');
     }
 
     public function test_it_links_to_account_and_security(): void
@@ -63,5 +65,10 @@ class McpDocsPageTest extends TestCase
 
         $response->assertOk();
         $response->assertSee(route('docs.mcp'), escape: false);
+    }
+
+    public function test_it_says_the_board_read_includes_who_else_is_on_a_card(): void
+    {
+        $this->actingAs($this->user)->get('/docs/mcp')->assertOk()->assertSee('who else is on it');
     }
 }

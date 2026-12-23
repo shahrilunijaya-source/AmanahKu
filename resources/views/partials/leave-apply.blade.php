@@ -54,7 +54,7 @@
             'deducts' => $t->deducts_from_leave_type_id && ! $unpaidOnly ? ($balType?->name) : null,
             'balName' => $balType?->name ?? $t->name,
             'balLeft' => $bal ? (float) $bal->balance : null,
-            'balQuota' => ! $unpaidOnly && $balType && $balType->entitlement > 0 ? (float) $balType->entitlement : null,
+            'balQuota' => ! $unpaidOnly && $bal && $bal->effectiveEntitlement() > 0 ? $bal->effectiveEntitlement() : null,
             'unpaidOnly' => $unpaidOnly,
             'calendar' => (bool) $t->counts_calendar_days,
         ]];
@@ -291,7 +291,7 @@
                                     <span x-text="$store.ui.lang==='en' ? 'granted' : 'diberi'"></span>
                                 @elseif ($bal)
                                     <b>{{ rtrim(rtrim(number_format((float) $bal->balance, 1), '0'), '.') }}</b>
-                                    <span x-text="$store.ui.lang==='en' ? 'of {{ (int) $t->entitlement }} left' : 'dari {{ (int) $t->entitlement }} baki'"></span>
+                                    <span x-text="$store.ui.lang==='en' ? 'of {{ rtrim(rtrim(number_format($bal->effectiveEntitlement(), 1), '0'), '.') }} left' : 'dari {{ rtrim(rtrim(number_format($bal->effectiveEntitlement(), 1), '0'), '.') }} baki'"></span>
                                 @else
                                     <b x-text="$store.ui.lang==='en' ? 'No quota' : 'Tiada kuota'">No quota</b>
                                 @endif

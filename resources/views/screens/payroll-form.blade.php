@@ -33,10 +33,10 @@
         @include('partials.payroll.form.notices')
     </div>
     <div x-show="tab === 'borang-a'" x-cloak>
-        @include('partials.payroll.form.monthly-file', ['tab' => 'borang-a', 'fileKey' => 'kwsp-form-a', 'title' => 'EPF Borang A', 'refLabel' => 'EPF no.'])
+        @include('partials.payroll.form.monthly-file', ['tab' => 'borang-a', 'fileKey' => 'kwsp-form-a', 'title' => 'EPF Borang A'])
     </div>
     <div x-show="tab === 'borang-8a'" x-cloak>
-        @include('partials.payroll.form.monthly-file', ['tab' => 'borang-8a', 'fileKey' => 'perkeso-8a', 'title' => 'Perkeso Borang 8A', 'refLabel' => 'SOCSO no.', 'note' => 'One ASSIST 2.0 upload carries SOCSO, EIS and SKBBK together.', 'noteMs' => 'Satu muat naik ASSIST 2.0 membawa PERKESO, SIP dan SKBBK bersama.'])
+        @include('partials.payroll.form.monthly-file', ['tab' => 'borang-8a', 'fileKey' => 'perkeso-8a', 'title' => 'Perkeso Borang 8A', 'note' => 'One ASSIST 2.0 upload carries SOCSO, EIS and SKBBK together.', 'noteMs' => 'Satu muat naik ASSIST 2.0 membawa PERKESO, SIP dan SKBBK bersama.'])
     </div>
     <div x-show="tab === 'cp39'" x-cloak>
         @include('partials.payroll.form.monthly-file', ['tab' => 'cp39', 'fileKey' => 'cp39', 'title' => 'LHDN CP39', 'pattern' => 'D'])

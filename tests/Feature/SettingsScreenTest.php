@@ -109,7 +109,7 @@ class SettingsScreenTest extends TestCase
         $this->actingInTenant()->post('/app/security/ai-key/generate', ['password' => 'password', 'allow_writes' => '0'])
             ->assertSessionHasNoErrors();
 
-        $this->assertSame(['timesheets:read', 'board:read', 'tot:read'], $this->user->tokens()->first()->abilities);
+        $this->assertSame(['timesheets:read', 'board:read', 'tot:read', 'leave:read'], $this->user->tokens()->first()->abilities);
     }
 
     public function test_active_key_shows_what_it_may_do(): void

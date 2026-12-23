@@ -63,7 +63,7 @@
     $grantedByType = $myGrants->groupBy('leave_type_id')->map(fn ($g) => (float) $g->sum('days'));
     $quotaFor = fn ($b) => $b->leaveType?->is_hr_granted_only
         ? $grantedByType->get($b->leave_type_id, 0.0)
-        : (float) ($b->leaveType?->entitlement ?? 0);
+        : $b->effectiveEntitlement();
     $ledger = $balances->filter(fn ($b) => $quotaFor($b) > 0)
         ->sortByDesc($quotaFor);
 

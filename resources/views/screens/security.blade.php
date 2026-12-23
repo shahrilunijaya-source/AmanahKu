@@ -407,7 +407,7 @@
         <div class="uj-set-intro">
             <h2>{{ $bi('AI access', 'Akses AI') }}</h2>
             <p>
-                {{ $bi('Let Claude Code on your own computer read your timesheets, board cards and TOT sessions.', 'Benarkan Claude Code pada komputer anda sendiri membaca timesheet, kad board dan sesi TOT anda.') }}
+                {{ $bi('Let Claude Code on your own computer read your timesheets, board cards, TOT sessions and leave days.', 'Benarkan Claude Code pada komputer anda sendiri membaca timesheet, kad board, sesi TOT dan hari cuti anda.') }}
                 <a href="{{ route('docs.mcp') }}" class="uj-set-link">{{ $bi('Read the setup guide', 'Baca panduan persediaan') }}</a>
             </p>
         </div>
