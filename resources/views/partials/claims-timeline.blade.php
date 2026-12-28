@@ -71,12 +71,17 @@
 
     // Only the claimant can cancel, so "You cancelled this" is true for them alone. Anyone
     // else reading the trail (manager, HR, a super-admin) is told who did it.
-    $cancelledBy = request()->attributes->get('employee')?->id === $c->employee_id ? null : $c->employee?->display_name;
+    $viewerIsClaimant = request()->attributes->get('employee')?->id === $c->employee_id;
+    $cancelledBy = $viewerIsClaimant ? null : $c->employee?->display_name;
+    // "Your manager" is true for the claimant alone; HR reads the manager's name when loaded.
+    $holder = $viewerIsClaimant ? null : ($c->employee?->relationLoaded('reportsTo') ? $c->employee->reportsTo?->display_name : null);
+    $managerEn = $viewerIsClaimant ? 'your manager' : ($holder ?? 'the manager');
+    $managerMs = $viewerIsClaimant ? 'pengurus anda' : ($holder ?? 'pengurus');
     $thenEn = $payEn && $payrollAllowed ? ($stateText ? ' '.$stateText[0].'.' : ' Goes into the '.$payEn.' once approved.'.$movedEn) : '';
     $thenMs = $payMs && $payrollAllowed ? ($stateText ? ' '.$stateText[1].'.' : ' Akan masuk '.$payMs.' selepas diluluskan.'.$movedMs) : '';
     $declinedBy = $actor('rejectedBy');
     $nextEn = match (true) {
-        $c->status === 'submitted' => 'Waiting for your manager to verify.'.$thenEn,
+        $c->status === 'submitted' => 'Waiting for '.$managerEn.' to verify.'.$thenEn,
         $c->status === 'verified' => 'Waiting for management’s final approval.'.$thenEn,
         $c->status === 'approved' && $inRun => 'In the '.$payEn.'. Paid when HR confirms that payroll.'.$movedEn,
         $c->status === 'approved' && $stateText && $payrollAllowed => 'Approved. '.$stateText[0].'.',
@@ -88,7 +93,7 @@
         default => '',
     };
     $nextMs = match (true) {
-        $c->status === 'submitted' => 'Menunggu pengurus anda mengesahkan.'.$thenMs,
+        $c->status === 'submitted' => 'Menunggu '.$managerMs.' mengesahkan.'.$thenMs,
         $c->status === 'verified' => 'Menunggu kelulusan akhir pengurusan.'.$thenMs,
         $c->status === 'approved' && $inRun => 'Dalam '.$payMs.'. Dibayar apabila HR mengesahkan gaji itu.'.$movedMs,
         $c->status === 'approved' && $stateText && $payrollAllowed => 'Diluluskan. '.$stateText[1].'.',
