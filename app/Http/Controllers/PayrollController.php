@@ -36,6 +36,7 @@ use App\Services\Payroll\PcbYearToDate;
 use App\Services\Payroll\Proration;
 use App\Services\Payroll\StatutoryCalendar;
 use App\Services\Payroll\TakeOnImport;
+use App\Support\ClaimPayroll;
 use App\Support\CsvImport;
 use App\Support\Permissions;
 use App\Support\StatutoryOptions;
@@ -1189,11 +1190,17 @@ class PayrollController extends Controller
         $usedOvertimeIds = $this->usedOvertimeIds(null);
         $usedLeaveIds = $this->usedUnpaidLeaveIds(null);
 
+        // Claims cut-off (ClaimPayroll): only claims submitted by this month's cut-off day,
+        // plus anything older still waiting. A final pay run takes them all, since a leaver
+        // has no next run to roll into.
+        $claimsDueBefore = $run->isFinal() ? null : ClaimPayroll::firstMomentAfter($period);
+
         foreach ($employees as $employee) {
             $structure = $employee->salaryStructure;
             $claims = ! $pulls['claims'] ? collect() : $employee->claims()
                 ->where('status', 'approved')->whereNull('paid_at')
                 ->whereNotIn('id', $usedClaimIds)
+                ->when($claimsDueBefore, fn ($q) => $q->where(fn ($w) => $w->whereNull('created_at')->orWhere('created_at', '<', $claimsDueBefore)))
                 ->lockForUpdate()->get();
 
             $overtimeRequests = $pulls['overtime'] ? $this->pullableOvertimeFor($employee, $period, $usedOvertimeIds) : collect();

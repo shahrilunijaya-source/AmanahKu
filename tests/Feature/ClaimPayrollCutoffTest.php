@@ -1,0 +1,262 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Models\Claim;
+use App\Models\Employee;
+use App\Models\PayrollRun;
+use App\Models\Payslip;
+use App\Models\SalaryStructure;
+use App\Models\Tenant;
+use App\Models\User;
+use App\Services\FeatureManager;
+use App\Support\ClaimPayroll;
+use App\Tenancy\CurrentTenant;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+/**
+ * Claims close on the 25th (claims.cutoff_day), Malaysian time: up to 23:59:59 goes into
+ * that month's payroll, from 00:00 on the 26th into next month's. Every claim enters
+ * exactly one payroll and nothing is lost when it is approved late.
+ */
+class ClaimPayrollCutoffTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Tenant $tenant;
+
+    private User $hr;
+
+    private User $staffUser;
+
+    private Employee $staff;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->tenant = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC',
+            'employer_tin' => '1234567890', 'epf_employer_no' => '12345678', 'socso_employer_code' => 'A123']);
+        app(CurrentTenant::class)->set($this->tenant);
+
+        $this->hr = User::create(['name' => 'Boss', 'email' => 'boss@example.com', 'password' => Hash::make('password')]);
+        $this->hr->tenants()->attach($this->tenant->id, ['role' => 'hr']);
+        $this->staffUser = User::create(['name' => 'Worker', 'email' => 'worker@example.com', 'password' => Hash::make('password')]);
+        $this->staffUser->tenants()->attach($this->tenant->id, ['role' => 'employee']);
+
+        $this->staff = $this->employee('Worker', $this->staffUser->id);
+    }
+
+    private function employee(string $name, ?int $userId = null, array $attributes = []): Employee
+    {
+        $employee = Employee::create(array_merge(['tenant_id' => $this->tenant->id, 'user_id' => $userId, 'name' => $name, 'status' => 'active',
+            'workload' => 'green', 'nric' => '900101-14-5501', 'date_of_birth' => '1990-01-01', 'joined_at' => '2020-01-01', 'salary' => 4000], $attributes));
+        SalaryStructure::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $employee->id, 'basic_salary' => 4000,
+            'epf_no' => '1', 'socso_no' => '1', 'bank_name' => 'Maybank', 'bank_code' => 'MBBEMYKL', 'bank_account_no' => '1', 'tax_no' => 'SG'.$employee->id]);
+
+        return $employee;
+    }
+
+    private function claim(string $submittedAt, string $status = 'approved', float $amount = 100, ?Employee $employee = null): Claim
+    {
+        return Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => ($employee ?? $this->staff)->id, 'type' => 'expense',
+            'title' => 'Taxi '.$submittedAt, 'amount' => $amount, 'status' => $status, 'date' => substr($submittedAt, 0, 10), 'created_at' => $submittedAt]);
+    }
+
+    private function actingHr(): self
+    {
+        $this->actingAs($this->hr)->withSession(['current_tenant' => $this->tenant->id]);
+
+        return $this;
+    }
+
+    private function createRun(string $period, array $extra = []): PayrollRun
+    {
+        $payDate = Carbon::createFromFormat('!Y-m', $period)->endOfMonth()->toDateString();
+        $this->actingHr()->post('/app/payroll/runs', ['period' => $period, 'payment_date' => $payDate] + $extra)->assertSessionHasNoErrors();
+
+        return PayrollRun::where('period', $period)->latest('id')->firstOrFail();
+    }
+
+    private function finalize(PayrollRun $run): void
+    {
+        $this->actingHr()->post("/app/payroll/runs/{$run->id}/finalize")->assertSessionHasNoErrors();
+    }
+
+    /** @return list<int> */
+    private function claimIdsIn(PayrollRun $run): array
+    {
+        return $run->payslips()->get()->flatMap(fn (Payslip $p) => $p->claim_ids ?? [])->map(fn ($id) => (int) $id)->sort()->values()->all();
+    }
+
+    // ── AC1: the cut-off itself ──────────────────────────────────
+
+    public function test_the_25th_at_2359_belongs_to_this_month_and_the_26th_at_midnight_to_next_month(): void
+    {
+        $at = fn (string $local) => Carbon::parse($local, 'Asia/Kuala_Lumpur');
+
+        $this->assertSame('2026-11', ClaimPayroll::periodFor($at('2026-11-25 23:59:59')));
+        $this->assertSame('2026-12', ClaimPayroll::periodFor($at('2026-11-26 00:00:00')));
+        $this->assertSame('2026-11', ClaimPayroll::periodFor($at('2026-11-01 00:00:00')));
+        $this->assertSame('2026-12', ClaimPayroll::periodFor($at('2026-12-25 23:59:59')));
+        // December rolls into January of the next year.
+        $this->assertSame('2027-01', ClaimPayroll::periodFor($at('2026-12-26 00:00:00')));
+        $this->assertSame('2027-01', ClaimPayroll::periodFor($at('2026-12-31 23:59:59')));
+    }
+
+    public function test_the_cut_off_is_malaysian_time_even_for_a_utc_timestamp(): void
+    {
+        // 16:30 UTC on the 25th is 00:30 on the 26th in Kuala Lumpur: already next month.
+        $this->assertSame('2027-01', ClaimPayroll::periodFor(Carbon::parse('2026-12-25 16:30:00', 'UTC')));
+        // 15:59:59 UTC is 23:59:59 in Kuala Lumpur: still December.
+        $this->assertSame('2026-12', ClaimPayroll::periodFor(Carbon::parse('2026-12-25 15:59:59', 'UTC')));
+        $this->assertSame('2026-12-25 23:59:59', ClaimPayroll::deadlineFor('2026-12')->setTimezone('Asia/Kuala_Lumpur')->format('Y-m-d H:i:s'));
+    }
+
+    public function test_the_cut_off_day_is_a_tenant_setting_defaulting_to_the_25th(): void
+    {
+        $this->assertSame(25, ClaimPayroll::cutoffDay());
+
+        app(FeatureManager::class)->setTenant($this->tenant, 'claims.cutoff_day', 20);
+
+        $this->assertSame(20, ClaimPayroll::cutoffDay());
+        $this->assertSame('2027-01', ClaimPayroll::periodFor(Carbon::parse('2026-12-21 08:00:00', 'Asia/Kuala_Lumpur')));
+    }
+
+    public function test_a_run_takes_claims_up_to_the_25th_and_leaves_the_26th_for_next_month(): void
+    {
+        $onTime = $this->claim('2026-12-25 23:59:59');
+        $late = $this->claim('2026-12-26 00:00:00');
+
+        $december = $this->createRun('2026-12');
+        $this->assertSame([$onTime->id], $this->claimIdsIn($december));
+
+        $this->finalize($december);
+        $this->assertSame('paid', $onTime->fresh()->status);
+        $this->assertSame('approved', $late->fresh()->status);
+
+        $january = $this->createRun('2027-01');
+        $this->assertSame([$late->id], $this->claimIdsIn($january));
+    }
+
+    // ── Late approval and runs created before the 25th ───────────
+
+    public function test_a_claim_approved_after_its_month_was_run_rolls_into_the_next_run(): void
+    {
+        $claim = $this->claim('2026-12-10 09:00:00', 'verified');
+        $december = $this->createRun('2026-12');
+        $this->assertSame([], $this->claimIdsIn($december));
+
+        $claim->forceFill(['status' => 'approved', 'approved_at' => '2026-12-28 10:00:00'])->save();
+
+        // The status page now points it at January, and January takes it.
+        $this->assertSame('2027-01', ClaimPayroll::forClaims(collect([$claim->fresh()]))[$claim->id]['period']);
+        $this->assertSame([$claim->id], $this->claimIdsIn($this->createRun('2027-01')));
+    }
+
+    public function test_a_claim_submitted_after_an_early_run_moves_to_next_month_and_a_new_claim_is_told_so(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-20 10:00:00', 'Asia/Kuala_Lumpur'));
+        $this->assertSame('2026-12', ClaimPayroll::periodForNewClaim());
+
+        $this->createRun('2026-12');   // HR ran December before the 25th
+
+        $this->assertSame('2027-01', ClaimPayroll::periodForNewClaim());
+        $claim = $this->claim('2026-12-20 11:00:00');
+        $this->assertSame('2027-01', ClaimPayroll::forClaims(collect([$claim]))[$claim->id]['period']);
+    }
+
+    public function test_an_older_claim_still_waiting_is_swept_into_the_next_run(): void
+    {
+        $old = $this->claim('2026-09-14 09:00:00');
+
+        $this->assertSame([$old->id], $this->claimIdsIn($this->createRun('2026-12')));
+    }
+
+    public function test_a_run_for_an_earlier_month_does_not_take_a_later_claim(): void
+    {
+        $this->claim('2026-12-02 09:00:00');
+
+        $this->assertSame([], $this->claimIdsIn($this->createRun('2026-11')));
+    }
+
+    public function test_a_final_pay_run_takes_a_leavers_claims_past_the_cut_off(): void
+    {
+        $leaver = $this->employee('Aida', null, ['last_working_day' => '2026-12-20']);
+        $claim = $this->claim('2026-12-27 09:00:00', 'approved', 80, $leaver);
+
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])->assertSessionHasNoErrors();
+        $final = PayrollRun::where('kind', 'final')->firstOrFail();
+
+        $this->assertSame([$claim->id], $this->claimIdsIn($final));
+    }
+
+    // ── AC2: exactly one payroll, never paid twice ───────────────
+
+    public function test_a_claim_enters_exactly_one_payroll_across_unlock_refinalize_and_the_next_run(): void
+    {
+        $claim = $this->claim('2026-12-05 09:00:00', 'approved', 150);
+        $december = $this->createRun('2026-12');
+        $this->finalize($december);
+        $paidAt = $claim->fresh()->paid_at;
+
+        $this->actingHr()->post("/app/payroll/runs/{$december->id}/unlock", ['reason' => 'Fix a typo'])->assertSessionHasNoErrors();
+        $this->assertSame('approved', $claim->fresh()->status);
+        $this->finalize($december);
+        $this->assertSame('paid', $claim->fresh()->status);
+        $this->assertNotNull($paidAt);
+
+        $january = $this->createRun('2027-01');
+        $this->assertSame([], $this->claimIdsIn($january));
+
+        $holding = Payslip::get()->filter(fn (Payslip $p) => in_array($claim->id, $p->claim_ids ?? [], true));
+        $this->assertCount(1, $holding);
+        $this->assertEqualsWithDelta(150.0, (float) Payslip::sum('claims_reimbursement'), 0.001);
+    }
+
+    public function test_deleting_and_recreating_a_draft_run_takes_the_claim_again_only_once(): void
+    {
+        $claim = $this->claim('2026-12-05 09:00:00');
+        $december = $this->createRun('2026-12');
+        $this->actingHr()->post("/app/payroll/runs/{$december->id}/delete")->assertSessionHasNoErrors();
+
+        $again = $this->createRun('2026-12');
+
+        $this->assertSame([$claim->id], $this->claimIdsIn($again));
+        $this->assertSame(1, Payslip::count());
+    }
+
+    public function test_a_claim_in_a_draft_run_cannot_be_cancelled_by_the_claimant(): void
+    {
+        $claim = $this->claim('2026-12-05 09:00:00');
+        $december = $this->createRun('2026-12');
+
+        $this->actingAs($this->staffUser)->withSession(['current_tenant' => $this->tenant->id])
+            ->post(route('claims.cancel', $claim))->assertStatus(422);
+        $this->assertSame('approved', $claim->fresh()->status);
+
+        // Once HR takes the draft away, the claim is the claimant's to cancel again.
+        $this->actingHr()->post("/app/payroll/runs/{$december->id}/delete")->assertSessionHasNoErrors();
+        $this->actingAs($this->staffUser)->withSession(['current_tenant' => $this->tenant->id])
+            ->post(route('claims.cancel', $claim))->assertRedirect();
+        $this->assertSame('cancelled', $claim->fresh()->status);
+    }
+
+    public function test_rejected_and_cancelled_claims_get_no_payroll_month(): void
+    {
+        $rejected = $this->claim('2026-12-05 09:00:00', 'rejected');
+        $cancelled = $this->claim('2026-12-06 09:00:00', 'cancelled');
+        $pending = $this->claim('2026-12-07 09:00:00', 'submitted');
+
+        $map = ClaimPayroll::forClaims(collect([$rejected, $cancelled, $pending]));
+
+        $this->assertArrayNotHasKey($rejected->id, $map);
+        $this->assertArrayNotHasKey($cancelled->id, $map);
+        $this->assertSame(['period' => '2026-12', 'run' => null], $map[$pending->id]);
+    }
+}

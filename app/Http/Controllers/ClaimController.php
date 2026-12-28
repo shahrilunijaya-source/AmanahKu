@@ -9,6 +9,7 @@ use App\Models\AppNotification;
 use App\Models\AuditLog;
 use App\Models\Claim;
 use App\Models\Employee;
+use App\Models\Payslip;
 use App\Services\FeatureManager;
 use App\Support\AttachmentName;
 use App\Tenancy\CurrentTenant;
@@ -206,15 +207,17 @@ class ClaimController extends Controller
     }
 
     /**
-     * The claimant withdraws their own claim, before or after approval. Once it's been
-     * pulled into a payslip (status 'paid', or paid_at stamped) it's locked — payroll has
-     * already accounted for it.
+     * The claimant withdraws their own claim, before or after approval. Once it has been
+     * pulled into a payslip (a draft run's included, or status 'paid' / paid_at stamped)
+     * it's locked — payroll has already accounted for it.
      */
     public function cancel(Request $request, Claim $claim): RedirectResponse
     {
         $this->assertSameTenant($claim->tenant_id);
         $actor = $request->attributes->get('employee');
         abort_unless($actor && $actor->id === $claim->employee_id, 403);
+        // A draft run's payslip already reimburses it; cancelling would still pay it out.
+        abort_if(Payslip::whereJsonContains('claim_ids', $claim->id)->exists(), 422, 'This claim is already in a payroll run. Ask HR to take it out first.');
 
         // Compare-and-set so a cancel can never overtake payroll finalising the claim.
         $flipped = Claim::whereKey($claim->id)
