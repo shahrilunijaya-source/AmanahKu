@@ -344,7 +344,7 @@ class ClaimApprovalRoutingTest extends TestCase
             ->assertViewMissing('allClaims')
             ->assertViewMissing('claimsToVerify')
             ->assertViewMissing('claimsToApprove')
-            ->assertDontSee('Company claims')
+            ->assertDontSee('data-claims-hr', false)
             ->assertDontSee('All claims');
     }
 
@@ -390,7 +390,7 @@ class ClaimApprovalRoutingTest extends TestCase
             ->assertViewMissing('claimTotals')
             ->assertViewMissing('allClaims')
             ->assertSee('Yours to verify')
-            ->assertDontSee('Company claims')
+            ->assertDontSee('data-claims-hr', false)
             ->assertDontSee('All claims');
     }
 
@@ -424,7 +424,7 @@ class ClaimApprovalRoutingTest extends TestCase
             ->assertViewHas('isApprover', true)
             ->assertViewHas('privileged', true)
             ->assertSee('All claims')
-            ->assertSee('Company claims');
+            ->assertSee('data-claims-hr', false);
     }
 
     public function test_management_sees_the_company_wide_claims_section(): void
@@ -436,12 +436,11 @@ class ClaimApprovalRoutingTest extends TestCase
         $this->actingAsEmployee($mgmt)->get('/app/claim-approvals')->assertOk()
             ->assertViewHas('privileged', true)
             ->assertSee('All claims')
-            ->assertSee('Company claims');
+            ->assertSee('data-claims-hr', false);
     }
 
     public function test_company_ledger_loads_one_whole_payroll_month_and_defaults_to_this_one(): void
     {
-        config(['amanahku.claims_hr_ledger' => true]);
         $this->travelTo('2026-06-25');
         $hr = $this->member('hr', 'HR Person');
         $someone = $this->member('employee', 'Someone');
@@ -456,7 +455,7 @@ class ClaimApprovalRoutingTest extends TestCase
         $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all')->assertOk()
             ->assertViewHas('claimsMonth', '2026-06')
             ->assertViewHas('allClaims', fn ($claims) => $claims->count() === 60)
-            ->assertSee('<option value="2026-06"', false);
+            ->assertSee('data-flow-month="2026-06"', false);
 
         $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all&pm=2026-05')
             ->assertViewHas('allClaims', fn ($claims) => $claims->pluck('title')->all() === ['May trip']);
@@ -478,7 +477,7 @@ class ClaimApprovalRoutingTest extends TestCase
         $this->actingAsEmployee($hr)->get('/app/claim-approvals')->assertOk()
             ->assertViewHas('privileged', true)
             ->assertSee('All claims')
-            ->assertSee('Company claims');
+            ->assertSee('data-claims-hr', false);
     }
 
     public function test_employee_and_manager_do_not_see_the_company_wide_claims_section(): void
@@ -506,7 +505,7 @@ class ClaimApprovalRoutingTest extends TestCase
             ->assertViewHas('isApprover', false)
             ->assertViewHas('privileged', false)
             ->assertDontSee('All claims')
-            ->assertDontSee('Company claims');
+            ->assertDontSee('data-claims-hr', false);
     }
 
     public function test_personal_tiles_show_only_the_viewers_own_claims_not_company_total(): void

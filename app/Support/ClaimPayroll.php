@@ -117,10 +117,12 @@ final class ClaimPayroll
      * that last payroll already holds their payslip without the claim, `state` says whether
      * it can still be redone (rebuild) or not (outside); stateText() words every state.
      * `leaverDay` is the last working day (Y-m-d) only when it gave `due` an earlier month
-     * than the submission date does, else null.
+     * than the submission date does, else null. `finalPay` is true when no monthly run takes the
+     * claim any more and only the leaver's own final pay run, not made yet, will: it says
+     * which run, and changes nothing about which month or state the claim has.
      *
      * @param  Collection<int, Claim>  $claims
-     * @return array<int, array{period: string, due: string, late: bool, state: string, run: PayrollRun|null, leaverDay: string|null}>
+     * @return array<int, array{period: string, due: string, late: bool, state: string, run: PayrollRun|null, leaverDay: string|null, finalPay: bool}>
      */
     public static function forClaims(Collection $claims): array
     {
@@ -130,7 +132,7 @@ final class ClaimPayroll
         }
 
         $runByClaim = [];
-        Payslip::with('payrollRun:id,period,label,status,payment_date,finalized_at')
+        Payslip::with('payrollRun:id,period,kind,label,status,payment_date,finalized_at')
             ->whereIn('employee_id', $claims->pluck('employee_id')->unique()->values())
             ->whereNotNull('claim_ids')
             ->get(['id', 'employee_id', 'payroll_run_id', 'claim_ids'])
@@ -166,6 +168,7 @@ final class ClaimPayroll
             }
             $period = $run?->period;
             $state = $run === null ? self::STATE_WAITING : ($claim->status === 'paid' ? self::STATE_PAID : self::STATE_IN_PAYROLL);
+            $finalPay = false;
             if ($period === null) {
                 if (! in_array($claim->status, ['submitted', 'verified', 'approved'], true)) {
                     continue;
@@ -183,6 +186,7 @@ final class ClaimPayroll
                     // Gone from the monthly payroll with no last payroll yet: their final pay run
                     // for the leaving month will take it.
                     $period = $leaverMonth[$claim->employee_id];
+                    $finalPay = true;
                 } else {
                     // Still on the monthly payroll, the next run takes all a leaver's claims.
                     $period = self::nextOpen(max($due, $floor), $taken);
@@ -193,7 +197,7 @@ final class ClaimPayroll
             $dueRunAt = $taken[$due] ?? null;
             $late = $period > $due && array_key_exists($due, $taken)
                 && ($claim->approved_at === null || $dueRunAt === null || $claim->approved_at->gte($dueRunAt));
-            $out[$claim->id] = ['period' => $period, 'due' => $due, 'late' => $late, 'state' => $state, 'run' => $run, 'leaverDay' => $byLeaving];
+            $out[$claim->id] = ['period' => $period, 'due' => $due, 'late' => $late, 'state' => $state, 'run' => $run, 'leaverDay' => $byLeaving, 'finalPay' => $finalPay];
         }
 
         return $out;
@@ -216,8 +220,8 @@ final class ClaimPayroll
             // claim paid by hand, so paying it separately could pay it twice.
             self::STATE_OUTSIDE => ['Not in any payroll: HR to check', 'Tiada dalam mana-mana gaji: HR perlu semak'],
             self::STATE_REBUILD => [
-                'Needs the '.$month->format('F Y').' payroll redone: HR to delete it and create it again',
-                'Gaji '.$month->locale('ms')->translatedFormat('F Y').' perlu dibuat semula: HR perlu padam dan cipta semula',
+                'HR to delete and recreate the '.$month->format('F Y').' payroll',
+                'HR perlu padam dan buat semula gaji '.$month->locale('ms')->translatedFormat('F Y'),
             ],
             default => null,
         };

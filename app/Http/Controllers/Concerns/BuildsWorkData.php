@@ -429,7 +429,8 @@ trait BuildsWorkData
             'period' => $request->query('period') === 'range' ? 'range' : 'all',
             'from' => min($from, $to),
             'to' => max($from, $to),
-            'q' => trim((string) $request->query('q')),
+            // A value sent as an array (q[]=x) is read as no search, never cast.
+            'q' => is_string($q = $request->query('q')) ? trim($q) : '',
         ];
     }
 
@@ -539,25 +540,10 @@ trait BuildsWorkData
                 ->flatMap(fn (string $key) => $data[$key] ?? collect())
         )) : [];
 
-        if ($privileged && ! config('amanahku.claims_hr_ledger')) {
-            // The All claims list production has (8ec5f9eb), while the HR view by payroll is
-            // switched off: one month at a time by claim date (this month unless
-            // ?claims_month= says otherwise), every claim in it, so its totals are real. Each
-            // row's payroll is read from ClaimPayroll like every other claims list, so a claim
-            // moved to a later payroll or outside payroll (a leaver) says so.
-            $month = (string) $request->query('claims_month');
-            $month = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) === 1 ? $month : now()->format('Y-m');
-            $start = Carbon::createFromFormat('Y-m-d', $month.'-01')->startOfDay();
-            $data['claimsMonth'] = $month;
-            $data['allClaims'] = Claim::with('employee')->whereBetween('date', [$start, $start->copy()->endOfMonth()])
-                ->latest('date')->get();
-            if ($payrollAllowed) {
-                $data['claimPayroll'] += ClaimPayroll::forClaims($data['allClaims']);
-            }
-        } elseif ($privileged) {
-            // Company-wide claims ledger, management/hr only: by payroll month, with the
-            // summary cards, filters and paging (ClaimLedger). Its rows read the same
-            // ClaimPayroll answer, added to the map the timeline partial reads.
+        if ($privileged) {
+            // Company-wide claims ledger, management/hr only: one payroll month in three steps,
+            // with filters and paging (ClaimLedger). Its rows read the same ClaimPayroll
+            // answer, added to the map the timeline partial reads.
             $ledger = ClaimLedger::build($request);
             $data['claimLedger'] = $ledger;
             $data['allClaims'] = $ledger['list'];

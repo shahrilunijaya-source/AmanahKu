@@ -439,9 +439,11 @@ class LeaveYearChargingTest extends TestCase
         $hr = $this->member('hr', 'HR');
 
         $this->as($hr)->get('/app/leave-setup')->assertOk()
-            ->assertSee('Flat days / year', false)
-            ->assertSee('Used up to 2026, and from 2027 when no service rule below fits.', false)
-            ->assertSee('Days by years of service, from 2027 (optional)', false);
+            // The flat figure sits under Advanced, marked for 2026 only; the service rows
+            // say they start in the rules year.
+            ->assertSee('Days a year for 2026 only:', false)
+            ->assertSee("t('By completed years of service, from ' + rulesFrom + '.'", false)
+            ->assertSee("t('The rows above start in ' + rulesFrom + '.'", false);
     }
 
     public function test_the_audit_log_reads_service_tiers_as_a_rule(): void

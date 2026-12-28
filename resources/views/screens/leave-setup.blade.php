@@ -16,7 +16,7 @@
     ],
     'ms'  => [
         'title' => 'Tetapan cuti',
-        'body'  => 'Tetapkan baki cuti permulaan setiap orang, mengikut jenis cuti. Gunakan ini untuk membawa ke hadapan baki daripada sistem terdahulu semasa mula guna — taip bilangan hari yang tinggal bagi setiap orang, kemudian simpan. Ini adalah baki langsung: terakru bulanan ditambah kepadanya, dan cuti diluluskan ditolak daripadanya.',
+        'body'  => 'Tetapkan baki cuti permulaan setiap orang, mengikut jenis cuti. Gunakan ini untuk membawa ke hadapan baki daripada sistem terdahulu semasa mula guna — taip bilangan hari yang tinggal bagi setiap orang, kemudian simpan. Ini adalah baki langsung: hari yang diperoleh setiap bulan ditambah kepadanya, dan cuti diluluskan ditolak daripadanya.',
         'who'   => 'HR & Pengurusan',
         'steps' => [
             'Buka tab Baki dan cari orang itu. Setiap lajur ialah satu jenis cuti (tahunan, sakit, dan sebagainya).',
@@ -37,8 +37,17 @@
 
 <div x-data="{
         tab: @js($initialTab),
+        {{-- The page intro speaks for the tab that is open; the header listens for uj-page-sub. --}}
+        intros: {
+            types: { en: 'Set the rules for each leave type: how many days a year, what happens to unused days, and how staff apply.', ms: 'Tetapkan peraturan setiap jenis cuti: berapa hari setahun, apa jadi pada baki yang tidak habis, dan cara staf memohon.' },
+            holidays: { en: 'The public holidays that leave and attendance count around.', ms: 'Cuti umum yang diambil kira oleh cuti dan kehadiran.' },
+            balances: { en: 'Set each person\'s opening leave balance: carry forward balances from your previous system.', ms: 'Tetapkan baki cuti permulaan setiap orang: bawa ke hadapan baki daripada sistem terdahulu anda.' },
+            replacement: { en: 'Give staff the days they earned by working a rest day.', ms: 'Beri staf hari yang diperoleh kerana bekerja pada hari rehat.' },
+        },
+        init() { this.$nextTick(() => this.$dispatch('uj-page-sub', this.intros[this.tab])); },
         go(t) {
             this.tab = t;
+            this.$dispatch('uj-page-sub', this.intros[t]);
             // Keep the URL honest without navigating, so a save (which redirects back) and
             // a shared link both land on the tab you were on.
             const u = new URL(window.location);
@@ -92,47 +101,58 @@
         </div>
     @endif
 
-    <div class="uj-card" style="padding:0;margin-bottom:14px;" x-data="{ open: false }">
-        <button @click="open = ! open" type="button" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 20px;background:none;cursor:pointer;border:0;">
+    <div class="uj-card" style="padding:0;margin-bottom:14px;" x-data="{ open: @js(old('_form') === 'new') }">
+        <button @click="open = ! open" type="button" :aria-expanded="open" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 20px;background:none;cursor:pointer;border:0;">
             <span style="display:flex;align-items:center;gap:9px;font-size:13.5px;font-weight:600;color:var(--ink);">
-                <span style="width:24px;height:24px;border-radius:7px;background:var(--red-tint);color:var(--red);display:flex;align-items:center;justify-content:center;font-size:16px;line-height:1;">+</span>
+                <span aria-hidden="true" style="width:24px;height:24px;border-radius:7px;background:var(--red-tint);color:var(--red);display:flex;align-items:center;justify-content:center;font-size:16px;line-height:1;">+</span>
                 <span x-text="$store.ui.lang==='en' ? 'Add leave type' : 'Tambah jenis cuti'">Add leave type</span>
             </span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :style="open ? 'transform:rotate(180deg);transition:.15s' : 'transition:.15s'"><path d="M6 9l6 6 6-6"/></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" :style="open ? 'transform:rotate(180deg);transition:.15s' : 'transition:.15s'"><path d="M6 9l6 6 6-6"/></svg>
         </button>
         <div x-show="open" x-cloak style="padding:18px 22px;border-top:1px solid var(--hairline);">
-            @include('partials.leave-type-form', ['type' => null, 'allLeaveTypes' => $leaveTypes, 'action' => route('leave.types.store'), 'submitLabel' => 'Add leave type'])
+            @include('partials.leave-type-form', ['type' => null, 'allLeaveTypes' => $leaveTypes, 'action' => route('leave.types.store')])
         </div>
     </div>
 
+    {{-- A type with balances or requests cannot be deleted. Nothing to decide, so this is
+         a message with one neutral OK, not the confirm dialog (red is for deleting). --}}
+    <dialog x-data="{ title: { en: '', ms: '' } }" @lt-in-use.window="title = $event.detail; $el.showModal()" id="lt-in-use" aria-labelledby="lt-in-use-title"
+            style="margin:auto;width:calc(100% - 40px);max-width:420px;padding:24px;border:0;border-radius:16px;box-shadow:0 24px 70px rgba(31,30,26,.30);">
+        <form method="dialog" style="display:flex;flex-direction:column;gap:12px;margin:0;">
+            <h2 id="lt-in-use-title" style="font-size:16px;font-weight:600;color:var(--ink);margin:0;" x-text="$store.ui.lang==='en' ? title.en : title.ms"></h2>
+            <p style="font-size:13.5px;color:var(--muted);margin:0;line-height:1.5;"
+               x-text="$store.ui.lang==='en' ? 'Staff already have balances or requests for this leave, so it cannot be deleted. It stays in the list.' : 'Staf sudah ada baki atau permohonan untuk cuti ini, jadi ia tidak boleh dipadam. Ia kekal dalam senarai.'"></p>
+            <div style="display:flex;justify-content:flex-end;margin-top:4px;">
+                <button type="submit" autofocus class="uj-btn-ghost" style="height:38px;padding:0 20px;font-size:13px;">OK</button>
+            </div>
+        </form>
+    </dialog>
+    <style>#lt-in-use::backdrop { background: rgba(31,30,26,.55); backdrop-filter: blur(2px); }</style>
+
     @foreach ($leaveTypes as $lt)
-        @php $pill = 'font-size:10.5px;padding:2px 8px;'; @endphp
-        <div class="uj-card" style="padding:14px 20px;margin-bottom:10px;" x-data="{ edit: false }">
-            <div style="display:flex;gap:12px;align-items:center;">
-                <div style="flex:1;min-width:0;">
-                    <div style="font-size:13.5px;color:var(--ink);font-weight:500;">{{ $lt->name }}</div>
-                    <div style="display:flex;gap:6px;margin-top:5px;flex-wrap:wrap;">
-                        @if ($lt->deducts_from_leave_type_id)
-                            {{-- Spends another type's balance: no days of its own to show. --}}
-                        @elseif ($lt->serviceTiers() !== [])
-                            <span class="uj-pill" style="background:var(--canvas);color:var(--ink);{{ $pill }}" title="Days a year by completed years of service">{{ $lt->serviceTiersLabel() }} <span x-text="$store.ui.lang==='en' ? 'days/yr by service' : 'hari/thn ikut khidmat'">days/yr by service</span></span>
-                        @else
-                            <span class="uj-pill" style="background:var(--canvas);color:var(--muted);{{ $pill }}">{{ $lt->entitlement + 0 }} <span x-text="$store.ui.lang==='en' ? 'days/yr' : 'hari/thn'">days/yr</span></span>
-                        @endif
-                        @if ($lt->min_notice_days)<span class="uj-pill" style="background:var(--canvas);color:var(--muted);{{ $pill }}">{{ $lt->min_notice_days }}<span x-text="$store.ui.lang==='en' ? 'd notice' : 'h notis'">d notice</span></span>@endif
-                        @if ($lt->requires_attachment)<span class="uj-pill" style="background:var(--canvas);color:var(--muted);{{ $pill }}"><span x-text="$store.ui.lang==='en' ? 'Attachment' : 'Lampiran'">Attachment</span></span>@endif
-                        @if ($lt->is_unplanned)<span class="uj-pill" style="background:var(--canvas);color:var(--muted);{{ $pill }}"><span x-text="$store.ui.lang==='en' ? 'Unplanned' : 'Tidak dirancang'">Unplanned</span></span>@endif
-                        @if ($lt->deducts_from_leave_type_id)<span class="uj-pill" style="background:var(--red-tint);color:var(--red);{{ $pill }}">⚠ <span x-text="$store.ui.lang==='en' ? 'Deducts from {{ $leaveTypes->firstWhere('id', $lt->deducts_from_leave_type_id)?->name ?? 'Annual' }}' : 'Ditolak dari {{ $leaveTypes->firstWhere('id', $lt->deducts_from_leave_type_id)?->name ?? 'Tahunan' }}'">Deducts</span></span>@endif
-                    </div>
+        @php
+            // The closed card says the whole rule in one sentence, in both languages.
+            $sentence = \App\Support\LeaveTypeSentence::for($lt, $leaveTypes);
+            $inUse = in_array($lt->id, $leaveTypesInUse ?? [], true);
+            $msName = \App\Models\LeaveType::malayName($lt->name);
+        @endphp
+        <div class="uj-card" style="padding:14px 20px;margin-bottom:10px;" x-data="{ edit: @js(old('_form') === (string) $lt->id) }">
+            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+                <div style="flex:1;min-width:220px;">
+                    <h3 style="font-size:13.5px;color:var(--ink);font-weight:600;margin:0;">{{ $lt->name }}</h3>
+                    <p style="font-size:12.5px;color:var(--muted);margin:3px 0 0;line-height:1.45;" x-text="$store.ui.lang==='en' ? @js($sentence['en']) : @js($sentence['ms'])">{{ $sentence['en'] }}</p>
                 </div>
-                <button @click="edit = ! edit" type="button" class="uj-btn-ghost" style="height:32px;font-size:12px;padding:0 13px;"><span x-text="edit ? ($store.ui.lang==='en' ? 'Close' : 'Tutup') : ($store.ui.lang==='en' ? 'Edit' : 'Sunting')">Edit</span></button>
-                <form method="post" action="{{ route('leave.types.delete', $lt) }}" onsubmit="return ujAsk(this, 'Delete this leave type?')">
-                    @csrf
-                    <button type="submit" class="uj-btn-ghost" style="height:32px;font-size:12px;padding:0 13px;color:var(--error);"><span x-text="$store.ui.lang==='en' ? 'Delete' : 'Padam'">Delete</span></button>
-                </form>
+                <button @click="edit = ! edit" type="button" class="uj-btn-ghost" :aria-expanded="edit" style="height:32px;font-size:12px;padding:0 14px;"><span x-text="edit ? ($store.ui.lang==='en' ? 'Close' : 'Tutup') : ($store.ui.lang==='en' ? 'Edit' : 'Sunting')">Edit</span></button>
             </div>
             <div x-show="edit" x-cloak style="margin-top:14px;padding-top:14px;border-top:1px solid var(--hairline-soft);">
-                @include('partials.leave-type-form', ['type' => $lt, 'allLeaveTypes' => $leaveTypes, 'action' => route('leave.types.update', $lt), 'submitLabel' => 'Save changes'])
+                @include('partials.leave-type-form', ['type' => $lt, 'allLeaveTypes' => $leaveTypes, 'action' => route('leave.types.update', $lt)])
+                {{-- Delete sits under the form, quieter than Edit, and says what it does first.
+                     A type with balances or requests cannot go (the server refuses too). --}}
+                <form method="post" action="{{ route('leave.types.delete', $lt) }}" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--hairline-soft);"
+                      @submit.prevent="@if ($inUse) $dispatch('lt-in-use', { en: @js($lt->name.' cannot be deleted'), ms: @js($msName.' tidak boleh dipadam') }) @else $store.ask.form($el, { title: $store.ui.lang==='en' ? @js('Delete '.$lt->name.'?') : @js('Padam '.$msName.'?'), body: $store.ui.lang==='en' ? @js('It leaves the list and staff can no longer apply for it. Any type taken from it goes back to its own balance. This cannot be undone.') : @js('Ia dibuang daripada senarai dan staf tidak boleh memohonnya lagi. Jenis yang diambil daripadanya kembali kepada baki sendiri. Ini tidak boleh dibatalkan.'), ok: $store.ui.lang==='en' ? 'Delete' : 'Padam' }) @endif">
+                    @csrf
+                    <button type="submit" style="background:none;border:0;padding:0;font-size:12px;color:var(--muted);cursor:pointer;text-decoration:underline;"><span x-text="$store.ui.lang==='en' ? 'Delete this leave type' : 'Padam jenis cuti ini'">Delete this leave type</span></button>
+                </form>
             </div>
         </div>
     @endforeach

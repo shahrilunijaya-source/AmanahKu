@@ -196,7 +196,9 @@
             $wideScreens = ['directory', 'team-board', 'staff-load', 'reports',
                 'roles', 'calendar', 'dash', 'attendance-admin', 'attendance-report', 'timesheet-reports',
                 'messages', 'orgchart', 'board', 'side-quests', 'progression', 'profile',
-                'payroll-my', 'payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form'];
+                'payroll-my', 'payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form',
+                // Leave setup: the type form keeps its live example beside it, the balances a wide grid.
+                'leave-setup'];
             // The claims screen's All claims tab is a wide table; its other tabs keep the
             // focused measure (the screen toggles the class as tabs change).
             $isWide = ! $embed && (in_array($screen ?? null, $wideScreens, true)

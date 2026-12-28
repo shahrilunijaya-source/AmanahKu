@@ -8,7 +8,9 @@
      payslip holds the claim, or the month it is due in. "Paid" only once that run is
      finalized, which is when payroll flips the claim to paid.
 
-     Params: $c (Claim). Shared from claims.blade.php's scope: $payrollAllowed, $claimPayroll. --}}
+     Params: $c (Claim); $finalPayAware (bool, HR view only): a claim only a leaver's final pay
+     run, not made yet, will take (ClaimPayroll `finalPay`) names that pay instead of the month's.
+     Shared from claims.blade.php's scope: $payrollAllowed, $claimPayroll. --}}
 @php
     $actor = fn (string $relation) => $c->relationLoaded($relation) ? $c->{$relation}?->name : null;
     // Defaults on so a caller that omits it keeps today's behaviour.
@@ -33,6 +35,9 @@
     $msDate = fn ($d) => $d->locale('ms')->translatedFormat('j M Y');
     // A leaver's claim their last payroll left out: ClaimPayroll words it, the same in every view.
     $stateText = $pay ? \App\Support\ClaimPayroll::stateText($pay) : null;
+    // HR view: a leaver's claim that only their own final pay, not made yet, will take.
+    $finalPay = ($finalPayAware ?? false) && $run === null && $stateText === null && ($pay['finalPay'] ?? false);
+    $first = $finalPay ? \App\Support\ClaimLedger::firstName($c) : '';
 
     $steps = [['state' => 'done', 'en' => 'Submitted', 'ms' => 'Dihantar', 'who' => null, 'at' => $c->created_at]];
     $verified = ['state' => 'done', 'en' => 'Verified by manager', 'ms' => 'Disahkan oleh pengurus', 'who' => $actor('verifiedBy'), 'at' => $c->verified_at];
@@ -62,6 +67,7 @@
                 $c->status === 'paid' => ['state' => 'done', 'en' => $payEn ? 'Paid in the '.$payEn : 'Paid', 'ms' => $payMs ? 'Dibayar dalam '.$payMs : 'Dibayar', 'who' => null, 'at' => null, 'on' => $paidOn],
                 $inRun => ['state' => 'current', 'en' => 'In the '.$payEn, 'ms' => 'Dalam '.$payMs, 'who' => null, 'at' => null, 'note' => $payNote],
                 $stateText !== null => ['state' => ($pay['state'] ?? null) === \App\Support\ClaimPayroll::STATE_OUTSIDE ? 'rejected' : 'pending', 'en' => $stateText[0], 'ms' => $stateText[1], 'who' => null, 'at' => null],
+                $finalPay => ['state' => 'pending', 'en' => 'Goes into '.$first."'s final pay", 'ms' => 'Akan masuk gaji akhir '.$first, 'who' => null, 'at' => null, 'note' => ['Final pay not made yet', 'Gaji akhir belum dibuat']],
                 $payEn !== null && $dueMonth => ['state' => 'pending', 'en' => 'Moved to the '.$payEn, 'ms' => 'Dipindahkan ke '.$payMs, 'who' => null, 'at' => null, 'note' => $payNote],
                 $payEn !== null => ['state' => 'pending', 'en' => 'Goes into the '.$payEn, 'ms' => 'Akan masuk '.$payMs, 'who' => null, 'at' => null, 'note' => $payNote],
                 default => ['state' => 'pending', 'en' => 'Pays next payroll run', 'ms' => 'Dibayar dalam gaji berikutnya', 'who' => null, 'at' => null],
@@ -77,14 +83,23 @@
     $holder = $viewerIsClaimant ? null : ($c->employee?->relationLoaded('reportsTo') ? $c->employee->reportsTo?->display_name : null);
     $managerEn = $viewerIsClaimant ? 'your manager' : ($holder ?? 'the manager');
     $managerMs = $viewerIsClaimant ? 'pengurus anda' : ($holder ?? 'pengurus');
-    $thenEn = $payEn && $payrollAllowed ? ($stateText ? ' '.$stateText[0].'.' : ' Goes into the '.$payEn.' once approved.'.$movedEn) : '';
-    $thenMs = $payMs && $payrollAllowed ? ($stateText ? ' '.$stateText[1].'.' : ' Akan masuk '.$payMs.' selepas diluluskan.'.$movedMs) : '';
+    $thenEn = $payEn && $payrollAllowed ? match (true) {
+        $stateText !== null => ' '.$stateText[0].'.',
+        $finalPay => ' Goes into '.$first."'s final pay once approved.",
+        default => ' Goes into the '.$payEn.' once approved.'.$movedEn,
+    } : '';
+    $thenMs = $payMs && $payrollAllowed ? match (true) {
+        $stateText !== null => ' '.$stateText[1].'.',
+        $finalPay => ' Akan masuk gaji akhir '.$first.' selepas diluluskan.',
+        default => ' Akan masuk '.$payMs.' selepas diluluskan.'.$movedMs,
+    } : '';
     $declinedBy = $actor('rejectedBy');
     $nextEn = match (true) {
         $c->status === 'submitted' => 'Waiting for '.$managerEn.' to verify.'.$thenEn,
         $c->status === 'verified' => 'Waiting for management’s final approval.'.$thenEn,
         $c->status === 'approved' && $inRun => 'In the '.$payEn.'. Paid when HR confirms that payroll.'.$movedEn,
         $c->status === 'approved' && $stateText && $payrollAllowed => 'Approved. '.$stateText[0].'.',
+        $c->status === 'approved' && $finalPay && $payrollAllowed => 'Approved. Goes into '.$first."'s final pay, which HR has not made yet.",
         $c->status === 'approved' => 'Approved.'.($payrollAllowed ? ($payEn ? ' Goes into the '.$payEn.'.'.$movedEn : ' Pays in the next payroll run.') : ''),
         $c->status === 'paid' => 'Paid'.($payEn ? ' in the '.$payEn : '').($paidOn ? ' on '.$paidOn->format('j M Y') : '').'.'.$movedEn,
         // Declining records no reason (claims have no column for one), so say so plainly.
@@ -97,6 +112,7 @@
         $c->status === 'verified' => 'Menunggu kelulusan akhir pengurusan.'.$thenMs,
         $c->status === 'approved' && $inRun => 'Dalam '.$payMs.'. Dibayar apabila HR mengesahkan gaji itu.'.$movedMs,
         $c->status === 'approved' && $stateText && $payrollAllowed => 'Diluluskan. '.$stateText[1].'.',
+        $c->status === 'approved' && $finalPay && $payrollAllowed => 'Diluluskan. Akan masuk gaji akhir '.$first.', yang belum dibuat oleh HR.',
         $c->status === 'approved' => 'Diluluskan.'.($payrollAllowed ? ($payMs ? ' Akan masuk '.$payMs.'.'.$movedMs : ' Dibayar dalam gaji berikutnya.') : ''),
         $c->status === 'paid' => 'Dibayar'.($payMs ? ' dalam '.$payMs : '').($paidOn ? ' pada '.$msDate($paidOn) : '').'.'.$movedMs,
         $c->status === 'rejected' => ($declinedBy ? "Ditolak oleh {$declinedBy}." : 'Ditolak.').' Tiada sebab diberikan.',

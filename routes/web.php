@@ -274,6 +274,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/leave-setup/types', [LeaveSetupController::class, 'storeLeaveType'])->name('leave.types.store');
         Route::post('/app/leave-setup/types/standard', [LeaveSetupController::class, 'loadStandardTypes'])->name('leave.types.standard');
         Route::post('/app/leave-setup/types/{leaveType}', [LeaveSetupController::class, 'updateLeaveType'])->name('leave.types.update');
+        // Read-only: how many staff a change to this type would move, shown before saving.
+        Route::post('/app/leave-setup/types/{leaveType}/preview', [LeaveSetupController::class, 'previewLeaveType'])->name('leave.types.preview');
         Route::post('/app/leave-setup/types/{leaveType}/delete', [LeaveSetupController::class, 'deleteLeaveType'])->name('leave.types.delete');
         // Public holidays managed alongside leave types on the Leave Setup screen.
         Route::post('/app/leave-setup/holidays', [LeaveSetupController::class, 'storeHoliday'])->name('holiday.store');
