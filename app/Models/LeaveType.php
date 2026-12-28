@@ -55,6 +55,21 @@ class LeaveType extends Model
     }
 
     /**
+     * Names for the day tiles: short on a tile ("Annual" / "Tahunan"), full on the balance
+     * line ("Annual leave" / "Cuti tahunan").
+     *
+     * @return array{en: string, ms: string, enFull: string, msFull: string}
+     */
+    public static function tileNames(string $name): array
+    {
+        $bare = self::bareName($name);
+        $malay = self::malayName($name);
+        $short = preg_replace('/^Cuti\s+/u', '', $malay) ?: $malay;
+
+        return ['en' => $bare, 'ms' => mb_strtoupper(mb_substr($short, 0, 1)).mb_substr($short, 1), 'enFull' => $bare.' leave', 'msFull' => $malay];
+    }
+
+    /**
      * Service tiers as HR reads them: "under 2 yrs 14 days · 2–4 yrs 18 · 5+ yrs 22".
      *
      * @param  array<int, mixed>  $tiers  as stored, so any shape is tolerated

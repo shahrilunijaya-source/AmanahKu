@@ -9,6 +9,7 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\LeaveLedger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
@@ -259,7 +260,7 @@ class LeaveYearChargingTest extends TestCase
         $html = $this->as($staff)->get('/app/leave')->assertOk()->getContent();
 
         preg_match_all('/x-data="([^"]*)"/', $html, $attributes);
-        $script = collect($attributes[1])->first(fn (string $js) => str_contains($js, 'dayList('));
+        $script = collect($attributes[1])->first(fn (string $js) => str_contains($js, 'dayModel('));
 
         $this->assertNotNull($script, 'The apply form script was cut before the split code.');
         $this->assertStringContainsString('blocker()', $script);
@@ -293,7 +294,12 @@ class LeaveYearChargingTest extends TestCase
         $this->as($director)->get('/app/leave?tab=approvals')->assertOk()
             ->assertSee('29 Dec: Annual 2026. 30–31 Dec: Unpaid. 1 Jan: Annual 2027. 4–5 Jan: Unpaid.', false)
             ->assertSee('29 Dis: Cuti tahunan 2026. 30–31 Dis: Tanpa gaji. 1 Jan: Cuti tahunan 2027. 4–5 Jan: Tanpa gaji.', false)
-            ->assertSee('Balance after approval: Annual 2026 0 · Annual 2027 0', false);
+            ->assertSee('ujd-tiles', false);
+        $this->assertSame(
+            [['y' => '2026', 'before' => 1.0, 'after' => 0.0], ['y' => '2027', 'before' => 1.0, 'after' => 0.0]],
+            LeaveLedger::dayModel($leave)['bal'],
+            'Each year the approval spends, its balance before and after.',
+        );
 
         $this->as($director)->post("/app/leave/{$leave->id}/approve")->assertRedirect();
 

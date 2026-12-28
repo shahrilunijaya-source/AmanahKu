@@ -282,6 +282,13 @@
                                         <span style="display:block;color:var(--muted);font-size:var(--t-sm);">— {{ $r->verifiedBy?->name }}</span>
                                     </div>
                                 @endif
+                                @php $myDayModel = in_array($r->status, ['submitted', 'verified', 'approved'], true) ? \App\Services\LeaveLedger::dayModel($r) : null; @endphp
+                                @if ($myDayModel)
+                                    {{-- The days as a picture, as on the form: what pays for each one. --}}
+                                    <div style="margin-bottom:11px;" x-data="{ dm: @js($myDayModel) }">
+                                        @include('partials.leave-day-tiles', ['model' => $myDayModel])
+                                    </div>
+                                @endif
                                 @include('partials.leave-timeline', ['r' => $r, 'assignedVerifiers' => $leaveVerifiers])
                                 @if (in_array($r->status, ['submitted', 'verified'], true) || ($r->status === 'approved' && ! $r->paid_at && $r->date_from->isFuture()))
                                     <form method="post" action="{{ route('leave.cancel', $r) }}" style="margin-top:11px;">
