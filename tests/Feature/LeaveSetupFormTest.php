@@ -13,6 +13,7 @@ use App\Support\LeaveTypeSentence;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -273,11 +274,11 @@ class LeaveSetupFormTest extends TestCase
         $state = $this->stateOf($this->annual);
         $state['tiers'][1]['days'] = '20';
         $this->asHr()->postJson(route('leave.types.preview', $this->annual), $this->posted($state))
-            ->assertOk()->assertExactJson(['year' => 2027, 'staff' => 2]);
+            ->assertOk()->assertExactJson(['year' => 2027, 'staff' => 2, 'kept' => 0]);
 
         // Untouched: nobody.
         $this->asHr()->postJson(route('leave.types.preview', $this->annual), $this->posted($this->stateOf($this->annual)))
-            ->assertExactJson(['year' => 2027, 'staff' => 0]);
+            ->assertExactJson(['year' => 2027, 'staff' => 0, 'kept' => 0]);
 
         // It is only a look: nothing saved, nothing audited.
         $this->assertSame(18.0, $this->annual->fresh()->serviceTiers()[1]['days']);
@@ -291,7 +292,7 @@ class LeaveSetupFormTest extends TestCase
         $state['tiers'][1]['years'] = '0';
 
         $this->asHr()->postJson(route('leave.types.preview', $this->annual), $this->posted($state))
-            ->assertOk()->assertExactJson(['year' => 2027, 'staff' => null]);
+            ->assertOk()->assertExactJson(['year' => 2027, 'staff' => null, 'kept' => 0]);
     }
 
     public function test_only_hr_and_management_may_see_the_count_and_only_for_their_own_types(): void
@@ -370,5 +371,157 @@ class LeaveSetupFormTest extends TestCase
             ->assertSee('@submit.prevent="submit($event)"', false)
             ->assertSee("el.scrollIntoView({ block: 'center', behavior: 'instant' });", false)
             ->assertSee('el.focus({ preventScroll: true });', false);
+    }
+
+    /**
+     * Checker fault 1: Annual 0y 15 · 5y 19 · 10y 20 with 17 for 2026 only. Removing the two
+     * extra rows keeps the first row, so 2027 follows 15 and 2026 keeps 17.
+     */
+    public function test_removing_rows_down_to_the_first_keeps_it_and_leaves_the_2026_figure_alone(): void
+    {
+        $this->annual->update(['entitlement' => 17, 'service_tiers' => [['years' => 0, 'days' => 15], ['years' => 5, 'days' => 19], ['years' => 10, 'days' => 20]]]);
+        $new = $this->staff('2024-02-01');
+        $long = $this->staff('2020-06-01');
+        foreach ([[$new, 15], [$long, 19]] as [$e, $days]) {
+            LeaveBalance::create(['employee_id' => $e->id, 'leave_type_id' => $this->annual->id, 'year' => 2027, 'balance' => $days]);
+        }
+
+        // What removeStep() leaves: the first row, its own days, still a table.
+        $state = $this->stateOf($this->annual);
+        $state['tiers'] = array_slice($state['tiers'], 0, 1);
+        $this->assertSame([['years' => '0', 'days' => '15']], $state['tiers']);
+
+        $this->asHr()->postJson(route('leave.types.preview', $this->annual), $this->posted($state))
+            ->assertExactJson(['year' => 2027, 'staff' => 1, 'kept' => 0]);
+        $this->asHr()->post(route('leave.types.update', $this->annual), $this->posted($state))->assertSessionHasNoErrors();
+
+        $fresh = $this->annual->fresh();
+        $this->assertSame([['years' => 0, 'days' => 15.0]], $fresh->serviceTiers());
+        $this->assertSame(17.0, $fresh->entitlement);
+        $this->assertSame(15.0, (float) LeaveBalance::where('employee_id', $new->id)->where('year', 2027)->value('balance'));
+        $this->assertSame(15.0, (float) LeaveBalance::where('employee_id', $long->id)->where('year', 2027)->value('balance'));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'Changed leave entitlement rule', 'target' => 'Annual · 0y 15 · 5y 19 · 10y 20 → 0y 15 · 1 balance(s) moved']);
+
+        // Adding a row back and saving again: 2026 still 17, the rows decide 2027.
+        $state = $this->stateOf($this->annual);
+        $state['tiers'][] = ['years' => '5', 'days' => '19'];
+        $this->asHr()->post(route('leave.types.update', $this->annual), $this->posted($state))->assertSessionHasNoErrors();
+        $this->assertSame(17.0, $this->annual->fresh()->entitlement);
+        $this->assertSame(19.0, (float) LeaveBalance::where('employee_id', $long->id)->where('year', 2027)->value('balance'));
+
+        // The browser side: the first row cannot go, the 2026 figure is never copied in, and
+        // focus is moved through the root taken before the row is removed.
+        $this->asHr()->get('/app/leave-setup')->assertOk()
+            ->assertSee('if (i === 0) return;', false)
+            ->assertSee('const root = this.$root;', false)
+            ->assertSee("root.querySelector('[data-add-step]')?.focus()", false)
+            ->assertDontSee("this.ent = this.ent === '' ? this.tiers[0].days : this.ent", false);
+    }
+
+    /**
+     * Checker fault 2: switching monthly earning on Annual. People whose 2027 row is not open
+     * yet open at 0 instead of 15 or 19 (and back), so they are counted; rows already open
+     * keep their figure, and the count says so instead of "nobody changes".
+     */
+    public function test_switching_monthly_earning_counts_the_unopened_and_names_the_open_ones(): void
+    {
+        $this->annual->update(['service_tiers' => [['years' => 0, 'days' => 15], ['years' => 5, 'days' => 19]]]);
+        $handTyped = $this->staff('2018-01-01');
+        LeaveBalance::create(['employee_id' => $handTyped->id, 'leave_type_id' => $this->annual->id, 'year' => 2027, 'balance' => 20, 'entitlement' => 20]);
+        $open = [];
+        foreach (['2024-02-01', '2019-06-01'] as $joined) {
+            $open[] = $e = $this->staff($joined);
+            LeaveBalance::create(['employee_id' => $e->id, 'leave_type_id' => $this->annual->id, 'year' => 2026, 'balance' => 10]);
+            LeaveBalance::create(['employee_id' => $e->id, 'leave_type_id' => $this->annual->id, 'year' => 2027, 'balance' => 15]);
+        }
+        foreach (['2025-03-01', '2021-01-01', '2016-05-01'] as $joined) {
+            $e = $this->staff($joined);
+            LeaveBalance::create(['employee_id' => $e->id, 'leave_type_id' => $this->annual->id, 'year' => 2026, 'balance' => 10]);
+        }
+        $this->staff('2015-01-01'); // not offered Annual: never counted
+
+        $state = $this->stateOf($this->annual);
+        $state['accrual'] = '1.25';
+        $this->asHr()->postJson(route('leave.types.preview', $this->annual), $this->posted($state))
+            ->assertExactJson(['year' => 2027, 'staff' => 3, 'kept' => 2]);
+
+        $this->asHr()->post(route('leave.types.update', $this->annual), $this->posted($state))->assertSessionHasNoErrors();
+        foreach ($open as $e) {
+            $this->assertSame(15.0, (float) LeaveBalance::where('employee_id', $e->id)->where('year', 2027)->value('balance'));
+        }
+
+        // And off again: the same three open at their rule again, the same two keep theirs.
+        $state = $this->stateOf($this->annual->fresh());
+        $state['accrual'] = '0';
+        $this->asHr()->postJson(route('leave.types.preview', $this->annual), $this->posted($state))
+            ->assertExactJson(['year' => 2027, 'staff' => 3, 'kept' => 2]);
+
+        $this->asHr()->get('/app/leave-setup')->assertOk()
+            ->assertSee('x-show="affected === 0 && ! kept"', false)
+            ->assertSee('kekal dengan angka sedia ada; ia tidak ikut perubahan ini.');
+    }
+
+    /** Checker fault 3: live Emergency holds 5.0 and takes from Annual. */
+    public function test_saving_a_type_taken_from_another_without_a_change_writes_nothing(): void
+    {
+        $emergency = $this->type('Emergency', ['entitlement' => 5.0, 'deducts_from_leave_type_id' => $this->annual->id, 'is_unplanned' => true]);
+        $chain = $this->type('Chain', ['entitlement' => 0, 'deducts_from_leave_type_id' => $emergency->id]);
+        $stamp = $emergency->fresh()->updated_at;
+        Carbon::setTestNow('2026-12-29 09:00:00');
+
+        // As MySQL hands the rows back: keys sorted, rows out of order. Still the same rule.
+        DB::table('leave_types')->where('id', $this->annual->id)->update(['service_tiers' => '[{"days": 18, "years": 5}, {"days": 15, "years": 0}]']);
+
+        foreach ([$emergency, $chain, $this->annual] as $type) {
+            $this->asHr()->post(route('leave.types.update', $type), $this->posted($this->stateOf($type)))
+                ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('ok', 'Nothing changed, so nothing was saved.');
+        }
+
+        $this->assertSame(5.0, $emergency->fresh()->entitlement);
+        $this->assertEquals($stamp, $emergency->fresh()->updated_at);
+        $this->assertSame(0, AuditLog::count());
+
+        // A real change to it still saves and keeps the stored 5.
+        $state = $this->stateOf($emergency);
+        $state['attach'] = true;
+        $this->asHr()->post(route('leave.types.update', $emergency), $this->posted($state))->assertSessionHasNoErrors();
+        $this->assertSame([5.0, true], [$emergency->fresh()->entitlement, $emergency->fresh()->requires_attachment]);
+        $this->assertSame(['Updated leave type'], AuditLog::pluck('action')->all());
+
+        // A new type taken from another still starts at 0.
+        $new = $this->posted($this->stateOf($chain));
+        $new['name'] = 'Chain two';
+        $new['entitlement'] = '4';
+        unset($new['_form']);
+        $this->asHr()->post(route('leave.types.store'), $new)->assertSessionHasNoErrors();
+        $this->assertSame(0.0, LeaveType::withoutGlobalScopes()->where('name', 'Chain two')->value('entitlement') + 0.0);
+    }
+
+    public function test_server_errors_are_plain_words_in_english_and_malay(): void
+    {
+        $state = $this->stateOf($this->annual);
+        $state['tiers'][1]['years'] = '0';
+        $state['tiers'][2] = ['years' => '10', 'days' => ''];
+        $payload = $this->posted($state);
+
+        $this->asHr()->from('/app/leave-setup')->post(route('leave.types.update', $this->annual), $payload)
+            ->assertSessionHasErrors([
+                'service_tiers.1.years' => 'Row 2: that year of service is already in another row.',
+                'service_tiers.2.days' => 'Row 3: enter the days.',
+            ]);
+
+        $this->asHr()->withUnencryptedCookie('amanahku-lang', 'ms')->from('/app/leave-setup')->post(route('leave.types.update', $this->annual), $payload)
+            ->assertSessionHasErrors([
+                'service_tiers.1.years' => 'Baris 2: tahun khidmat itu sudah ada di baris lain.',
+                'service_tiers.2.days' => 'Baris 3: isi bilangan hari.',
+            ]);
+
+        $payload['service_tiers'] = [['years' => '2', 'days' => '15']];
+        $this->asHr()->withUnencryptedCookie('amanahku-lang', 'ms')->from('/app/leave-setup')->post(route('leave.types.update', $this->annual), $payload)
+            ->assertSessionHasErrors(['service_tiers' => 'Baris pertama mesti bermula dari 0 tahun, supaya staf baharu juga dapat cuti ini.']);
+
+        $payload['service_tiers'] = [['years' => '0', 'days' => '18.3']];
+        $this->asHr()->withUnencryptedCookie('amanahku-lang', 'en')->from('/app/leave-setup')->post(route('leave.types.update', $this->annual), $payload)
+            ->assertSessionHasErrors(['service_tiers.0.days' => 'Row 1: use 0 to 366 days, in half days.']);
     }
 }

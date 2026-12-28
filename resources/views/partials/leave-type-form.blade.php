@@ -50,7 +50,7 @@
         const register = () => Alpine.data('leaveTypeForm', (cfg) => ({
             ...cfg,
             mode: cfg.tiers.length ? 'steps' : 'flat',
-            adv: false, affected: null, affectedYear: null, initial: null, dirty: false, timer: null,
+            adv: false, affected: null, affectedYear: null, kept: 0, initial: null, dirty: false, timer: null,
             t(en, ms) { return this.$store.ui.lang === 'en' ? en : ms; },
             n(v) { return v === '' || v === null || isNaN(Number(v)) ? '' : String(Number(Number(v).toFixed(2))); },
             init() {
@@ -78,6 +78,7 @@
                     if (! res.ok) { this.affected = null; return; }
                     const json = await res.json();
                     this.affected = this.dirty ? json.staff : null;
+                    this.kept = this.dirty ? (json.kept ?? 0) : 0;
                     this.affectedYear = json.year;
                 } catch (e) { this.affected = null; }
             },
@@ -94,15 +95,17 @@
                 }
                 this.$nextTick(() => this.$root.querySelector(`[data-step-years="${this.tiers.length - 1}"]`)?.focus());
             },
+            /**
+             * The first row (from 0 years) always stays, with its own days: it is the rule from
+             * the rules year on. The "only for this year" figure never takes its place, so the
+             * two stay apart however rows are added and removed.
+             */
             removeStep(i) {
+                if (i === 0) return;
+                // Taken now: the clicked row, and the magics bound to it, are gone after the splice.
+                const root = this.$root;
                 this.tiers.splice(i, 1);
-                if (this.tiers.length === 1) {
-                    // One step left from 0 is the same as one number for everyone.
-                    this.ent = this.ent === '' ? this.tiers[0].days : this.ent;
-                    this.mode = 'flat';
-                    this.tiers = [];
-                }
-                this.$nextTick(() => this.$root.querySelector('[data-add-step]')?.focus());
+                this.$nextTick(() => root.querySelector('[data-add-step]')?.focus());
             },
             /** A row with something wrong in it, or next to a wrong row, has no range hint. */
             rowBad(i) { return this.rowErrors[i] !== undefined; },
@@ -182,7 +185,10 @@
                             const ex = nx ? from + Math.ceil((Number(nx.years) - from) / 2) : from + 1;
                             return this.t(`Staff with ${ex} ${ex === 1 ? 'year\'s' : 'years\''} service: ${d(s.days) || 0} days.`, `Staf ${ex} tahun: ${d(s.days) || 0} hari.`);
                         });
-                        out.push(this.t(`In ${yr}: `, `Pada ${yr}: `) + lines.join(' '));
+                        // One row from 0 is one number for everyone from that year.
+                        out.push(this.tiers.length === 1
+                            ? this.t(`In ${yr}: everyone ${d(this.tiers[0].days) || 0} days.`, `Pada ${yr}: semua staf ${d(this.tiers[0].days) || 0} hari.`)
+                            : this.t(`In ${yr}: `, `Pada ${yr}: `) + lines.join(' '));
                         if (this.year < this.rulesFrom) out.push(this.t(`In ${this.year}: everyone ${d(this.ent) || 0} days.`, `Pada ${this.year}: semua staf ${d(this.ent) || 0} hari.`));
                     }
                     if (Number(this.accrual) > 0) out.push(this.t(`Days are earned ${d(this.accrual)} a month: ${d(this.accrual * 3)} after 3 months.`, `Hari diperoleh ${d(this.accrual)} sebulan: ${d(this.accrual * 3)} selepas 3 bulan.`));
@@ -410,7 +416,10 @@
                         x-text="{{ $lt ? "t('Save changes', 'Simpan perubahan')" : "t('Add leave type', 'Tambah jenis cuti')" }}">{{ $lt ? 'Save changes' : 'Add leave type' }}</button>
                 <span aria-live="polite" style="font-size:12.5px;color:var(--ink);">
                     <span x-show="affected !== null && affected > 0" x-cloak x-text="t('This changes the ' + affectedYear + ' balance for ' + affected + (affected === 1 ? ' person.' : ' staff.'), 'Ini mengubah baki ' + affectedYear + ' untuk ' + affected + ' staf.')"></span>
-                    <span x-show="affected === 0" x-cloak style="color:var(--muted);" x-text="t('No one\'s ' + affectedYear + ' balance changes.', 'Tiada baki ' + affectedYear + ' staf berubah.')"></span>
+                    <span x-show="affected === 0 && ! kept" x-cloak style="color:var(--muted);" x-text="t('No one\'s ' + affectedYear + ' balance changes.', 'Tiada baki ' + affectedYear + ' staf berubah.')"></span>
+                    {{-- Balances already open for that year keep their figure when monthly earning is
+                         switched (the save does not move them): said in words, not counted as "no change". --}}
+                    <span x-show="affected !== null && kept > 0" x-cloak style="color:var(--muted);" x-text="t(' ' + kept + (kept === 1 ? ' person whose ' : ' staff whose ') + affectedYear + ' balance is already open keep their figure; it does not follow this change.', ' ' + kept + ' staf yang baki ' + affectedYear + ' mereka sudah dibuka kekal dengan angka sedia ada; ia tidak ikut perubahan ini.')"></span>
                 </span>
         </div>
 
