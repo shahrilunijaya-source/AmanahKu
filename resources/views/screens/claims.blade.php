@@ -214,6 +214,7 @@
     .uj-ch-rc { display:inline-flex; color:var(--muted); padding:2px; border-radius:6px; }
     .uj-ch-rc:hover { color:var(--red); background:var(--red-tint); }
     .uj-ch-rc svg { width:14px; height:14px; }
+    .uj-ch-row .c-why { display:none; }
     .uj-ch-norc { display:inline !important; font-size:11px !important; color:var(--muted) !important; }
     .uj-ch-in { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:20px; padding:4px 20px 16px 128px; }
     .uj-ch-in-side { display:flex; flex-direction:column; gap:8px; align-items:flex-start; }
@@ -237,7 +238,12 @@
        status under them, then who holds it, then the date and payroll month. */
     @media (max-width:900px) {
         .uj-ch-cols { display:none; }
-        .uj-ch-grid.uj-ch-row { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"emp amt" "type st" "who who" "date pm"; gap:6px 12px; padding:13px 16px; }
+        /* The right column never takes more than half the card, so the name and type keep room;
+           the long "why" lines get their own full-width line at the bottom. */
+        .uj-ch-grid.uj-ch-row { grid-template-columns:minmax(0,1fr) fit-content(50%); grid-template-areas:"emp amt" "type st" "who who" "date pm" "why why"; gap:6px 12px; padding:13px 16px; }
+        .uj-ch-row .why-in { display:none !important; }
+        .uj-ch-row .c-why { display:block; grid-area:why; padding-top:6px; border-top:1px dashed var(--hairline); }
+        .uj-ch-row .c-why small + small { margin-top:3px; }
         .uj-ch-row .c-emp { grid-area:emp; }
         .uj-ch-row .c-amt { grid-area:amt; }
         .uj-ch-row .c-type { grid-area:type; }

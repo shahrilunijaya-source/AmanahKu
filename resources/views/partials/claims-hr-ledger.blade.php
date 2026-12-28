@@ -214,15 +214,26 @@
                         @if ($payrollAllowed && $m['hasPayroll'] && ! $m['unpaid'])
                             @php $pmp = $monthPair($m['month'], 'M Y'); @endphp
                             {{ $tx($pmp[0], $pmp[1]) }}
-                            @if ($m['payNote'])<small data-pay-note>{{ $tx($m['payNote'][0], $m['payNote'][1]) }}</small>@endif
+                            @if ($m['payNote'])<small class="why-in" data-pay-note>{{ $tx($m['payNote'][0], $m['payNote'][1]) }}</small>@endif
                         @elseif ($payrollAllowed)
                             <span class="uj-ch-dim">—</span>
                         @endif
                     </span>
                     <span class="c-st"><span class="uj-stamp" data-tone="{{ $m['unpaid'] && $st['reason'][0] === '' ? 'error' : ($stageTone[$stage] ?? 'muted') }}" @if ($m['unpaid']) data-pay-state="{{ $L['payroll'][$c->id]['state'] }}" @endif>{{ $tx($st['chip'][0], $st['chip'][1]) }}</span>
-                        @if ($st['note'][0] !== '')<small @if ($m['stuck'] || $m['unpaid']) class="uj-ch-late" @endif>{{ $tx($st['note'][0], $st['note'][1]) }}</small>@endif
-                        @if ($st['reason'][0] !== '')<small class="uj-ch-late" data-unpaid-reason>{{ $tx($st['reason'][0], $st['reason'][1]) }}</small>@endif
+                        @php
+                            // The long "why" lines (no payroll takes it, leaver, moved): in their
+                            // cell on a wide screen, on their own full-width line on a phone.
+                            $noteIsWhy = $m['unpaid'] && $st['reason'][0] === '';
+                            $why = array_values(array_filter([$m['payNote'], $noteIsWhy ? $st['note'] : null, $st['reason'][0] !== '' ? $st['reason'] : null]));
+                        @endphp
+                        @if ($st['note'][0] !== '')<small class="@if ($m['stuck'] || $m['unpaid']) uj-ch-late @endif {{ $noteIsWhy ? 'why-in' : '' }}">{{ $tx($st['note'][0], $st['note'][1]) }}</small>@endif
+                        @if ($st['reason'][0] !== '')<small class="uj-ch-late why-in" data-unpaid-reason>{{ $tx($st['reason'][0], $st['reason'][1]) }}</small>@endif
                     </span>
+                    @if ($why !== [])
+                        <span class="c-why" aria-hidden="true">
+                            @foreach ($why as $line)<small class="{{ $m['unpaid'] ? 'uj-ch-late' : '' }}">{{ $tx($line[0], $line[1]) }}</small>@endforeach
+                        </span>
+                    @endif
                     <svg class="uj-lv-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
                 </div>
                 <div class="uj-lv-fold" :style="open ? 'grid-template-rows:1fr' : 'grid-template-rows:0fr'">

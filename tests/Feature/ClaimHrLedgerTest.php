@@ -267,6 +267,9 @@ class ClaimHrLedgerTest extends TestCase
         $this->assertStringContainsString('2026-12-03,"Shazwan Staff",UJ-014,Engineering,Expense,"Client lunch Putrajaya",No,100.00,,"December 2026","Waiting for Kussairi Manager · since 3 Dec 2026 · 25 days",', $csv);
         $this->assertStringContainsString('"Klinik Seri",No,40.00,"Dato Shahril · Verified by Kussairi Manager","December 2026",Approved,', $csv);
         $this->assertStringContainsString('TOTAL,,,,,,,170.00', $csv);
+        $this->assertStringContainsString('"the December 2026 payroll; excludes rejected, cancelled and claims not in any payroll"', $csv);
+        $this->assertStringContainsString('"all months; excludes rejected and cancelled"', $this->as($this->hr)->get('/app/claims/export?pm=all')->streamedContent());
+        $this->assertStringContainsString('"rejected and cancelled claims are not added up"', $this->as($this->hr)->get('/app/claims/export?pm=2026-12&cst=rejected')->streamedContent());
         $this->assertStringNotContainsString('Other company claim', $csv);
 
         $medical = $this->as($this->hr)->get('/app/claims/export?pm=2026-12&ctype=medical')->streamedContent();
@@ -415,6 +418,8 @@ class ClaimHrLedgerTest extends TestCase
         $waiting = $this->ledger('&pm=all&cst=waiting');
         $this->assertTrue($waiting->viewData('claimLedger')['list']->contains('id', $leftWaiting->id));
         $waiting->assertSee('data-unpaid-reason', false)->assertSee('Needs the December 2026 payroll redone');
+        // On a phone the reason has its own full-width line in the card.
+        $this->assertStringContainsString('class="c-why"', $waiting->getContent());
     }
 
     public function test_no_leaver_line_when_every_claim_has_a_payroll(): void
