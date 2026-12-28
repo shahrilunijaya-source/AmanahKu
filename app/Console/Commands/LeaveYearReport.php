@@ -162,7 +162,7 @@ class LeaveYearReport extends Command
                 LeaveLedger::serviceYears($employee->joined_at, $nextYear),
                 $this->num($total).($row->entitlement !== null ? ' (own)' : ''),
                 $this->num((float) $row->balance),
-                $owed > 0 ? '+'.$this->num($owed).' → '.$this->num($corrected) : '—',
+                $owed > 0 ? '+'.$this->num($owed).' -> '.$this->num($corrected) : '—',
                 $this->num($nextTotal),
                 $this->num($carry),
                 $this->num($nextUsed),
@@ -235,7 +235,7 @@ class LeaveYearReport extends Command
 
                 return [
                     $b->employee->name, $b->leaveType?->name, $this->num((float) $b->balance), $this->num($taken),
-                    $annual ? $this->num((float) $annual->balance).' → '.$this->num(max(0, (float) $annual->balance - $taken)) : 'no Annual row',
+                    $annual ? $this->num((float) $annual->balance).' -> '.$this->num(max(0, (float) $annual->balance - $taken)) : 'no Annual row',
                 ];
             })->values()->all();
 

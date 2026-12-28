@@ -55,7 +55,7 @@ class LeaveYearReportTest extends TestCase
         $this->artisan('leave:year-report', ['--tenant' => 'acme'])
             ->expectsOutputToContain('3d in 2027')
             // Aina: 7 left, +3 returned → 10; 2027 by rule 18 (5y+ on 31 Dec 2027), carry 5.
-            ->expectsOutputToContain('+3 → 10')
+            ->expectsOutputToContain('+3 -> 10')
             ->expectsOutputToContain('Staff with no joined date (lowest tier until it is set): Budi')
             ->expectsOutputToContain('in place  Annual days by years of service (0y 15 · 5y 18)')
             ->expectsOutputToContain('in place  Annual max carry forward (5)')
@@ -69,7 +69,7 @@ class LeaveYearReportTest extends TestCase
         // January days the old code already took from 2026 are not counted again: 0 used, 23 left.
         Artisan::call('leave:year-report', ['--tenant' => 'acme']);
         $this->assertStringContainsString(
-            'Aina | Annual | 2021-05-01 | 6 | 16 | 7 | +3 → 10 | 18 | 5 | 0 | 23',
+            'Aina | Annual | 2021-05-01 | 6 | 16 | 7 | +3 -> 10 | 18 | 5 | 0 | 23',
             preg_replace('/ {2,}/', ' ', Artisan::output()),
         );
 
