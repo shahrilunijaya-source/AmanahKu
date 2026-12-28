@@ -114,7 +114,7 @@ return new class extends Migration
             'user_id' => null,
             'actor_name' => 'System (release)',
             'action' => $action,
-            'target' => mb_substr($type->name.' · '.$field.' · '.($old ?? 'empty').' → '.($new ?? 'empty'), 0, 255),
+            'target' => mb_substr($type->name.' · '.$this->label($field).' · '.$this->readable($field, $old).' → '.$this->readable($field, $new), 0, 255),
             'subject_type' => LeaveType::class,
             'subject_id' => $type->id,
             'field' => $field,
@@ -124,6 +124,25 @@ return new class extends Migration
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+    }
+
+    private function label(string $field): string
+    {
+        return ['service_tiers' => 'days by years of service', 'max_carry_forward' => 'max carry forward', 'deducts_from_leave_type_id' => 'deducts from'][$field] ?? $field;
+    }
+
+    /** What HR reads in the audit log: the rule in words, the type by name, never raw JSON or an id. */
+    private function readable(string $field, ?string $value): string
+    {
+        if ($value === null) {
+            return 'empty';
+        }
+
+        return match ($field) {
+            'service_tiers' => LeaveType::tiersText((array) json_decode($value, true)),
+            'deducts_from_leave_type_id' => (string) (DB::table('leave_types')->where('id', $value)->value('name') ?? $value),
+            default => $value,
+        };
     }
 
     /** A stored value against the one written: JSON compared decoded, numbers as numbers. */

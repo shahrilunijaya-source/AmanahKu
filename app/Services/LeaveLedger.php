@@ -644,4 +644,62 @@ class LeaveLedger
 
         return ['paid' => $paid, 'unpaid' => $unpaid];
     }
+
+    /**
+     * The request's days as the person and the approver read them: consecutive dates with
+     * the same year and the same outcome (paid off the balance, or unpaid) form one line.
+     *
+     * @param  list<array{from: string, to: string, paid: bool, days: float, byYear: array<int, float>}>  $segments
+     * @return list<array{from: string, to: string, year: int, paid: bool, days: float}>
+     */
+    public static function dayLines(LeaveRequest $request, array $segments): array
+    {
+        $lines = [];
+        foreach (self::fractionsOf($request) as $date => $fraction) {
+            $paid = true;
+            foreach ($segments as $segment) {
+                if ($date >= $segment['from'] && $date <= $segment['to']) {
+                    $paid = $segment['paid'];
+                    break;
+                }
+            }
+            $year = (int) substr($date, 0, 4);
+            $last = array_key_last($lines);
+            if ($last !== null && $lines[$last]['year'] === $year && $lines[$last]['paid'] === $paid) {
+                $lines[$last]['to'] = $date;
+                $lines[$last]['days'] += $fraction;
+            } else {
+                $lines[] = ['from' => $date, 'to' => $date, 'year' => $year, 'paid' => $paid, 'days' => $fraction];
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * "29 Dec: Annual 2026. 30–31 Dec: Unpaid. 1–5 Jan: Annual 2027", in English or Malay.
+     *
+     * @param  list<array{from: string, to: string, year: int, paid: bool}>  $lines
+     */
+    public static function dayListText(array $lines, string $balanceName, string $lang): string
+    {
+        $ms = $lang === 'ms';
+        $name = $ms ? LeaveType::malayName($balanceName) : LeaveType::bareName($balanceName);
+
+        return collect($lines)->map(fn (array $line) => self::rangeText(Carbon::parse($line['from']), Carbon::parse($line['to']), $lang)
+            .': '.($line['paid'] ? $name.' '.$line['year'] : ($ms ? 'Tanpa gaji' : 'Unpaid')))->implode('. ');
+    }
+
+    /** "29 Dec", "30–31 Dec" or "29 Dec – 2 Jan", with Malay month names for 'ms'. */
+    public static function rangeText(Carbon $from, Carbon $to, string $lang): string
+    {
+        $months = $lang === 'ms' ? ['Jan', 'Feb', 'Mac', 'Apr', 'Mei', 'Jun', 'Jul', 'Ogo', 'Sep', 'Okt', 'Nov', 'Dis'] : null;
+        $day = fn (Carbon $d): string => $d->day.' '.($months ? $months[$d->month - 1] : $d->format('M'));
+
+        return match (true) {
+            $from->isSameDay($to) => $day($from),
+            $from->month === $to->month && $from->year === $to->year => $from->day.'–'.$day($to),
+            default => $day($from).' – '.$day($to),
+        };
+    }
 }

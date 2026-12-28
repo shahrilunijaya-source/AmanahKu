@@ -550,11 +550,11 @@ trait BuildsWorkData
         $filters = $this->approvalFilters($request);
         $filter = fn (Builder $q) => $this->applyApprovalFilters($q, $filters, 'date_from', 'date_to', ['reason', 'leaveType.name']);
         $actors = ['leaveType', 'verifiedBy:id,name,position_id', 'approvedBy:id,name,position_id', 'rejectedBy:id,name,position_id'];
-        $settledLeave = fn (array $statuses) => $filter($this->scopeReviewable(LeaveRequest::with(['employee', ...$actors]), $request))
-            ->whereIn('status', $statuses)->latest('date_from')->get();
+        $settledLeave = fn (array $statuses) => $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts.leaveType', ...$actors]), $request))
+            ->whereNull('part_of_id')->whereIn('status', $statuses)->latest('date_from')->get();
         $givesFinalApproval = $this->hasTenantRole($request, Permissions::FINAL_APPROVAL_ROLES);
-        $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', ...$actors]), $request))->latest()->get();
-        $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', ...$actors]), $request))->latest()->get();
+        $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$actors]), $request))->latest()->get();
+        $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$actors]), $request))->latest()->get();
 
         // Also for the person themselves and whoever HR is applying for, if not active staff.
         foreach (array_filter([$employee, $applyFor]) as $person) {
@@ -562,17 +562,31 @@ trait BuildsWorkData
         }
 
         return [
-            'balances' => $employee?->leaveBalances()->with('leaveType')->get() ?? collect(),
+            // This year's rows only: a person holds one row per type and year, and the screen
+            // names the year it shows. Next year's figures ride along in December (myYears).
+            'balances' => $employee?->leaveBalancesFor(now()->year) ?? collect(),
+            'myYears' => $employee ? LeaveLedger::yearsFor($employee) : [],
+            // Both years matter in December, or once the person has leave booked in the next.
+            'showNextYear' => now()->month === 12 || ($employee && $employee->leaveRequests()
+                ->whereIn('status', [...LeaveLedger::PENDING, 'approved'])->whereYear('date_to', now()->year + 1)->exists()),
             // Per balance type and year, so the form charges each day to its own year and
             // shows the split (and any unpaid days) before the request is sent.
             'applyYears' => $applyFor ? LeaveLedger::yearsFor($applyFor) : [],
             // The Apply tab's own copy of the balances: the viewer's, unless HR is filing for
             // someone else — then that person's, so eligibility and "days left" are theirs.
-            'applyBalances' => $applyFor?->leaveBalances()->with('leaveType')->get() ?? collect(),
+            'applyBalances' => $applyFor?->leaveBalancesFor(now()->year) ?? collect(),
+            // The person's own leave still on the books, so the form refuses an overlap
+            // before sending (LeaveController::store() refuses it too).
+            'applyOwnLeave' => $applyFor ? $applyFor->leaveRequests()->whereIn('status', [...LeaveLedger::PENDING, 'approved'])
+                ->where('date_to', '>=', now()->subYear()->toDateString())->get(['id', 'date_from', 'date_to', 'half_day_period'])
+                ->map(fn (LeaveRequest $r) => ['from' => $r->date_from->toDateString(), 'to' => $r->date_to->toDateString(), 'half' => $r->half_day_period])
+                ->values()->all() : [],
             'applyFor' => $applyFor,
             'onBehalfStaff' => $onBehalfStaff,
             'leaveTypes' => LeaveType::orderBy('name')->get(),
-            'myRequests' => $employee?->leaveRequests()->with(['leaveType', 'verifiedBy:id,name,position_id', 'approvedBy:id,name,position_id', 'rejectedBy:id,name,position_id'])->latest()->get() ?? collect(),
+            // One request is one entry: the parts an approval split off (unpaid days, the next
+            // year) are shown inside it, not as requests of their own.
+            'myRequests' => $employee?->leaveRequests()->whereNull('part_of_id')->with(['parts.leaveType', 'leaveType', 'verifiedBy:id,name,position_id', 'approvedBy:id,name,position_id', 'rejectedBy:id,name,position_id'])->latest()->get() ?? collect(),
             // Where an HR-granted quota (Replacement) came from. Without this the days
             // appear in the balance with nothing saying which rest day earned them.
             'myLeaveGrants' => $employee?->leaveGrants()->with(['leaveType', 'grantedBy'])->latest('id')->get() ?? collect(),

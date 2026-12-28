@@ -55,6 +55,34 @@ class LeaveType extends Model
     }
 
     /**
+     * Service tiers as HR reads them: "under 2 yrs 14 days · 2–4 yrs 18 · 5+ yrs 22".
+     *
+     * @param  array<int, mixed>  $tiers  as stored, so any shape is tolerated
+     */
+    public static function tiersText(array $tiers): string
+    {
+        $tiers = collect($tiers)->filter(fn ($t) => is_array($t) && isset($t['years'], $t['days']))
+            ->sortBy(fn ($t) => (int) $t['years'])->values();
+        $days = fn ($t) => rtrim(rtrim(number_format((float) $t['days'], 1), '0'), '.');
+
+        if ($tiers->count() === 1) {
+            return 'all staff '.$days($tiers[0]).' days';
+        }
+
+        return $tiers->map(function ($t, $i) use ($tiers, $days) {
+            $next = $tiers[$i + 1] ?? null;
+            $from = (int) $t['years'];
+            $span = match (true) {
+                $next === null => $from.'+ yrs',
+                $from === 0 => 'under '.(int) $next['years'].' yrs',
+                default => $from.'–'.((int) $next['years'] - 1).' yrs',
+            };
+
+            return $span.' '.$days($t).($i === 0 ? ' days' : '');
+        })->implode(' · ');
+    }
+
+    /**
      * A leave type accrues monthly when it grants more than zero days per month.
      */
     public function accrues(): bool
@@ -80,5 +108,37 @@ class LeaveType extends Model
     public function effectiveBalanceTypeId(): int
     {
         return $this->deducts_from_leave_type_id ?? $this->id;
+    }
+
+    /**
+     * The name without a trailing "leave": a type called "Annual Leave" must not read
+     * "Annual Leave leave" where the screen adds the word itself.
+     */
+    public static function bareName(string $name): string
+    {
+        return preg_replace('/\s+leave$/i', '', $name) ?: $name;
+    }
+
+    /**
+     * The Malay name in its natural order ("Cuti kecemasan", never "Emergency cuti").
+     * A type the company named itself keeps its own name after "Cuti".
+     */
+    public static function malayName(string $name): string
+    {
+        $bare = self::bareName($name);
+
+        return match (strtolower($bare)) {
+            'annual' => 'Cuti tahunan',
+            'medical', 'sick' => 'Cuti sakit',
+            'hospitalization', 'hospitalisation' => 'Cuti hospital',
+            'maternity' => 'Cuti bersalin',
+            'paternity' => 'Cuti paterniti',
+            'replacement' => 'Cuti ganti',
+            'emergency' => 'Cuti kecemasan',
+            'compassionate' => 'Cuti ihsan',
+            'marriage' => 'Cuti kahwin',
+            'unpaid' => 'Cuti tanpa gaji',
+            default => 'Cuti '.$bare,
+        };
     }
 }

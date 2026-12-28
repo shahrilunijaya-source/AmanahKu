@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\LeaveBalance;
 use App\Models\LeaveRequest;
@@ -258,10 +259,12 @@ class LeaveYearChargingTest extends TestCase
         $html = $this->as($staff)->get('/app/leave')->assertOk()->getContent();
 
         preg_match_all('/x-data="([^"]*)"/', $html, $attributes);
-        $script = collect($attributes[1])->first(fn (string $js) => str_contains($js, 'splitText('));
+        $script = collect($attributes[1])->first(fn (string $js) => str_contains($js, 'dayList('));
 
         $this->assertNotNull($script, 'The apply form script was cut before the split code.');
         $this->assertStringContainsString('blocker()', $script);
+        $this->assertStringContainsString('ownClashText(', $script);
+        $this->assertStringContainsString('shortText(', $script);
         // A request split into paid and unpaid rows names the person once in the clash line.
         $this->assertStringContainsString('[...new Set(this.team', $script);
     }
@@ -272,8 +275,10 @@ class LeaveYearChargingTest extends TestCase
         [, , $staff] = $this->people();
 
         $this->as($staff)->get('/app/leave')->assertOk()
-            ->assertSee('<span class="uj-lv-type-n">Annual <span', false)
-            ->assertDontSee('<span class="uj-lv-type-n">Annual Leave <span', false);
+            ->assertSee('>Annual leave</span>', false)
+            ->assertSee('Cuti tahunan', false)
+            ->assertDontSee('Annual Leave leave', false)
+            ->assertDontSee('Annual Leave cuti', false);
     }
 
     public function test_emergency_takes_annual_first_then_unpaid_across_the_new_year(): void
@@ -286,7 +291,9 @@ class LeaveYearChargingTest extends TestCase
 
         // The approver sees the split before deciding.
         $this->as($director)->get('/app/leave?tab=approvals')->assertOk()
-            ->assertSee('1 Annual 2026 · 1 Annual 2027 · 4 unpaid', false);
+            ->assertSee('29 Dec: Annual 2026. 30–31 Dec: Unpaid. 1 Jan: Annual 2027. 4–5 Jan: Unpaid.', false)
+            ->assertSee('29 Dis: Cuti tahunan 2026. 30–31 Dis: Tanpa gaji. 1 Jan: Cuti tahunan 2027. 4–5 Jan: Tanpa gaji.', false)
+            ->assertSee('Balance after approval: Annual 2026 0 · Annual 2027 0', false);
 
         $this->as($director)->post("/app/leave/{$leave->id}/approve")->assertRedirect();
 
@@ -355,5 +362,87 @@ class LeaveYearChargingTest extends TestCase
         $this->as($director)->post("/app/leave/{$leave->id}/approve");
 
         $this->assertSame(8.0, $this->balance($staff, 2026));
+    }
+
+    // --- Screens: the year is named, one request is one entry, Malay reads naturally -------
+
+    public function test_in_december_my_leave_and_the_type_picker_show_this_year_and_next_side_by_side(): void
+    {
+        [, , $staff] = $this->people(12);
+
+        $html = $this->as($staff)->get('/app/leave?tab=mine')->assertOk()
+            ->assertSee('Your balances, 2026', false)
+            ->assertSee('Annual 2026', false)
+            ->assertSee('Cuti tahunan 2026', false)
+            // 2027 by the rules; the carry is added once 2026 is over.
+            ->assertSee('2027: 15 of 15', false)
+            ->assertSee('of 15 left · 2026', false)
+            ->assertSee('15 of 15 · 2027', false)
+            ->getContent();
+
+        Carbon::setTestNow('2026-11-10 09:00:00');
+        $this->as($staff)->get('/app/leave?tab=mine')->assertOk()
+            ->assertSee('Annual 2026', false)
+            ->assertDontSee('2027: ', false);
+    }
+
+    public function test_a_split_request_is_one_entry_for_the_person_and_one_approval(): void
+    {
+        [$manager, $director, $staff] = $this->people(1);
+        LeaveBalance::create(['employee_id' => $staff->id, 'leave_type_id' => $this->annual->id, 'year' => 2027, 'balance' => 1, 'carried_forward' => 0]);
+        $leave = $this->verified($staff, $manager, $this->emergency, '2026-12-29', '2027-01-05', 6);
+        $this->as($director)->post("/app/leave/{$leave->id}/approve")->assertRedirect();
+        $this->assertGreaterThan(1, LeaveRequest::count(), 'Payroll still reads one row per part.');
+
+        $mine = $this->as($staff)->get('/app/leave?tab=mine')->assertOk();
+        $this->assertCount(1, $mine->viewData('myRequests'));
+        $mine->assertSee('29 Dec – 5 Jan', false)
+            ->assertSee('6 days', false)
+            ->assertSee('29 Dec: Annual 2026. 30–31 Dec: Unpaid. 1 Jan: Annual 2027. 4–5 Jan: Unpaid', false)
+            ->assertSee('29 Dis: Cuti tahunan 2026. 30–31 Dis: Cuti tanpa gaji. 1 Jan: Cuti tahunan 2027. 4–5 Jan: Cuti tanpa gaji', false);
+
+        $review = $this->as($director)->get('/app/leave?tab=approvals')->assertOk();
+        $this->assertCount(1, $review->viewData('leaveApproved'));
+        $review->assertSee('29/12/2026 – 05/01/2027', false);
+    }
+
+    public function test_malay_names_the_type_in_natural_order(): void
+    {
+        [, , $staff] = $this->people();
+
+        $this->as($staff)->get('/app/leave')->assertOk()
+            ->assertSee('Cuti kecemasan', false)
+            ->assertDontSee('Emergency cuti', false)
+            ->assertDontSee('Ditolak sebagai', false);
+    }
+
+    public function test_the_own_leave_and_the_team_list_are_kept_apart_on_the_form(): void
+    {
+        [, , $staff] = $this->people();
+        LeaveRequest::create(['tenant_id' => $this->tenant->id, 'employee_id' => $staff->id, 'leave_type_id' => $this->annual->id,
+            'date_from' => '2027-01-04', 'date_to' => '2027-01-05', 'days' => 2, 'status' => 'approved']);
+
+        $response = $this->as($staff)->get('/app/leave')->assertOk();
+
+        $this->assertSame([['from' => '2027-01-04', 'to' => '2027-01-05', 'half' => null]], $response->viewData('applyOwnLeave'));
+        $response->assertDontSee('Staff is already away', false);
+    }
+
+    public function test_leave_setup_says_which_years_each_figure_decides(): void
+    {
+        $hr = $this->member('hr', 'HR');
+
+        $this->as($hr)->get('/app/leave-setup')->assertOk()
+            ->assertSee('Flat days / year', false)
+            ->assertSee('Used up to 2026, and from 2027 when no service rule below fits.', false)
+            ->assertSee('Days by years of service, from 2027 (optional)', false);
+    }
+
+    public function test_the_audit_log_reads_service_tiers_as_a_rule(): void
+    {
+        $log = new AuditLog(['field' => 'service_tiers', 'new_value' => json_encode([['years' => 0, 'days' => 14], ['years' => 2, 'days' => 18], ['years' => 5, 'days' => 22]])]);
+
+        $this->assertSame('under 2 yrs 14 days · 2–4 yrs 18 · 5+ yrs 22', $log->displayValue('new_value'));
+        $this->assertSame('under 5 yrs 15 days · 5+ yrs 18', LeaveType::tiersText([['years' => 0, 'days' => 15], ['years' => 5, 'days' => 18]]));
     }
 }

@@ -49,10 +49,18 @@
                 $firstRow = $firstYear !== null ? $plan['rows'][$firstYear] : null;
                 $after = $firstRow ? max(0, (float) $firstRow->balance - ($paidByYear[$firstYear] ?? 0)) : null;
                 $balName = $plan['balanceType']?->name ?? '';
-                // With no balance row at all the sentence below says it better than "2 unpaid".
-                if (array_filter($plan['rows']) !== [] && (count($paidByYear) > 1 || $unpaidDays > 0)) {
-                    $chargeLine = collect($paidByYear)->map(fn ($d, $y) => $num($d).' '.$balName.' '.$y)->values()
-                        ->when($unpaidDays > 0, fn ($c) => $c->push($num($unpaidDays).' unpaid'))->implode(' · ');
+                // The same day list the person saw before sending, at full width above the
+                // buttons. With no balance row at all the sentence below says it better.
+                if (array_filter($plan['rows']) !== []) {
+                    $lines = \App\Services\LeaveLedger::dayLines($a, $plan['segments']);
+                    $after = collect($plan['rows'])->filter()->map(fn ($row, $y) => [$y, (float) $row->balance - ($paidByYear[$y] ?? 0)]);
+                    $chargeLine = [
+                        'en' => \App\Services\LeaveLedger::dayListText($lines, $balName, 'en').'.',
+                        'ms' => \App\Services\LeaveLedger::dayListText($lines, $balName, 'ms').'.',
+                        'afterEn' => 'Balance after approval: '.$after->map(fn ($p) => \App\Models\LeaveType::bareName($balName).' '.$p[0].' '.$num($p[1]))->implode(' · '),
+                        'afterMs' => 'Baki selepas diluluskan: '.$after->map(fn ($p) => \App\Models\LeaveType::malayName($balName).' '.$p[0].' '.$num($p[1]))->implode(' · '),
+                    ];
+                    $after = $firstRow ? max(0, (float) $firstRow->balance - ($paidByYear[$firstYear] ?? 0)) : null;
                 }
             }
         } elseif ($a->employee && $a->leaveType) {
@@ -66,15 +74,20 @@
         @if ($showName)
             <span class="uj-ap-name">{{ $a->employee?->display_name }}@if ($a->employee?->staff_id)<small>{{ $a->employee->staff_id }}</small>@endif</span>
         @endif
-        <span>{{ $a->date_from?->format('d/m/Y') }}@if ($a->date_to && ! $a->date_to->isSameDay($a->date_from)) – {{ $a->date_to->format('d/m/Y') }}@endif</span>
+        @php
+            // One request, one row: the parts an approval split off are folded in.
+            $wholeTo = $a->wholeDateTo();
+            $settledList = ! $act && $a->status === 'approved' && ($a->parts->isNotEmpty() || ! empty($a->charged))
+                ? ['en' => $a->chargedDayList('en'), 'ms' => $a->chargedDayList('ms')] : null;
+        @endphp
+        <span>{{ $a->date_from?->format('d/m/Y') }}@if ($wholeTo && ! $wholeTo->isSameDay($a->date_from)) – {{ $wholeTo->format('d/m/Y') }}@endif</span>
         <span>
-            {{ $a->leaveType?->name }}
+            <span x-text="$store.ui.lang==='en' ? @js($a->leaveType?->name) : @js(\App\Models\LeaveType::malayName($a->leaveType?->name ?? ''))">{{ $a->leaveType?->name }}</span>
+            @if ($settledList)
+                <small class="uj-ap-sub" x-text="$store.ui.lang==='en' ? @js($settledList['en']) : @js($settledList['ms'])">{{ $settledList['en'] }}</small>
+            @endif
             @if ($act)
                 <small class="uj-ap-sub">
-                    @if ($chargeLine)
-                        {{-- The split is what approving does, so it leads: the person saw the same line when applying. --}}
-                        <b>{{ $chargeLine }}</b>@if ($after !== null) · @endif
-                    @endif
                     @if ($after !== null)
                         <span x-text="$store.ui.lang==='en' ? 'Leaves them' : 'Baki mereka'">Leaves them</span> <b>{{ $num($after) }}</b>@if ($firstYear ?? null) <span>({{ $firstYear }})</span>@endif
                     @elseif ($a->leaveType?->deducts_from_leave_type_id)
@@ -83,7 +96,7 @@
                 </small>
             @endif
         </span>
-        <span class="uj-ap-num">{{ $num($a->days) }}</span>
+        <span class="uj-ap-num">{{ $num($a->wholeDays()) }}</span>
         <span class="uj-ap-rem">
             {{ $a->reason }}
             @if ($mode === 'approve' && $a->verifiedBy)
@@ -96,7 +109,14 @@
                 <span x-text="$store.ui.lang==='en' ? @js(' · '.$stepEn.' · '.$waitingDays.'d'.($isStuck ? ' ⚠' : '')) : @js(' · '.$stepMs.' · '.$waitingDays.'h'.($isStuck ? ' ⚠' : ''))"> · {{ $stepEn }} · {{ $waitingDays }}d{{ $isStuck ? ' ⚠' : '' }}</span>
             </span>
         @endif
-        <span class="uj-ap-acts">
+        @if ($act && $chargeLine)
+            {{-- Full width, above the buttons, on a phone too: what approving does, day by day. --}}
+            <div class="uj-ap-days" style="grid-column:1 / -1;font-size:var(--t-sm);line-height:1.5;padding:8px 12px;border-radius:8px;background:var(--shelf, #f4f2ec);">
+                <b style="display:block;color:var(--ink);" x-text="$store.ui.lang==='en' ? @js($chargeLine['en']) : @js($chargeLine['ms'])">{{ $chargeLine['en'] }}</b>
+                <span style="color:var(--muted);" x-text="$store.ui.lang==='en' ? @js($chargeLine['afterEn']) : @js($chargeLine['afterMs'])">{{ $chargeLine['afterEn'] }}</span>
+            </div>
+        @endif
+        <span class="uj-ap-acts" @if ($act && $chargeLine) style="grid-column:1 / -1;" @endif>
             @if ($act)
                 @if ($mode === $queueMode)
                     <input type="checkbox" class="uj-lv-ck" value="{{ $a->id }}" x-model="sel"

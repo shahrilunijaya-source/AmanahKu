@@ -57,6 +57,10 @@ class UnijayaLeaveRulesMigrationTest extends TestCase
         $this->assertSame('0y 16', $u['Medical']->fresh()->serviceTiersLabel());
         $this->assertSame($annual->id, $u['Emergency']->fresh()->deducts_from_leave_type_id);
         $this->assertSame(3, AuditLog::withoutGlobalScopes()->where('tenant_id', $unijaya->id)->where('source', 'migration')->count());
+        // HR reads the rule in words in the audit log, not JSON or an id.
+        $targets = AuditLog::withoutGlobalScopes()->where('tenant_id', $unijaya->id)->where('source', 'migration')->pluck('target')->all();
+        $this->assertContains('Annual Leave · days by years of service · empty → under 5 yrs 15 days · 5+ yrs 18', $targets);
+        $this->assertContains('Emergency · deducts from · empty → Annual Leave', $targets);
 
         foreach ($o as $type) {
             $fresh = $type->fresh();

@@ -151,7 +151,7 @@
     <div role="tabpanel" x-show="tab === 'mine'" x-cloak class="uj-lv-panel">
         @if ($ledger->isNotEmpty())
             <div>
-                <h3 class="uj-card-title" style="margin-bottom:3px;"><span x-text="$store.ui.lang==='en' ? 'Your year' : 'Tahun anda'">Your year</span></h3>
+                <h3 class="uj-card-title" style="margin-bottom:3px;"><span x-text="$store.ui.lang==='en' ? 'Your balances, {{ now()->year }}' : 'Baki anda, {{ now()->year }}'">Your balances, {{ now()->year }}</span></h3>
                 <p style="font-size:var(--t-sm);color:var(--muted);margin:0 0 12px;">
                     <span x-text="$store.ui.lang==='en'
                         ? 'Balances count approved days only. Days still awaiting a decision show in amber.'
@@ -171,7 +171,19 @@
                             <span class="uj-lv-led-ico" style="background:{{ $m[2] }};">
                                 @include('partials.leave-type-icon', ['slug' => $slug, 'accent' => $m[1]])
                             </span>
-                            <span class="uj-lv-led-n">{{ $b->leaveType?->name }}</span>
+                            @php
+                                $ledName = $b->leaveType?->name ?? '';
+                                $ledYear = $b->year ? ' '.$b->year : '';
+                                $ledNext = $b->year && ($showNextYear ?? false) ? (($myYears ?? [])[$b->leave_type_id][$b->year + 1] ?? null) : null;
+                            @endphp
+                            <span class="uj-lv-led-n">
+                                <span x-text="$store.ui.lang==='en' ? @js(\App\Models\LeaveType::bareName($ledName).$ledYear) : @js(\App\Models\LeaveType::malayName($ledName).$ledYear)">{{ \App\Models\LeaveType::bareName($ledName).$ledYear }}</span>
+                                @if ($ledNext)
+                                    {{-- Side by side while both years matter: December, or leave booked in the next. --}}
+                                    <small style="display:block;color:var(--muted);font-weight:400;"
+                                           x-text="$store.ui.lang==='en' ? '{{ $b->year + 1 }}: {{ $num($ledNext['left']) }} of {{ $num($ledNext['quota']) }}' : '{{ $b->year + 1 }}: {{ $num($ledNext['left']) }} dari {{ $num($ledNext['quota']) }}'"></small>
+                                @endif
+                            </span>
                             <span class="uj-lv-led-bar">
                                 <i data-k="used" style="width:{{ $w($usedDays) }}%;"></i>
                                 @if ($pendDays > 0)<i data-k="pend" style="width:{{ $w($pendDays) }}%;"></i>@endif
@@ -218,7 +230,12 @@
             <div class="uj-card">
                 @forelse ($myRequests as $r)
                     @php
-                        $slug = strtolower($r->leaveType?->name ?? '');
+                        $slug = strtolower(\App\Models\LeaveType::bareName($r->leaveType?->name ?? ''));
+                        // One request, one entry: the parts its approval split off are folded in.
+                        $wholeTo = $r->wholeDateTo();
+                        $wholeDays = $r->wholeDays();
+                        $dayListEn = $r->status === 'approved' && ($r->parts->isNotEmpty() || ! empty($r->charged)) ? $r->chargedDayList('en') : '';
+                        $dayListMs = $dayListEn !== '' ? $r->chargedDayList('ms') : '';
                         $m = $leaveMeta[$slug] ?? [null, '#8a8f98', '#eef0f2', '', ''];
                         $halfEn = $r->isHalfDay() ? ($r->half_day_period === 'am' ? 'morning' : 'afternoon') : null;
                         $halfMs = $r->isHalfDay() ? ($r->half_day_period === 'am' ? 'pagi' : 'petang') : null;
@@ -230,15 +247,18 @@
                             </span>
                             <span class="uj-lv-rw-t">
                                 <span class="uj-lv-rw-1">
-                                    {{ $r->leaveType?->name }} <span x-text="$store.ui.lang==='en' ? 'leave' : 'cuti'">leave</span> ·
+                                    <span x-text="$store.ui.lang==='en' ? @js(\App\Models\LeaveType::bareName($r->leaveType?->name ?? '').' leave') : @js(\App\Models\LeaveType::malayName($r->leaveType?->name ?? ''))">{{ \App\Models\LeaveType::bareName($r->leaveType?->name ?? '') }} leave</span> ·
                                     @if ($r->isHalfDay())
                                         {{ $r->date_from->format('j M') }}, <span x-text="$store.ui.lang==='en' ? @js($halfEn) : @js($halfMs)">{{ $halfEn }}</span>
                                     @else
-                                        {{ $r->date_from->format('j M') }}@if (! $r->date_from->isSameDay($r->date_to)) – {{ $r->date_to->format('j M') }}@endif
+                                        <span x-text="$store.ui.lang==='en' ? @js(\App\Services\LeaveLedger::rangeText($r->date_from, $wholeTo, 'en')) : @js(\App\Services\LeaveLedger::rangeText($r->date_from, $wholeTo, 'ms'))">{{ \App\Services\LeaveLedger::rangeText($r->date_from, $wholeTo, 'en') }}</span>
                                     @endif
                                 </span>
                                 <span class="uj-lv-rw-2">
-                                    <span x-text="$store.ui.lang==='en' ? '{{ $num($r->days) }} {{ (float) $r->days == 1 ? 'day' : 'days' }}' : '{{ $num($r->days) }} hari'">{{ $num($r->days) }}</span>
+                                    <span x-text="$store.ui.lang==='en' ? '{{ $num($wholeDays) }} {{ $wholeDays == 1 ? 'day' : 'days' }}' : '{{ $num($wholeDays) }} hari'">{{ $num($wholeDays) }}</span>
+                                    @if ($dayListEn !== '')
+                                        · <span x-text="$store.ui.lang==='en' ? @js($dayListEn) : @js($dayListMs)">{{ $dayListEn }}</span>
+                                    @endif
                                     @if ($r->attachment_path)
                                         · <a href="{{ route('leave.attachment', $r) }}" target="_blank" rel="noopener" @click.stop style="color:var(--red);text-decoration:none;">{{ $r->attachment_name }}</a>
                                     @endif

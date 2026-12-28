@@ -12,9 +12,12 @@
             <label style="{{ $lbl }}"><span x-text="$store.ui.lang==='en' ? 'Name *' : 'Nama *'">Name *</span></label>
             <input name="name" required maxlength="80" value="{{ old('name', $lt->name ?? '') }}" placeholder="Annual" style="{{ $inp }}" />
         </div>
-        <div style="width:120px;">
-            <label style="{{ $lbl }}"><span x-text="$store.ui.lang==='en' ? 'Days / year' : 'Hari / tahun'">Days / year</span></label>
+        <div style="width:200px;">
+            <label style="{{ $lbl }}"><span x-text="$store.ui.lang==='en' ? 'Flat days / year' : 'Hari tetap / tahun'">Flat days / year</span></label>
             <input type="number" step="0.5" min="0" max="9999" name="entitlement" value="{{ old('entitlement', $lt->entitlement ?? 0) + 0 }}" style="{{ $inp }}font-family:var(--font-mono);" />
+            {{-- The service rules below take over from 2027; this figure still decides 2026 and any year no rule fits. --}}
+            <span style="display:block;font-size:11px;color:var(--muted);margin-top:4px;line-height:1.35;"
+                  x-text="$store.ui.lang==='en' ? 'Used up to 2026, and from 2027 when no service rule below fits.' : 'Diguna hingga 2026, dan dari 2027 jika tiada peraturan perkhidmatan di bawah yang sesuai.'">Used up to 2026, and from 2027 when no service rule below fits.</span>
         </div>
         <div style="width:120px;">
             <label style="{{ $lbl }}"><span x-text="$store.ui.lang==='en' ? 'Notice days' : 'Hari notis'">Notice days</span></label>
@@ -59,7 +62,7 @@
     @endphp
     <fieldset style="border:1px solid var(--hairline);border-radius:8px;padding:10px 12px 12px;margin:0;">
         <legend style="font-size:12px;font-weight:500;color:var(--ink);padding:0 4px;">
-            <span x-text="$store.ui.lang==='en' ? 'Days by years of service (optional)' : 'Hari mengikut tahun perkhidmatan (pilihan)'">Days by years of service (optional)</span>
+            <span x-text="$store.ui.lang==='en' ? 'Days by years of service, from 2027 (optional)' : 'Hari mengikut tahun perkhidmatan, dari 2027 (pilihan)'">Days by years of service, from 2027 (optional)</span>
         </legend>
         <p style="font-size:12px;color:var(--muted);margin:0 0 8px;line-height:1.45;"
            x-text="$store.ui.lang==='en' ? 'From this many completed years of service, the person gets this many days a year. Start at 0. Service comes from the joined date; reaching a tier during the year counts for that whole year. Applies from 2027.' : 'Dari bilangan tahun perkhidmatan ini, pekerja mendapat bilangan hari ini setahun. Mula dengan 0. Perkhidmatan dikira dari tarikh mula bekerja; mencapai tahap dalam tahun itu dikira untuk sepanjang tahun. Berkuat kuasa dari 2027.'"></p>
