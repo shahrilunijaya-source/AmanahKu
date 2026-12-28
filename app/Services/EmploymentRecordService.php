@@ -8,6 +8,7 @@ use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\EmployeeProgression;
 use App\Services\Payroll\BackPay;
+use App\Services\Payroll\LifecycleNotices;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -159,6 +160,32 @@ final class EmploymentRecordService
 
             return $row;
         });
+    }
+
+    /**
+     * Correct the joined date. Moves joined_at and the Hired/Rehired timeline row that set
+     * it, so the Timeline and everything reading joined_at agree. The date may not fall
+     * after a later Timeline record or the last working day. Throws before writing anything.
+     *
+     * Saved quietly so EmployeeLifecycleObserver does not reopen the hire notices: a
+     * correction opens them only under LifecycleNotices::onJoinedDateCorrected's rule.
+     */
+    public function correctJoinedDate(Employee $e, string $joinedOn): void
+    {
+        $hire = EmployeeProgression::where('employee_id', $e->id)->whereIn('type', ['hired', 'rehired'])->orderByDesc('id')->first();
+        $nextRecord = $hire ? EmployeeProgression::where('employee_id', $e->id)->where('id', '>', $hire->id)->min('effective_on') : null;
+        if ($nextRecord !== null && $joinedOn > CarbonImmutable::parse($nextRecord)->toDateString()) {
+            throw new EmploymentTransitionException('Joined date cannot be after a later Timeline record ('.CarbonImmutable::parse($nextRecord)->format('d M Y').').');
+        }
+        if ($e->last_working_day && $joinedOn > $e->last_working_day->toDateString()) {
+            throw new EmploymentTransitionException('Joined date cannot be after the last working day ('.$e->last_working_day->format('d M Y').').');
+        }
+
+        $was = $e->joined_at?->toDateString();
+        $e->forceFill(['joined_at' => $joinedOn])->saveQuietly();
+        $hire?->forceFill(['effective_on' => $joinedOn])->save();
+        AuditLog::change($e, 'joined_at', $was, $joinedOn);
+        app(LifecycleNotices::class)->onJoinedDateCorrected($e);
     }
 
     /**

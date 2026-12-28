@@ -138,15 +138,24 @@ class EmployeeController extends Controller
         $canSetSalary = $this->hasTenantRole($request, ['director', 'hr']);
 
         $error = DB::transaction(function () use ($request, $employee, $data, $canSetSalary) {
+            // Hire date never silently clears: blank keeps the existing value, falling back to
+            // today, matching store() / import(). A changed date also moves the Hired timeline
+            // row; it runs first because it can refuse the date before anything is written.
+            $joinedOn = $data['joined_at'] ?? $employee->joined_at?->toDateString() ?? now()->toDateString();
+            if ($joinedOn !== $employee->joined_at?->toDateString()) {
+                try {
+                    app(EmploymentRecordService::class)->correctJoinedDate($employee, Carbon::parse($joinedOn)->toDateString());
+                } catch (EmploymentTransitionException $ex) {
+                    return $ex->getMessage();
+                }
+            }
+
             $employee->update([
                 'name' => $data['name'],
                 'nickname' => $data['nickname'] ?? null,
                 'email' => $data['email'] ?? null,
                 // Blank keeps the current number: every employee has one (Employee::nextStaffId).
                 'staff_id' => $data['staff_id'] ?? $employee->staff_id,
-                // Hire date never silently clears: keep the existing value when left blank,
-                // falling back to today — matching store() / import().
-                'joined_at' => $data['joined_at'] ?? $employee->joined_at ?? now()->toDateString(),
                 'date_of_birth' => $data['date_of_birth'] ?? null,
                 'status' => $data['status'],
                 'initials' => $this->initials($data['name']),

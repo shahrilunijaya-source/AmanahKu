@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Observers;
 
+use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Services\Payroll\LifecycleNotices;
 
@@ -31,6 +32,9 @@ class EmployeeLifecycleObserver
 
     public function updated(Employee $employee): void
     {
+        if ($employee->wasChanged('joined_at')) {
+            AuditLog::change($employee, 'joined_at', $employee->getOriginal('joined_at')?->toDateString(), $employee->joined_at?->toDateString());
+        }
         if ($employee->archived_at !== null && ! $employee->wasChanged('archived_at')) {
             return;
         }
