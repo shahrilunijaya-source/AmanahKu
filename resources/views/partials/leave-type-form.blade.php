@@ -14,8 +14,11 @@
 
 @once
 <style>
-    .lts-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 320px); gap: 22px; align-items: start; }
-    .lts-ex { position: sticky; top: 12px; background: var(--canvas); border: 1px solid var(--hairline-soft); border-radius: 10px; padding: 14px 16px; }
+    .lts-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 320px); grid-template-areas: "main ex" "save ex"; gap: 0 22px; align-items: start; }
+    .lts-main { grid-area: main; min-width: 0; }
+    .lts-save { grid-area: save; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .lts-nowrap { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .lts-ex { grid-area: ex; position: sticky; top: 12px; background: var(--canvas); border: 1px solid var(--hairline-soft); border-radius: 10px; padding: 14px 16px; }
     .lts-q { border: 0; padding: 0; margin: 0 0 20px; min-width: 0; }
     .lts-q > legend { padding: 0; margin-bottom: 9px; font-size: 13.5px; font-weight: 600; color: var(--ink); }
     .lts-step { display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 6px 10px; padding: 8px 0; border-top: 1px solid var(--hairline-soft); }
@@ -30,8 +33,8 @@
     .lts-x:hover { color: var(--error); border-color: var(--error); }
     .lts-adv-btn { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 10px 0; cursor: pointer; text-align: left; font-size: 13.5px; font-weight: 600; color: var(--ink); }
     @media (max-width: 900px) {
-        .lts-wrap { grid-template-columns: minmax(0, 1fr); }
-        .lts-ex { position: static; }
+        .lts-wrap { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "ex" "save"; }
+        .lts-ex { position: static; margin-bottom: 16px; }
     }
     @media (max-width: 480px) {
         .lts-step { grid-template-columns: auto auto 1fr auto; }
@@ -101,30 +104,42 @@
                 }
                 this.$nextTick(() => this.$root.querySelector('[data-add-step]')?.focus());
             },
+            /** A row with something wrong in it, or next to a wrong row, has no range hint. */
+            rowBad(i) { return this.rowErrors[i] !== undefined; },
             range(i) {
+                if (this.rowBad(i) || this.rowBad(i + 1)) return '';
                 const from = Number(this.tiers[i].years), next = this.tiers[i + 1];
                 if (! next) return this.t(`${from} years and over`, `${from} tahun ke atas`);
                 return this.t(`${from} to ${Number(next.years)} years`, `${from} hingga ${Number(next.years)} tahun`);
+            },
+            /** Row problems, found as soon as they exist, keyed by row: a blank box in a row is
+             *  marked straight away, so the example never reads a blank as 0 days. */
+            get rowErrors() {
+                const bad = {};
+                if (! this.ownsDays || this.mode !== 'steps') return bad;
+                this.tiers.forEach((s, i) => {
+                    if (i > 0) {
+                        const y = s.years === '' ? null : Number(s.years);
+                        const before = this.tiers.slice(0, i).map(p => Number(p.years));
+                        if (y === null) bad[i] = { ...bad[i], y: this.t('Enter the years of service.', 'Isi tahun khidmat.') };
+                        else if (! Number.isInteger(y) || y < 1 || y > 60) bad[i] = { ...bad[i], y: this.t('Use whole years from 1 to 60.', 'Guna tahun penuh dari 1 hingga 60.') };
+                        else if (before.includes(y)) bad[i] = { ...bad[i], y: this.t(`${y} years is already a row above.`, `${y} tahun sudah ada di baris atas.`) };
+                        else if (y < before[before.length - 1]) bad[i] = { ...bad[i], y: this.t(`Must be more than ${before[before.length - 1]} years, the row above.`, `Mesti lebih daripada ${before[before.length - 1]} tahun, baris di atas.`) };
+                    }
+                    if (s.days === '') bad[i] = { ...bad[i], d: this.t('Enter the days.', 'Isi bilangan hari.') };
+                    else if (Number(s.days) < 0 || Number(s.days) > 366 || (Number(s.days) * 2) % 1 !== 0) bad[i] = { ...bad[i], d: this.t('Use 0 to 366, in half days.', 'Guna 0 hingga 366, dalam setengah hari.') };
+                });
+                return bad;
             },
             /** Errors keyed by field: shown beside it, in plain words, in both languages. */
             get errors() {
                 const e = {}, show = this.tried;
                 if (show && this.name.trim() === '') e.name = this.t('Give the leave type a name.', 'Beri nama jenis cuti ini.');
                 if (this.ownsDays && this.mode === 'flat' && show && this.ent === '') e.ent = this.t('Enter the number of days, 0 or more.', 'Isi bilangan hari, 0 atau lebih.');
-                if (this.ownsDays && this.mode === 'steps') {
-                    this.tiers.forEach((s, i) => {
-                        if (i > 0) {
-                            const y = s.years === '' ? null : Number(s.years);
-                            const before = this.tiers.slice(0, i).map(p => Number(p.years));
-                            if (y === null) { if (show) e['y' + i] = this.t('Enter the years of service.', 'Isi tahun khidmat.'); }
-                            else if (! Number.isInteger(y) || y < 0 || y > 60) e['y' + i] = this.t('Use whole years from 1 to 60.', 'Guna tahun penuh dari 1 hingga 60.');
-                            else if (before.includes(y)) e['y' + i] = this.t(`${y} years is already a row above.`, `${y} tahun sudah ada di baris atas.`);
-                            else if (y < before[before.length - 1]) e['y' + i] = this.t(`Must be more than ${before[before.length - 1]} years, the row above.`, `Mesti lebih daripada ${before[before.length - 1]} tahun, baris di atas.`);
-                        }
-                        if (s.days === '') { if (show) e['d' + i] = this.t('Enter the days.', 'Isi bilangan hari.'); }
-                        else if (Number(s.days) < 0 || Number(s.days) > 366 || (Number(s.days) * 2) % 1 !== 0) e['d' + i] = this.t('Use 0 to 366, in half days.', 'Guna 0 hingga 366, dalam setengah hari.');
-                    });
-                }
+                Object.entries(this.rowErrors).forEach(([i, r]) => {
+                    if (r.y) e['y' + i] = r.y;
+                    if (r.d) e['d' + i] = r.d;
+                });
                 if (this.ownsDays && this.carry === 'carry' && (this.cf === '' || Number(this.cf) <= 0)) { if (show || this.cf !== '') e.cf = this.t('Enter how many days may carry, more than 0.', 'Isi berapa hari boleh dibawa, lebih daripada 0.'); }
                 if (this.notice !== '' && (! Number.isInteger(Number(this.notice)) || Number(this.notice) < 0 || Number(this.notice) > 365)) e.notice = this.t('Use whole days from 0 to 365.', 'Guna hari penuh dari 0 hingga 365.');
                 return e;
@@ -135,18 +150,27 @@
                     const first = Object.keys(this.errors)[0];
                     if (! first) { this.$refs.form.submit(); return; }
                     if (['accrual'].includes(first)) this.adv = true;
-                    this.$nextTick(() => this.$root.querySelector(`[data-err="${first}"]`)?.focus());
+                    this.$nextTick(() => {
+                        const el = this.$root.querySelector(`[data-err="${first}"]`);
+                        if (! el) return;
+                        // Centred, so the message under the field is on screen too, phone included.
+                        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                        el.focus({ preventScroll: true });
+                    });
                 });
             },
             /** Worked examples in sentences, from what is on the form right now. */
             get example() {
                 const out = [], d = (v) => this.n(v), next = this.year + 1;
+                if (Object.keys(this.rowErrors).length) return [this.t('Fix the marked rows first.', 'Betulkan baris yang bertanda dahulu.')];
+                // A blank box is not 0 days: say so rather than show a number.
+                if (this.ownsDays && this.mode === 'flat' && this.ent === '') return [this.t('Fill in the days a year first.', 'Isi bilangan hari setahun dahulu.')];
                 if (this.unpaid) {
                     out.push(this.t('Days taken are not paid. There is no quota to run out.', 'Hari yang diambil tidak dibayar gaji. Tiada kuota untuk habis.'));
                 } else if (this.hr) {
                     out.push(this.t('Staff have no days until HR grants some on the Replacement tab, for example 1 day for a Saturday worked.', 'Staf tiada hari sehingga HR memberi di tab Cuti ganti, contohnya 1 hari kerana bekerja hari Sabtu.'));
                 } else if (this.from !== '') {
-                    out.push(this.t(`Staff take 2 days: 2 days come off their ${this.sourceName} balance.`, `Staf ambil 2 hari: 2 hari ditolak daripada baki ${this.sourceName}.`));
+                    out.push(this.t(`Staff take 2 days: 2 days come off their ${this.sourceName} balance.`, `Staf ambil 2 hari: 2 hari dikurangkan daripada baki ${this.sourceName}.`));
                     if (this.unplanned) out.push(this.t(`With 1 day of ${this.sourceName} left, the second day is unpaid.`, `Jika baki ${this.sourceName} tinggal 1 hari, hari kedua tanpa gaji.`));
                 } else {
                     if (this.mode === 'flat') {
@@ -156,7 +180,7 @@
                         const lines = this.tiers.map((s, i) => {
                             const from = Number(s.years) || 0, nx = this.tiers[i + 1];
                             const ex = nx ? from + Math.ceil((Number(nx.years) - from) / 2) : from + 1;
-                            return this.t(`Staff with ${ex} ${ex === 1 ? 'year' : 'years'}: ${d(s.days) || 0} days.`, `Staf ${ex} tahun: ${d(s.days) || 0} hari.`);
+                            return this.t(`Staff with ${ex} ${ex === 1 ? 'year\'s' : 'years\''} service: ${d(s.days) || 0} days.`, `Staf ${ex} tahun: ${d(s.days) || 0} hari.`);
                         });
                         out.push(this.t(`In ${yr}: `, `Pada ${yr}: `) + lines.join(' '));
                         if (this.year < this.rulesFrom) out.push(this.t(`In ${this.year}: everyone ${d(this.ent) || 0} days.`, `Pada ${this.year}: semua staf ${d(this.ent) || 0} hari.`));
@@ -203,7 +227,7 @@
     <input type="hidden" name="max_carry_forward" :value="cfPost" />
 
     <div class="lts-wrap">
-        <div style="min-width:0;">
+        <div class="lts-main">
             <div style="margin-bottom:18px;max-width:420px;">
                 <label for="{{ $uid }}-name" style="display:block;font-size:12.5px;font-weight:500;color:var(--ink);margin-bottom:5px;" x-text="t('Name', 'Nama')">Name</label>
                 <input id="{{ $uid }}-name" name="name" required maxlength="80" x-model="name" data-err="name" class="uj-field" placeholder="Annual"
@@ -300,10 +324,12 @@
                         <input type="radio" value="carry" x-model="carry" name="{{ $uid }}-carry" style="width:16px;height:16px;accent-color:var(--red);" />
                         <span x-text="t('Carried to next year, at most', 'Dibawa ke tahun depan, maksimum')">Carried to next year, at most</span>
                     </label>
+                    <span class="lts-nowrap">
                     <input type="number" min="0.5" max="9999" step="0.5" x-model="cf" @focus="carry = 'carry'" data-err="cf" class="uj-field" inputmode="decimal"
                            :aria-label="t('Most days carried to next year', 'Maksimum hari dibawa ke tahun depan')"
                            :aria-invalid="!! errors.cf" aria-describedby="{{ $uid }}-cf-err" style="{{ $num6 }}" :style="{ opacity: carry === 'lapse' ? .55 : 1 }" />
                     <span x-text="t('days', 'hari')">days</span>
+                    </span>
                     <span id="{{ $uid }}-cf-err" class="lts-err" style="flex-basis:100%;" x-show="errors.cf" x-text="errors.cf"></span>
                 </div>
                 @if ($mine) @error('max_carry_forward')<span class="lts-err">{{ $message }}</span>@enderror @endif
@@ -312,11 +338,14 @@
             {{-- 3. How staff apply --}}
             <fieldset class="lts-q">
                 <legend x-text="t('How staff apply', 'Cara mohon')">How staff apply</legend>
-                <label style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--ink);padding:4px 0 6px;">
+                {{-- Hidden, not removed, for an emergency type: the saved figure still goes back. --}}
+                <label x-show="! unplanned" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--ink);padding:4px 0 6px;">
                     <span x-text="t('Apply at least', 'Mohon sekurang-kurangnya')">Apply at least</span>
+                    <span class="lts-nowrap">
                     <input type="number" name="min_notice_days" min="0" max="365" step="1" x-model="notice" data-err="notice" class="uj-field" inputmode="numeric"
                            :aria-invalid="!! errors.notice" aria-describedby="{{ $uid }}-notice-err" style="{{ $num6 }}" />
                     <span x-text="t('days before', 'hari lebih awal')">days before</span>
+                    </span>
                 </label>
                 <span id="{{ $uid }}-notice-err" class="lts-err" x-show="errors.notice" x-text="errors.notice"></span>
                 @if ($mine) @error('min_notice_days')<span class="lts-err">{{ $message }}</span>@enderror @endif
@@ -328,13 +357,12 @@
                     <input type="checkbox" name="is_unplanned" value="1" x-model="unplanned" />
                     <span>
                         <span x-text="t('Emergency: may be applied for without notice', 'Kecemasan: boleh dimohon tanpa notis')">Emergency: may be applied for without notice</span>
-                        <span x-show="unplanned && Number(notice) > 0" style="display:block;font-size:12px;color:var(--muted);" x-text="t('The notice days above do not apply.', 'Hari notis di atas tidak dikenakan.')"></span>
                     </span>
                 </label>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--ink);padding:6px 0 0;">
                     <label for="{{ $uid }}-from" x-text="t('Days are taken from', 'Hari diambil daripada')">Days are taken from</label>
                     <select id="{{ $uid }}-from" name="deducts_from_leave_type_id" x-model="from" class="uj-field" style="{{ $inp }}min-width:180px;max-width:100%;">
-                        <option value="" x-text="t('its own balance', 'baki sendiri')">its own balance</option>
+                        <option value="" x-text="t('this leave\'s own balance', 'baki cuti ini sendiri')">this leave's own balance</option>
                         <template x-for="o in types" :key="o.id">
                             <option :value="o.id" :selected="o.id === from" x-text="t('the ' + o.en + ' balance', 'baki ' + o.ms)"></option>
                         </template>
@@ -375,14 +403,15 @@
                 </div>
             </div>
 
-            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        </div>
+
+        <div class="lts-save">
                 <button type="submit" class="uj-btn-primary" style="height:38px;padding:0 18px;font-size:13px;"
                         x-text="{{ $lt ? "t('Save changes', 'Simpan perubahan')" : "t('Add leave type', 'Tambah jenis cuti')" }}">{{ $lt ? 'Save changes' : 'Add leave type' }}</button>
                 <span aria-live="polite" style="font-size:12.5px;color:var(--ink);">
                     <span x-show="affected !== null && affected > 0" x-cloak x-text="t('This changes the ' + affectedYear + ' balance for ' + affected + (affected === 1 ? ' person.' : ' staff.'), 'Ini mengubah baki ' + affectedYear + ' untuk ' + affected + ' staf.')"></span>
                     <span x-show="affected === 0" x-cloak style="color:var(--muted);" x-text="t('No one\'s ' + affectedYear + ' balance changes.', 'Tiada baki ' + affectedYear + ' staf berubah.')"></span>
                 </span>
-            </div>
         </div>
 
         <aside class="lts-ex" aria-live="polite" :aria-label="t('Example', 'Contoh')">

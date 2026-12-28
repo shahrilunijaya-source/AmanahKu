@@ -332,4 +332,43 @@ class LeaveSetupFormTest extends TestCase
         $study = LeaveType::withoutGlobalScopes()->where('name', 'Study')->firstOrFail();
         $this->assertSame([5.0, 2.0, 0], [$study->entitlement, $study->max_carry_forward, $study->min_notice_days]);
     }
+
+    public function test_deleting_a_type_in_use_says_why_with_one_neutral_ok(): void
+    {
+        $staff = $this->staff('2020-01-01');
+        LeaveBalance::create(['employee_id' => $staff->id, 'leave_type_id' => $this->annual->id, 'year' => 2026, 'balance' => 10]);
+        $this->type('Half', ['entitlement' => 0.5]);
+
+        $page = $this->asHr()->get('/app/leave-setup')->assertOk();
+        $page->assertSee('Staf sudah ada baki atau permohonan untuk cuti ini, jadi ia tidak boleh dipadam. Ia kekal dalam senarai.')
+            ->assertSee('Staff already have balances or requests for this leave, so it cannot be deleted. It stays in the list.')
+            ->assertDontSee('akan hilang')
+            ->assertDontSee('would be lost')
+            // The in-use card opens the message; the free one still asks before deleting.
+            ->assertSee("\$dispatch('lt-in-use'", false)
+            ->assertSee('Padam Cuti Half?', false);
+
+        // One button, neutral, in a dialog of its own.
+        $html = $page->getContent();
+        $dialog = substr($html, strpos($html, '<dialog'), strpos($html, '</dialog>') - strpos($html, '<dialog'));
+        $this->assertSame(1, substr_count($dialog, '<button'));
+        $this->assertStringContainsString('class="uj-btn-ghost"', $dialog);
+        $this->assertStringNotContainsString('uj-btn-primary', $dialog);
+
+        // The server still refuses on its own.
+        $this->asHr()->post(route('leave.types.delete', $this->annual))->assertSessionHas('error');
+        $this->assertNotNull($this->annual->fresh());
+    }
+
+    public function test_a_wrong_row_blanks_the_example_and_its_range_and_save_goes_to_the_first_wrong_field(): void
+    {
+        $this->asHr()->get('/app/leave-setup')->assertOk()
+            ->assertSee("t('Fix the marked rows first.', 'Betulkan baris yang bertanda dahulu.')", false)
+            ->assertSee("t('Fill in the days a year first.', 'Isi bilangan hari setahun dahulu.')", false)
+            ->assertSee("if (this.rowBad(i) || this.rowBad(i + 1)) return '';", false)
+            // Save with errors posts nothing, centres the first wrong field and focuses it.
+            ->assertSee('@submit.prevent="submit($event)"', false)
+            ->assertSee("el.scrollIntoView({ block: 'center', behavior: 'instant' });", false)
+            ->assertSee('el.focus({ preventScroll: true });', false);
+    }
 }

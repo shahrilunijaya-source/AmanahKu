@@ -114,6 +114,21 @@
         </div>
     </div>
 
+    {{-- A type with balances or requests cannot be deleted. Nothing to decide, so this is
+         a message with one neutral OK, not the confirm dialog (red is for deleting). --}}
+    <dialog x-data="{ title: { en: '', ms: '' } }" @lt-in-use.window="title = $event.detail; $el.showModal()" id="lt-in-use" aria-labelledby="lt-in-use-title"
+            style="margin:auto;width:calc(100% - 40px);max-width:420px;padding:24px;border:0;border-radius:16px;box-shadow:0 24px 70px rgba(31,30,26,.30);">
+        <form method="dialog" style="display:flex;flex-direction:column;gap:12px;margin:0;">
+            <h2 id="lt-in-use-title" style="font-size:16px;font-weight:600;color:var(--ink);margin:0;" x-text="$store.ui.lang==='en' ? title.en : title.ms"></h2>
+            <p style="font-size:13.5px;color:var(--muted);margin:0;line-height:1.5;"
+               x-text="$store.ui.lang==='en' ? 'Staff already have balances or requests for this leave, so it cannot be deleted. It stays in the list.' : 'Staf sudah ada baki atau permohonan untuk cuti ini, jadi ia tidak boleh dipadam. Ia kekal dalam senarai.'"></p>
+            <div style="display:flex;justify-content:flex-end;margin-top:4px;">
+                <button type="submit" autofocus class="uj-btn-ghost" style="height:38px;padding:0 20px;font-size:13px;">OK</button>
+            </div>
+        </form>
+    </dialog>
+    <style>#lt-in-use::backdrop { background: rgba(31,30,26,.55); backdrop-filter: blur(2px); }</style>
+
     @foreach ($leaveTypes as $lt)
         @php
             // The closed card says the whole rule in one sentence, in both languages.
@@ -134,7 +149,7 @@
                 {{-- Delete sits under the form, quieter than Edit, and says what it does first.
                      A type with balances or requests cannot go (the server refuses too). --}}
                 <form method="post" action="{{ route('leave.types.delete', $lt) }}" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--hairline-soft);"
-                      @submit.prevent="@if ($inUse) $store.ask.ask({ title: $store.ui.lang==='en' ? @js($lt->name.' cannot be deleted') : @js($msName.' tidak boleh dipadam'), body: $store.ui.lang==='en' ? @js('Staff already have balances or requests for it, and those would be lost. It stays in the list.') : @js('Staf sudah ada baki atau permohonan untuknya, dan semua itu akan hilang. Ia kekal dalam senarai.'), ok: 'OK' }) @else $store.ask.form($el, { title: $store.ui.lang==='en' ? @js('Delete '.$lt->name.'?') : @js('Padam '.$msName.'?'), body: $store.ui.lang==='en' ? @js('It leaves the list and staff can no longer apply for it. Any type taken from it goes back to its own balance. This cannot be undone.') : @js('Ia dibuang daripada senarai dan staf tidak boleh memohonnya lagi. Jenis yang diambil daripadanya kembali kepada baki sendiri. Ini tidak boleh dibatalkan.'), ok: $store.ui.lang==='en' ? 'Delete' : 'Padam' }) @endif">
+                      @submit.prevent="@if ($inUse) $dispatch('lt-in-use', { en: @js($lt->name.' cannot be deleted'), ms: @js($msName.' tidak boleh dipadam') }) @else $store.ask.form($el, { title: $store.ui.lang==='en' ? @js('Delete '.$lt->name.'?') : @js('Padam '.$msName.'?'), body: $store.ui.lang==='en' ? @js('It leaves the list and staff can no longer apply for it. Any type taken from it goes back to its own balance. This cannot be undone.') : @js('Ia dibuang daripada senarai dan staf tidak boleh memohonnya lagi. Jenis yang diambil daripadanya kembali kepada baki sendiri. Ini tidak boleh dibatalkan.'), ok: $store.ui.lang==='en' ? 'Delete' : 'Padam' }) @endif">
                     @csrf
                     <button type="submit" style="background:none;border:0;padding:0;font-size:12px;color:var(--muted);cursor:pointer;text-decoration:underline;"><span x-text="$store.ui.lang==='en' ? 'Delete this leave type' : 'Padam jenis cuti ini'">Delete this leave type</span></button>
                 </form>
