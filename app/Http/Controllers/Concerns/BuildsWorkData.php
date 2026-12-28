@@ -28,6 +28,8 @@ use App\Services\GoogleCalendarClient;
 use App\Services\LeaveLedger;
 use App\Services\Payroll\PayrollReadiness;
 use App\Support\Calendar\CalendarSyncStatus;
+use App\Support\ClaimLedger;
+use App\Support\ClaimPayroll;
 use App\Support\Permissions;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Database\Eloquent\Builder;
@@ -467,7 +469,10 @@ trait BuildsWorkData
     private function claimsData(Request $request, ?Employee $employee): array
     {
         ['applyFor' => $applyFor, 'onBehalfStaff' => $onBehalfStaff] = $this->onBehalfData($request, $employee);
-        $myClaims = $employee?->claims()->latest('date')->get() ?? collect();
+        // Who verified, approved or declined each claim, for the status timeline.
+        $actors = ['verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name'];
+        $myClaims = $employee?->claims()->with($actors)->latest('date')->get() ?? collect();
+        $payrollAllowed = app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'payroll');
 
         // Medical allowance consumed this calendar year (all non-rejected medical claims),
         // so the form can show what's left against the annual cap. Counted for the person
@@ -497,34 +502,54 @@ trait BuildsWorkData
             // Whether an approved claim's "pays next run" payroll suffix means anything for
             // this tenant: payroll can be switched off, and the claims screen must not
             // promise a payroll run that will never happen.
-            'payrollAllowed' => app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'payroll'),
+            'payrollAllowed' => $payrollAllowed,
         ];
+        if ($payrollAllowed) {
+            // Claims cut-off: the payroll a claim submitted now goes into, shown before submitting.
+            $cutoffDay = ClaimPayroll::cutoffDay();
+            $thisMonth = ClaimPayroll::periodFor(now(), $cutoffDay);
+            $data['claimCutoff'] = [
+                'day' => $cutoffDay,
+                'period' => ClaimPayroll::periodForNewClaim(),
+                'deadline' => ClaimPayroll::deadlineFor($thisMonth, $cutoffDay)->setTimezone(ClaimPayroll::TIMEZONE),
+                'deadlinePeriod' => $thisMonth,
+            ];
+        }
 
         if ($isApprover) {
             // Every list on the Approvals tab reads the same filter bar (period, dates, search).
             $filters = $this->approvalFilters($request);
             $filter = fn (Builder $q) => $this->applyApprovalFilters($q, $filters, 'date', 'date', ['title', 'reason', 'type']);
             $data['approvalFilters'] = $filters;
-            $data['claimsToVerify'] = $filter($this->scopeToVerify(Claim::with('employee'), $request))->latest('date')->get();
-            $data['claimsToApprove'] = $filter($this->scopeToApprove(Claim::with(['employee', 'verifiedBy']), $request))->latest('date')->get();
+            $data['claimsToVerify'] = $filter($this->scopeToVerify(Claim::with(['employee', ...$actors]), $request))->latest('date')->get();
+            $data['claimsToApprove'] = $filter($this->scopeToApprove(Claim::with(['employee', ...$actors]), $request))->latest('date')->get();
             // Every settled claim from the people this viewer can act on, whoever decided it.
             // Paid counts as approved: payroll reimbursing it does not un-approve it.
-            $settled = fn (array $statuses) => $filter($this->scopeReviewable(Claim::with(['employee', 'verifiedBy']), $request))
+            $settled = fn (array $statuses) => $filter($this->scopeReviewable(Claim::with(['employee', ...$actors]), $request))
                 ->whereIn('status', $statuses)->latest('date')->get();
             $data['claimsApproved'] = $settled(['approved', 'paid']);
             $data['claimsRejected'] = $settled(['rejected']);
             $data['claimsCancelled'] = $settled(['cancelled']);
         }
 
+        // Each claim's payroll (the run holding it, or the month it is due in), for exactly
+        // the claims this viewer was already allowed to load above.
+        $data['claimPayroll'] = $payrollAllowed ? ClaimPayroll::forClaims($myClaims->concat(
+            collect(['claimsToVerify', 'claimsToApprove', 'claimsApproved', 'claimsRejected', 'claimsCancelled'])
+                ->flatMap(fn (string $key) => $data[$key] ?? collect())
+        )) : [];
+
         if ($privileged) {
-            // Company-wide claims view, management/hr only. One month at a time (this month
-            // unless ?claims_month= says otherwise), every claim in it, so its totals are real.
-            $month = (string) $request->query('claims_month');
-            $month = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) === 1 ? $month : now()->format('Y-m');
-            $start = Carbon::createFromFormat('Y-m-d', $month.'-01')->startOfDay();
-            $data['claimsMonth'] = $month;
-            $data['allClaims'] = Claim::with('employee')->whereBetween('date', [$start, $start->copy()->endOfMonth()])
-                ->latest('date')->get();
+            // Company-wide claims ledger, management/hr only: by payroll month, with the
+            // summary cards, filters and paging (ClaimLedger). Its rows read the same
+            // ClaimPayroll answer, added to the map the timeline partial reads.
+            $ledger = ClaimLedger::build($request);
+            $data['claimLedger'] = $ledger;
+            $data['allClaims'] = $ledger['list'];
+            $data['claimsMonth'] = $ledger['filters']['pm'];
+            if ($payrollAllowed) {
+                $data['claimPayroll'] += $ledger['payroll'];
+            }
         }
 
         return $data;

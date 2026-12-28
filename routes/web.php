@@ -321,6 +321,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/claims/{claim}/approve', [ClaimController::class, 'approve'])->name('claims.approve');
         Route::post('/app/claims/{claim}/reject', [ClaimController::class, 'reject'])->name('claims.reject');
         Route::post('/app/claims/{claim}/cancel', [ClaimController::class, 'cancel'])->name('claims.cancel');
+        // The All claims ledger as CSV, same filters and columns as the screen (management/hr).
+        Route::get('/app/claims/export', [ClaimController::class, 'export'])->name('claims.export');
         Route::get('/app/claims/{claim}/receipt', [ClaimController::class, 'receipt'])->name('claims.receipt');
         Route::get('/app/claims/form/{employee}', [ClaimController::class, 'form'])->name('claims.form');
         Route::post('/app/handbook/{section}/acknowledge', [HandbookController::class, 'acknowledge'])->name('handbook.acknowledge');
