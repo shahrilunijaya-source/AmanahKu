@@ -20,6 +20,8 @@ use Illuminate\Support\Collection;
  * (the run whose payslip holds it, or the month it is due in). A rejected or cancelled
  * claim has no payroll; it is listed under the month its submission falls in
  * (ClaimPayroll::periodFor), so HR still finds it, but it is never counted in a total.
+ * A leaver's claim no payroll takes is in no payroll month's total, but is in the
+ * waiting-for-approval and all-months totals, since HR still owes it.
  *
  * Claims load once with their people and approvers eager-loaded, so the number of queries
  * does not grow with the number of claims. Callers check permissions first.
@@ -97,14 +99,17 @@ final class ClaimLedger
      * (STUCK_DAYS or more) reads the same rule. Each line is [English, Malay].
      *
      * @param  array{stage: string, unpaid: bool, stateText: array{0: string, 1: string}|null, since: CarbonImmutable|null, waitingDays: int|null, paidOn: CarbonImmutable|null}  $meta
-     * @return array{chip: array{0: string, 1: string}, note: array{0: string, 1: string}}
+     * @return array{chip: array{0: string, 1: string}, note: array{0: string, 1: string}, reason: array{0: string, 1: string}}
      */
     public static function statusLine(Claim $c, array $meta): array
     {
         $none = ['', ''];
-        if ($meta['unpaid'] && $meta['stateText'] !== null) {
-            return ['chip' => self::STAGE_NAMES['unpaid'], 'note' => $meta['stateText']];
+        // No payroll takes it: an approved claim says so in its chip; a claim still waiting for
+        // approval keeps its waiting chip, and the reason goes under it.
+        if ($meta['unpaid'] && $meta['stateText'] !== null && ! in_array($meta['stage'], ['submitted', 'verified'], true)) {
+            return ['chip' => self::STAGE_NAMES['unpaid'], 'note' => $meta['stateText'], 'reason' => ['', '']];
         }
+        $reason = $meta['unpaid'] && $meta['stateText'] !== null ? $meta['stateText'] : ['', ''];
         $day = fn (CarbonImmutable $d) => [$d->format('j M Y'), $d->locale('ms')->translatedFormat('j M Y')];
         $waiting = function () use ($meta, $day) {
             $days = $meta['waitingDays'] ?? 0;
@@ -114,7 +119,7 @@ final class ClaimLedger
         };
         $manager = $c->employee?->reportsTo?->display_name;
 
-        return match ($meta['stage']) {
+        return ['reason' => $reason] + match ($meta['stage']) {
             'submitted' => ['chip' => $manager ? ['Waiting for '.$manager, 'Menunggu '.$manager] : self::STAGE_NAMES['submitted'], 'note' => $waiting()],
             'verified' => ['chip' => self::STAGE_NAMES['verified'], 'note' => $waiting()],
             'paid' => ['chip' => $meta['paidOn'] ? ['Paid '.$day($meta['paidOn'])[0], 'Dibayar '.$day($meta['paidOn'])[1]] : self::STAGE_NAMES['paid'], 'note' => $none],
@@ -295,7 +300,12 @@ final class ClaimLedger
                 fn (Claim $a, Claim $b) => [$b->date->toDateString(), $b->id] <=> [$a->date->toDateString(), $a->id]])
             ->values();
 
-        $countedList = $list->filter($counted);
+        // A month's list adds up what that payroll pays, so a leaver's claim no payroll takes
+        // is listed but not added in. Across all months it is still money HR owes (and may
+        // still wait for approval), so it is added in: every card matches its own list.
+        $countedList = $filters['pm'] === 'all'
+            ? $list->reject(fn (Claim $c) => in_array($meta[$c->id]['stage'], self::NOT_COUNTED, true))
+            : $list->filter($counted);
         $sumBy = fn (callable $key) => $countedList->groupBy($key)->map(fn (Collection $g) => round((float) $g->sum('amount'), 2))->sortDesc()->all();
 
         $pageNo = max(1, $request->integer('claims_page', 1));

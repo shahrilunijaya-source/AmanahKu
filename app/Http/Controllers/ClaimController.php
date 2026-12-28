@@ -312,7 +312,7 @@ class ClaimController extends Controller
                     $m['hasPayroll'] && ! $m['unpaid'] && $m['month'] !== null ? $monthName($m['month']) : '',
                     // The paid date has its own column, so the status just says Paid.
                     $m['stage'] === 'paid' && ! $m['unpaid'] ? $l(ClaimLedger::STAGE_NAMES['paid'])
-                        : implode(' · ', array_filter([$l($st['chip']), $l($st['note'])], fn (string $v) => $v !== '')),
+                        : implode(' · ', array_filter([$l($st['chip']), $l($st['note']), $l($st['reason'])], fn (string $v) => $v !== '')),
                     $day($m['paidOn']),
                 ]), escape: '');
             }

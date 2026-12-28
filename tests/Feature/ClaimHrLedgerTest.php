@@ -358,6 +358,65 @@ class ClaimHrLedgerTest extends TestCase
         $page->assertSee('Leaving 31 Dec 2026: paid in the last payroll');
     }
 
+    public function test_every_card_equals_its_own_list_and_csv_with_every_state_present(): void
+    {
+        $this->scenario();
+        // December is run (a draft), then Aina leaves on the 20th: her claims the run left
+        // out are in no payroll, two of them still waiting for approval.
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        $leftWaiting = $this->claim($this->aina, 'submitted', 15.25, '2026-12-27 08:00:00', ['title' => 'Leaver waiting']);
+        $leftApproved = $this->claim($this->aina, 'approved', 33.10, '2026-12-27 08:00:00', ['title' => 'Leaver approved', 'approved_by_id' => $this->director->id, 'approved_at' => '2026-12-27 09:00:00']);
+        $this->aina->forceFill(['last_working_day' => '2026-12-20', 'status' => 'resigned'])->save();
+        // Older data: marked paid with no payslip.
+        $this->claim($this->staff, 'paid', 88, '2026-12-27 09:00:00', ['title' => 'Paid outside payroll']);
+        $this->claim($this->staff, 'approved', 70, '2026-12-27 09:00:00', ['title' => 'Next month approved', 'approved_by_id' => $this->director->id]);
+
+        $page = $this->ledger();
+        $ledger = $page->viewData('claimLedger');
+        $meta = $ledger['meta'];
+        $this->assertTrue($meta[$leftWaiting->id]['unpaid'] && $meta[$leftApproved->id]['unpaid']);
+        $this->assertContains('in_payroll', array_column($meta, 'stage'));
+        $html = $page->getContent();
+        $link = function (string $marker) use ($html): string {
+            $this->assertMatchesRegularExpression('/<a href="([^"]+)"[^>]*'.preg_quote($marker, '/').'/', $html, $marker);
+            preg_match('/<a href="([^"]+)"[^>]*'.preg_quote($marker, '/').'/', $html, $m);
+
+            return html_entity_decode($m[1]);
+        };
+        $alert = (function () use ($html): string {
+            preg_match('/data-unpaid-alert.*?<a href="([^"]+)"/s', $html, $m);
+
+            return html_entity_decode($m[1]);
+        })();
+        $cards = [
+            'this' => [$link('data-card="this"'), $ledger['summary']['this']],
+            'next' => [$link('data-card="next"'), $ledger['summary']['next']],
+            'waiting' => [$link('data-card="waiting"'), $ledger['summary']['waiting']],
+            'paid' => [$link('data-card="paid"'), $ledger['summary']['paid']],
+            'unpaid' => [$alert, $ledger['summary']['unpaid']],
+        ];
+        // Her two new claims and her verified one from 10 Dec.
+        $this->assertSame(3, $ledger['summary']['unpaid']['count']);
+
+        foreach ($cards as $name => [$href, $card]) {
+            $query = (string) parse_url($href, PHP_URL_QUERY);
+            $list = $this->as($this->hr)->get('/app/claims?'.$query)->assertOk()->viewData('claimLedger');
+            $this->assertSame([$card['amount'], $card['count']], [$list['totals']['amount'], $list['totals']['count']], "$name card vs its list");
+
+            $csv = $this->as($this->hr)->get('/app/claims/export?'.$query)->assertOk()->streamedContent();
+            $rows = array_map('str_getcsv', array_values(array_filter(explode("\n", ltrim($csv, "\xEF\xBB\xBF")))));
+            $total = array_pop($rows);
+            array_shift($rows);
+            $this->assertSame(number_format($card['amount'], 2, '.', ''), $total[7], "$name card vs its CSV total");
+            $this->assertCount($list['page']->total(), $rows, "$name list vs its CSV rows");
+        }
+
+        // The waiting card holds both leaver claims still waiting, and their rows say why no payroll takes them.
+        $waiting = $this->ledger('&pm=all&cst=waiting');
+        $this->assertTrue($waiting->viewData('claimLedger')['list']->contains('id', $leftWaiting->id));
+        $waiting->assertSee('data-unpaid-reason', false)->assertSee('Needs the December 2026 payroll redone');
+    }
+
     public function test_no_leaver_line_when_every_claim_has_a_payroll(): void
     {
         $this->scenario();
