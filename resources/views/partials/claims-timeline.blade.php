@@ -18,12 +18,15 @@
     $month = $pay ? \Illuminate\Support\Carbon::createFromFormat('!Y-m', $pay['period']) : null;
     $payEn = $month ? ($run?->label ?: $month->format('F Y')).' payroll' : null;
     $payMs = $month ? 'gaji '.($run && $run->label !== $month->format('F Y') ? $run->label : $month->locale('ms')->translatedFormat('F Y')) : null;
-    $paidOn = $run?->payment_date ?? $c->paid_at;
+    $paidOn = $run?->payment_date ?? $c->paid_at?->copy()->setTimezone(\App\Support\ClaimPayroll::TIMEZONE);
     $inRun = $run !== null && $c->status !== 'paid';
-    // Moved: its own month's payroll was already run when it was approved, so it went to a later one.
-    $dueMonth = $pay && $pay['due'] < $pay['period'] ? \Illuminate\Support\Carbon::createFromFormat('!Y-m', $pay['due']) : null;
-    $movedEn = $dueMonth ? ' Moved from the '.$dueMonth->format('F Y').' payroll, which had already been run.' : '';
-    $movedMs = $dueMonth ? ' Dipindahkan daripada gaji '.$dueMonth->locale('ms')->translatedFormat('F Y').' kerana gaji itu sudah diproses.' : '';
+    // Moved: said only when HR ran the claim's own month before it was approved (ClaimPayroll's
+    // `late`). A claim moved for another reason, such as a new cut-off day, just names its month.
+    $dueMonth = ($pay['late'] ?? false) ? \Illuminate\Support\Carbon::createFromFormat('!Y-m', $pay['due']) : null;
+    $movedEn = $dueMonth ? ' Moved from the '.$dueMonth->format('F Y').' payroll, which HR ran before this claim was approved.' : '';
+    $movedMs = $dueMonth ? ' Dipindahkan daripada gaji '.$dueMonth->locale('ms')->translatedFormat('F Y').' kerana HR memproses gaji itu sebelum tuntutan ini diluluskan.' : '';
+    // Times always in Malaysian time, whatever timezone the server runs in.
+    $myt = fn ($d) => $d?->copy()->setTimezone(\App\Support\ClaimPayroll::TIMEZONE);
     // Before payment: the pay date HR set on the run, once there is a run with one.
     $payDate = $inRun ? $run->payment_date : null;
     $payNote = [$payDate ? 'Pay date '.$payDate->format('j M Y') : 'Pay date not set yet', $payDate ? 'Tarikh bayaran '.$payDate->locale('ms')->translatedFormat('j M Y') : 'Tarikh bayaran belum ditetapkan'];
@@ -109,7 +112,7 @@
                     @if (! empty($st['who']))
                         <span style="color:var(--ink);font-weight:500;">{{ $st['who'] }}</span>
                     @endif
-                    @if ($st['at'])<span>{{ $st['at']->format('j M Y, g:ia') }}</span>@endif
+                    @if ($st['at'])<span>{{ $myt($st['at'])->format('j M Y, g:ia') }}</span>@endif
                     @if (! empty($st['on']))<span x-text="$store.ui.lang==='en' ? @js($st['on']->format('j M Y')) : @js($msDate($st['on']))">{{ $st['on']->format('j M Y') }}</span>@endif
                     @if (! empty($st['note']))<span data-pay-date x-text="$store.ui.lang==='en' ? @js($st['note'][0]) : @js($st['note'][1])">{{ $st['note'][0] }}</span>@endif
                 </div>

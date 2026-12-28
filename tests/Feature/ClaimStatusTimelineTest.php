@@ -10,6 +10,7 @@ use App\Models\PayrollRun;
 use App\Models\SalaryStructure;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\FeatureManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
@@ -143,7 +144,44 @@ class ClaimStatusTimelineTest extends TestCase
 
         $this->as($this->staff)->get('/app/claims')->assertOk()
             ->assertSee('Moved to the January 2027 payroll')
-            ->assertSee('Approved. Goes into the January 2027 payroll. Moved from the December 2026 payroll, which had already been run.');
+            ->assertSee('Approved. Goes into the January 2027 payroll. Moved from the December 2026 payroll, which HR ran before this claim was approved.');
+    }
+
+    public function test_a_claim_moved_by_a_new_cut_off_day_just_names_its_month(): void
+    {
+        // Submitted 27 Nov and approved the same day; HR ran November on the 30th without it.
+        $claim = Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->staff->id, 'type' => 'expense',
+            'title' => 'Grab airport', 'amount' => 55, 'status' => 'approved', 'date' => '2026-11-27', 'created_at' => '2026-11-27 09:00:00']);
+        $claim->forceFill(['approved_at' => '2026-11-27 10:00:00'])->save();
+        $this->at('2026-11-30 10:00:00');
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-11', 'payment_date' => '2026-11-30'])->assertSessionHasNoErrors();
+
+        // Then HR moves the cut-off to the 28th: under it, the claim would have been November's.
+        app(FeatureManager::class)->setTenant($this->tenant, 'claims.cutoff_day', 28);
+        $this->at('2026-12-02 10:00:00');
+
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee('Approved. Goes into the December 2026 payroll.')
+            ->assertDontSee('Moved from the November 2026 payroll')
+            ->assertDontSee('had already been run');
+    }
+
+    public function test_times_are_malaysian_even_when_the_server_runs_in_utc(): void
+    {
+        config(['app.timezone' => 'UTC']);
+        date_default_timezone_set('UTC');
+        try {
+            $claim = $this->approvedClaim();
+            $this->assertSame('2026-12-10 01:15:00', $claim->verified_at->format('Y-m-d H:i:s'), 'stored in UTC');
+            $this->at('2026-12-12 10:00:00');
+
+            $this->as($this->staff)->get('/app/claims')->assertOk()
+                ->assertSee('10 Dec 2026, 9:15am')
+                ->assertSee('11 Dec 2026, 2:30pm')
+                ->assertDontSee('10 Dec 2026, 1:15am');
+        } finally {
+            date_default_timezone_set('Asia/Kuala_Lumpur');
+        }
     }
 
     public function test_a_declined_claim_names_who_declined_it_and_when(): void

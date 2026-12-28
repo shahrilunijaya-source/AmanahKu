@@ -65,17 +65,23 @@ final class ClaimPayroll
      */
     public static function periodForNewClaim(): string
     {
-        return self::nextOpen(self::periodFor(now()), self::monthlyRunPeriods());
+        return self::nextOpen(self::periodFor(now()), self::monthlyRuns());
     }
 
     /**
      * Each claim's payroll, keyed by claim id: the run whose payslip holds it, or else the
-     * month it is expected to go into, plus `due`, the month its submission date gave it.
-     * `period` later than `due` means the claim moved to a later payroll (approved after
-     * its month was run). Rejected and cancelled claims have no entry.
+     * month it is expected to go into, plus `due`, the month its submission date gives it
+     * under today's cut-off day. A waiting claim is taken by the next monthly run HR makes,
+     * so the expected month is never one already behind us: at least the month after the
+     * latest monthly run and never more than one month back (HR may still run last month in
+     * the first days of this one), or this month while the company has no run yet. Malaysian
+     * time throughout. `late` is true only when the claim missed its own
+     * month because HR ran that payroll before the claim was approved; a claim that moved
+     * for another reason (the cut-off day changed, its month was never run) carries none.
+     * Rejected and cancelled claims have no entry.
      *
      * @param  Collection<int, Claim>  $claims
-     * @return array<int, array{period: string, due: string, run: PayrollRun|null}>
+     * @return array<int, array{period: string, due: string, late: bool, run: PayrollRun|null}>
      */
     public static function forClaims(Collection $claims): array
     {
@@ -95,32 +101,46 @@ final class ClaimPayroll
                 }
             });
 
-        $taken = self::monthlyRunPeriods();
+        $taken = self::monthlyRuns();
         $cutoffDay = self::cutoffDay();
+        $thisMonth = now()->setTimezone(self::TIMEZONE)->startOfMonth();
+        $floor = $taken === [] ? $thisMonth->format('Y-m') : max(
+            $thisMonth->subMonthNoOverflow()->format('Y-m'),
+            CarbonImmutable::createFromFormat('!Y-m', max(array_keys($taken)))->addMonthNoOverflow()->format('Y-m'),
+        );
         $out = [];
         foreach ($claims as $claim) {
             $run = $runByClaim[$claim->id] ?? null;
             $due = self::periodFor($claim->created_at ?? $claim->date, $cutoffDay);
-            if ($run !== null) {
-                $out[$claim->id] = ['period' => $run->period, 'due' => $due, 'run' => $run];
-            } elseif (in_array($claim->status, ['submitted', 'verified', 'approved'], true)) {
-                $out[$claim->id] = ['period' => self::nextOpen($due, $taken), 'due' => $due, 'run' => null];
+            $period = $run?->period;
+            if ($period === null) {
+                if (! in_array($claim->status, ['submitted', 'verified', 'approved'], true)) {
+                    continue;
+                }
+                $period = self::nextOpen(max($due, $floor), $taken);
             }
+            // Its own month's run exists and was created before the claim was approved (or
+            // while it still waits): that run could not take it.
+            $dueRunAt = $taken[$due] ?? null;
+            $late = $period > $due && array_key_exists($due, $taken)
+                && ($claim->approved_at === null || $dueRunAt === null || $claim->approved_at->gte($dueRunAt));
+            $out[$claim->id] = ['period' => $period, 'due' => $due, 'late' => $late, 'run' => $run];
         }
 
         return $out;
     }
 
-    /** @return array<string, int> periods that already have a monthly run, as keys */
-    private static function monthlyRunPeriods(): array
+    /** @return array<string, CarbonInterface|null> when each period's monthly run was created, keyed by period */
+    private static function monthlyRuns(): array
     {
-        return PayrollRun::where('kind', 'monthly')->pluck('period')->flip()->all();
+        return PayrollRun::where('kind', 'monthly')->get(['period', 'created_at'])
+            ->mapWithKeys(fn (PayrollRun $r) => [$r->period => $r->created_at])->all();
     }
 
-    /** @param  array<string, int>  $taken */
+    /** @param  array<string, CarbonInterface|null>  $taken */
     private static function nextOpen(string $period, array $taken): string
     {
-        while (isset($taken[$period])) {
+        while (array_key_exists($period, $taken)) {
             $period = CarbonImmutable::createFromFormat('!Y-m', $period)->addMonthNoOverflow()->format('Y-m');
         }
 

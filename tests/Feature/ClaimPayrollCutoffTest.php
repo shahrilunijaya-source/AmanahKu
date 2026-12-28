@@ -271,6 +271,67 @@ class ClaimPayrollCutoffTest extends TestCase
 
         $this->assertArrayNotHasKey($rejected->id, $map);
         $this->assertArrayNotHasKey($cancelled->id, $map);
-        $this->assertSame(['period' => '2026-12', 'due' => '2026-12', 'run' => null], $map[$pending->id]);
+        $this->travelTo(Carbon::parse('2026-12-10 10:00:00', 'Asia/Kuala_Lumpur'));
+        $map = ClaimPayroll::forClaims(collect([$rejected, $cancelled, $pending]));
+        $this->assertSame(['period' => '2026-12', 'due' => '2026-12', 'late' => false, 'run' => null], $map[$pending->id]);
+    }
+
+    // ── Never a month already behind us ──────────────────────────
+
+    public function test_an_old_waiting_claim_never_names_a_past_month_and_the_named_run_takes_it(): void
+    {
+        // Approved claim from 14 Sep, no September run, today 28 Dec: December pays it.
+        $old = $this->claim('2026-09-14 09:00:00');
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+
+        $entry = ClaimPayroll::forClaims(collect([$old]))[$old->id];
+        $this->assertSame('2026-12', $entry['period']);
+        $this->assertFalse($entry['late'], 'September was never run, so nothing says it was.');
+        $this->assertSame([$old->id], $this->claimIdsIn($this->createRun('2026-12')));
+    }
+
+    public function test_an_old_waiting_claim_follows_the_latest_run_and_is_never_more_than_a_month_back(): void
+    {
+        $old = $this->claim('2026-09-14 09:00:00');
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+
+        // The company last ran August: November is the furthest back it can still be.
+        PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-08', 'kind' => 'monthly', 'label' => 'August 2026', 'status' => 'finalized']);
+        $this->assertSame('2026-11', ClaimPayroll::forClaims(collect([$old]))[$old->id]['period']);
+
+        // HR has already run December: January it is, the same month a new claim is told.
+        PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-12', 'kind' => 'monthly', 'label' => 'December 2026', 'status' => 'draft']);
+        $this->assertSame('2027-01', ClaimPayroll::forClaims(collect([$old]))[$old->id]['period']);
+        $this->assertSame(ClaimPayroll::periodForNewClaim(), ClaimPayroll::forClaims(collect([$old]))[$old->id]['period']);
+    }
+
+    // ── Why a claim moved ────────────────────────────────────────
+
+    public function test_a_claim_moved_by_a_new_cut_off_day_is_not_said_to_have_missed_a_run(): void
+    {
+        // 27 Nov under the 25th belongs to December; approved before HR ran November.
+        $claim = $this->claim('2026-11-27 09:00:00');
+        $claim->forceFill(['approved_at' => '2026-11-27 10:00:00'])->save();
+        $this->travelTo(Carbon::parse('2026-11-30 10:00:00', 'Asia/Kuala_Lumpur'));
+        $this->assertSame([], $this->claimIdsIn($this->createRun('2026-11')));
+
+        // HR moves the cut-off to the 28th: under it the claim would be November's.
+        app(FeatureManager::class)->setTenant($this->tenant, 'claims.cutoff_day', 28);
+        $this->travelTo(Carbon::parse('2026-12-02 10:00:00', 'Asia/Kuala_Lumpur'));
+
+        $entry = ClaimPayroll::forClaims(collect([$claim->fresh()]))[$claim->id];
+        $this->assertSame('2026-12', $entry['period']);
+        $this->assertFalse($entry['late']);
+    }
+
+    public function test_a_claim_approved_after_its_months_run_is_marked_late(): void
+    {
+        $claim = $this->claim('2026-12-10 09:00:00', 'verified');
+        $this->travelTo(Carbon::parse('2026-12-20 10:00:00', 'Asia/Kuala_Lumpur'));
+        $this->createRun('2026-12');
+        $claim->forceFill(['status' => 'approved', 'approved_at' => now()->addHour()])->save();
+
+        $entry = ClaimPayroll::forClaims(collect([$claim->fresh()]))[$claim->id];
+        $this->assertSame(['2027-01', '2026-12', true], [$entry['period'], $entry['due'], $entry['late']]);
     }
 }

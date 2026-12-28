@@ -10,6 +10,7 @@ use Illuminate\Support\Carbon;
 /**
  * @property Carbon $date
  * @property int|null $filed_by_id
+ * @property Carbon|null $approved_at
  */
 class Claim extends Model
 {
