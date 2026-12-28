@@ -218,7 +218,7 @@ final class ClaimLedger
                 default => [ucfirst($pay($meta)).' finalised, no pay date', ucfirst($payMs($meta)).' dimuktamadkan, tiada tarikh bayaran'],
             }, 'info'),
             $meta['stage'] === 'paid' && ($meta['runKind'] ?? null) !== null && $meta['paidOn'] !== null => $line(
-                [ucfirst($pay($meta)).', '.$meta['paidOn']->format('j M'), ucfirst($payMs($meta)).', '.$meta['paidOn']->locale('ms')->translatedFormat('j M')], 'success'),
+                [ucfirst($pay($meta)).', paid '.$meta['paidOn']->format('j M'), ucfirst($payMs($meta)).', dibayar '.$meta['paidOn']->locale('ms')->translatedFormat('j M')], 'success'),
             $meta['stage'] === 'paid' && $meta['paidOn'] !== null => $line(
                 ['Paid '.$meta['paidOn']->format('j M'), 'Dibayar '.$meta['paidOn']->locale('ms')->translatedFormat('j M')], 'success'),
             $meta['stage'] === 'paid' => $line(['Paid', 'Dibayar'], 'success'),

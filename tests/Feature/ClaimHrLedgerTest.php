@@ -176,7 +176,7 @@ class ClaimHrLedgerTest extends TestCase
         $novFlow = $nov->viewData('claimLedger')['flow'];
         $this->assertSame([60.0, 1], [$novFlow['steps']['paid']['amount'], $novFlow['steps']['paid']['count']]);
         $this->assertSame('finalized', $novFlow['run']);
-        $nov->assertSee('November pay, paid 30 Nov 2026')->assertSee('Gaji November, dibayar 30 Nov 2026')->assertSee('Paid on 30 Nov 2026.')->assertSee('Dibayar pada 30 Nov 2026.')->assertSee('November pay, 30 Nov')->assertSee('Gaji November, 30 Nov');
+        $nov->assertSee('November pay, paid 30 Nov 2026')->assertSee('Gaji November, dibayar 30 Nov 2026')->assertSee('Paid on 30 Nov 2026.')->assertSee('Dibayar pada 30 Nov 2026.')->assertSee('November pay, paid 30 Nov')->assertSee('Gaji November, dibayar 30 Nov');
     }
 
     public function test_every_claim_of_the_month_is_in_exactly_one_step_and_each_step_equals_its_list_and_csv(): void
@@ -203,7 +203,7 @@ class ClaimHrLedgerTest extends TestCase
         // Step 3 names the date of the claims in it, here the leaver's final pay, and the row says why.
         $this->assertSame([1, 0], [$flow['steps']['paid']['finals'], $flow['steps']['paid']['monthly']]);
         $this->ledger()->assertSee('final pay, paid 20 Dec 2026')->assertSee('Gaji akhir Leaver, dibayar 20 Dis 2026')
-            ->assertSee('Final pay, 20 Dec')->assertSee('Gaji akhir, 20 Dis')
+            ->assertSee('Final pay, paid 20 Dec')->assertSee('Gaji akhir, dibayar 20 Dis')
             ->assertSee('Their own final pay on leaving, apart from the monthly pay');
         // Each claim in exactly one group.
         $this->assertSame($ledger['list']->count(), array_sum(array_column($ledger['groups'], 'count')));
@@ -263,7 +263,7 @@ class ClaimHrLedgerTest extends TestCase
         $page->assertSee('December pay and 1 final pay')->assertSee('Gaji Disember dan 1 gaji akhir')
             // Step 2 is empty because everything went into the pay, not because nothing was approved.
             ->assertSee('All included in payroll')->assertSee('Semua sudah masuk gaji')->assertDontSee('Nothing approved yet')
-            ->assertSee('December pay, 28 Dec')->assertSee('Final pay, 12 Dec');
+            ->assertSee('December pay, paid 28 Dec')->assertSee('Gaji Disember, dibayar 28 Dis')->assertSee('Final pay, paid 12 Dec');
     }
 
     public function test_a_finalised_pay_is_not_called_paid_before_its_pay_date(): void
@@ -292,7 +292,7 @@ class ClaimHrLedgerTest extends TestCase
         $this->at('2026-12-30 09:00:00');
         $after = $this->ledger('&pm=2026-12');
         $this->assertSame('paid', $after->viewData('claimLedger')['meta'][$claim->id]['step']);
-        $after->assertSee('December pay, paid 30 Dec 2026')->assertSee('Gaji Disember, dibayar 30 Dis 2026')->assertSee('December pay, 30 Dec');
+        $after->assertSee('December pay, paid 30 Dec 2026')->assertSee('Gaji Disember, dibayar 30 Dis 2026')->assertSee('December pay, paid 30 Dec');
     }
 
     public function test_a_finalised_pay_with_no_pay_date_says_finalised_and_no_date(): void

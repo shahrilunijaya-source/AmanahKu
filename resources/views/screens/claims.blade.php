@@ -178,7 +178,8 @@
     .uj-ch-flow-arrow { display:flex; align-items:center; justify-content:center; color:var(--muted-soft); }
     .uj-ch-flow-arrow svg { width:18px; height:18px; }
     .uj-ch-step { display:flex; flex-direction:column; gap:3px; padding:14px 16px; text-decoration:none; color:inherit; transition:border-color .15s, box-shadow .15s; min-width:0; position:relative; }
-    .uj-ch-step:hover { border-color:var(--muted-soft); }
+    /* Only the chosen step gets the dark outline; hover just tints. */
+    .uj-ch-step:hover { background:var(--shelf,#fbfbf9); }
     .uj-ch-step:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
     .uj-ch-step[data-on] { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); background:var(--shelf,#fbfbf9); }
     .uj-ch-step .n { width:22px; height:22px; border-radius:50%; background:var(--ink); color:#fff; font-size:12px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; margin-bottom:4px; }
@@ -348,12 +349,19 @@
                 ? { en: 'Each month\'s claims: who they wait for, what goes into the payroll and what is paid.', ms: 'Tuntutan setiap bulan: siapa yang ditunggu, apa yang masuk gaji dan apa yang sudah dibayar.' }
                 : null }));
             window.dispatchEvent(new CustomEvent('uj-guide-alt', { detail: this.tab === 'all' }));
-            {{-- On a phone the tab bar scrolls: keep the open tab in view. --}}
-            this.$nextTick(() => {
+            this.tabInView();
+        },
+        {{-- On a phone the tab bar scrolls: keep the open tab fully in view. --}}
+        {{-- After layout and fonts, and again when the language changes the tab widths. --}}
+        tabInView() {
+            const settle = document.fonts?.ready ?? Promise.resolve();
+            this.$nextTick(() => settle.then(() => requestAnimationFrame(() => {
                 const bar = this.$root.querySelector('.uj-lv-tabs');
                 const on = bar?.querySelector('[data-on]');
-                if (bar && on && bar.scrollWidth > bar.clientWidth) { bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2; }
-            });
+                if (!bar || !on || bar.scrollWidth <= bar.clientWidth) { return; }
+                const b = bar.getBoundingClientRect(), r = on.getBoundingClientRect();
+                if (r.right > b.right) { bar.scrollLeft += r.right - b.right + 12; } else if (r.left < b.left) { bar.scrollLeft -= b.left - r.left + 12; }
+            })));
         },
         go(t) {
             this.tab = t;
@@ -362,7 +370,7 @@
             t === 'apply' ? u.searchParams.delete('tab') : u.searchParams.set('tab', t);
             history.replaceState(null, '', u);
         },
-    }" x-init="measure()">
+    }" x-init="measure(); $watch('$store.ui.lang', () => tabInView())">
 
     <div class="uj-lv-tabs" role="tablist">
         <button type="button" class="uj-lv-tab" role="tab" :data-on="tab === 'apply' ? '' : null"
