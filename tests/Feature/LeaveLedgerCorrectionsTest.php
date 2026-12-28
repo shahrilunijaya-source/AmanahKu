@@ -435,4 +435,45 @@ class LeaveLedgerCorrectionsTest extends TestCase
         $this->as($director)->get('/app/leave?tab=approvals')->assertOk()->assertSee('Leaves them</span> <b>18</b> <span>(2027)</span>', false);
         $this->assertSame(19.0, $this->balance($staff, 2027));
     }
+
+    public function test_emergency_for_someone_with_annual_unticked_is_unpaid_and_never_spends_the_kept_row(): void
+    {
+        [$manager, $director, $staff] = $this->people(9);
+        $hr = $this->member('hr', 'HR');
+        $this->setupPost($hr, $staff, false);
+        $leave = $this->leave($staff, $this->emergency, '2026-12-14', '2026-12-15', 2, 'verified', ['verified_by_id' => $manager->id]);
+
+        $this->as($director)->post("/app/leave/{$leave->id}/approve")->assertRedirect();
+
+        $this->assertSame('Unpaid', $leave->fresh()->leaveType->name);
+        $this->assertSame(9.0, $this->balance($staff, 2026), 'The unticked row keeps its figure and pays for nothing.');
+    }
+
+    public function test_an_untick_is_not_undone_by_an_older_row(): void
+    {
+        [, , $staff] = $this->people(9);
+        LeaveBalance::create(['employee_id' => $staff->id, 'leave_type_id' => $this->annual->id, 'year' => 2025, 'balance' => 3]);
+        $hr = $this->member('hr', 'HR');
+        $this->setupPost($hr, $staff, false);
+        Carbon::setTestNow('2027-01-04 09:00:00');
+
+        $this->assertFalse(LeaveLedger::isEligible($staff, $this->annual));
+        LeaveLedger::openYear($staff, 2027);
+        $this->assertNull($this->balance($staff, 2027));
+        $this->artisan('leave:carry-forward')->assertSuccessful();
+        $this->assertNull($this->balance($staff, 2027));
+    }
+
+    public function test_a_request_with_a_part_already_in_a_payslip_cannot_be_cancelled(): void
+    {
+        [$manager, $director, $staff] = $this->people(1);
+        $leave = $this->leave($staff, $this->emergency, '2026-12-30', '2026-12-31', 2, 'verified', ['verified_by_id' => $manager->id]);
+        $this->as($director)->post("/app/leave/{$leave->id}/approve")->assertRedirect();
+        $leave->parts()->update(['paid_at' => now()]);
+
+        $this->as($staff)->post("/app/leave/{$leave->id}/cancel")->assertStatus(422);
+
+        $this->assertSame('approved', $leave->fresh()->status);
+        $this->assertSame(0.0, $this->balance($staff, 2026));
+    }
 }

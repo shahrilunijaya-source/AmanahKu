@@ -180,15 +180,20 @@ class LeaveLedger
 
     /**
      * The type applies to this person: HR ticked it on Leave Setup, stored as a balance row.
-     * This year's row decides (HR unticking keeps the row, marked opted_out); before this
-     * year is opened, any row of theirs that is not opted out does.
+     * Their latest row up to this year decides (HR unticking keeps the row, marked
+     * opted_out); with only a later row (opened early), that row does.
      */
     public static function isEligible(Employee $employee, LeaveType $type): bool
     {
         $rows = fn () => LeaveBalance::where('employee_id', $employee->id)->where('leave_type_id', $type->id);
-        $current = $rows()->where('year', now()->year)->value('opted_out');
-        if ($current !== null) {
-            return ! (bool) $current;
+        if ($type->is_hr_granted_only) {
+            return $rows()->whereNull('year')->exists();
+        }
+
+        // The latest year up to this one decides, so an untick is not undone by an older row.
+        $latest = $rows()->whereNotNull('year')->where('year', '<=', now()->year)->orderByDesc('year')->first(['opted_out']);
+        if ($latest !== null) {
+            return ! $latest->opted_out;
         }
 
         return $rows()->where('opted_out', false)->exists();
@@ -222,6 +227,12 @@ class LeaveLedger
             $row = ($lock ? $query()->lockForUpdate() : $query())->first();
         }
 
+        // Unticked on Leave Setup: no entitlement to charge. A cancel hands days back to the
+        // row itself (see refund()), never through here.
+        if ($row?->opted_out) {
+            return null;
+        }
+
         if ($create && $row !== null) {
             self::rollIn($row, $type);
         }
@@ -241,7 +252,7 @@ class LeaveLedger
             return;
         }
 
-        $previous = LeaveBalance::where('employee_id', $row->employee_id)
+        $previous = LeaveBalance::where('employee_id', $row->employee_id)->where('opted_out', false)
             ->where('leave_type_id', $row->leave_type_id)->where('year', $row->year - 1)->value('balance');
         $carried = min(max(0.0, (float) $previous), (float) ($type->max_carry_forward ?? 0));
 
@@ -277,7 +288,7 @@ class LeaveLedger
             return;
         }
 
-        $carried = min(max(0.0, (float) $previous->balance), (float) ($type->max_carry_forward ?? 0));
+        $carried = $previous->opted_out ? 0.0 : min(max(0.0, (float) $previous->balance), (float) ($type->max_carry_forward ?? 0));
         $was = (float) $row->carried_forward;
         if (abs($carried - $was) < 0.001) {
             return;
@@ -363,7 +374,7 @@ class LeaveLedger
         }
 
         $people = Employee::active()
-            ->whereHas('allLeaveBalances', fn ($q) => $q->where('year', $year - 1)
+            ->whereHas('allLeaveBalances', fn ($q) => $q->where('year', $year - 1)->where('opted_out', false)
                 ->whereHas('leaveType', fn ($t) => $t->whereNull('deducts_from_leave_type_id')->where('is_hr_granted_only', false))
                 ->whereNotExists(fn ($n) => $n->from('leave_balances as opened')
                     ->whereColumn('opened.employee_id', 'leave_balances.employee_id')

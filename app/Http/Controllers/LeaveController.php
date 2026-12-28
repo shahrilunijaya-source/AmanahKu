@@ -774,14 +774,16 @@ class LeaveController extends Controller
             $fresh = LeaveRequest::whereKey($leaveRequest->part_of_id ?? $leaveRequest->id)->lockForUpdate()->first();
 
             $wasApproved = $fresh->status === 'approved';
+            // The parts go with the request, so none of them may be in a payslip either.
+            $parts = $wasApproved ? $fresh->parts()->where('status', 'approved')->lockForUpdate()->get() : collect();
             $eligible = in_array($fresh->status, ['submitted', 'verified'], true)
-                || ($wasApproved && $fresh->paid_at === null && $fresh->date_from->isFuture());
+                || ($wasApproved && $fresh->paid_at === null && $fresh->date_from->isFuture()
+                    && $parts->every(fn (LeaveRequest $part) => $part->paid_at === null));
 
             if (! $eligible) {
                 return false;
             }
 
-            $parts = $wasApproved ? $fresh->parts()->where('status', 'approved')->lockForUpdate()->get() : collect();
             $fresh->update(['status' => 'cancelled']);
 
             if ($wasApproved) {

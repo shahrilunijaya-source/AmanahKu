@@ -47,7 +47,7 @@ class CarryForwardLeave extends Command
 
                 $lastYear = LeaveBalance::query()
                     ->whereIn('leave_type_id', $types->keys())
-                    ->where('year', $year - 1)
+                    ->where('year', $year - 1)->where('opted_out', false)
                     ->whereIn('employee_id', Employee::active()->select('id'))
                     ->with('employee')
                     ->orderBy('id')
