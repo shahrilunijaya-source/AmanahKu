@@ -12,6 +12,7 @@ use App\Models\LeaveBalance;
 use App\Models\LeaveGrant;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Models\Payslip;
 use App\Services\LeaveLedger;
 use App\Support\AttachmentName;
 use App\Timesheet\WeekReconciler;
@@ -166,9 +167,12 @@ class LeaveController extends Controller
             // same date are the one overlap that is allowed.
             $overlaps = LeaveLedger::overlaps($employee, $leave->date_from, $leave->date_to, $data['half_day_period'] ?? null);
             if ($overlaps !== []) {
-                return ['date_from', ($this->filedOnBehalf($leave) ? $employee->name.' already has' : 'You already have').' leave on '
-                    .collect($overlaps)->map(fn (array $o) => $this->dayRange($o['from'], $o['to']))->unique()->implode(', ')
-                    .'. Change the dates, or cancel that leave first.'];
+                $ms = app()->getLocale() === 'ms';
+                $days = collect($overlaps)->map(fn (array $o) => LeaveLedger::rangeText($o['from'], $o['to'], $ms ? 'ms' : 'en'))->unique()->implode(', ');
+
+                return ['date_from', $ms
+                    ? ($this->filedOnBehalf($leave) ? $employee->name.' sudah ada' : 'Anda sudah ada').' cuti pada '.$days.'. Tukar tarikh, atau batalkan cuti itu dahulu.'
+                    : ($this->filedOnBehalf($leave) ? $employee->name.' already has' : 'You already have').' leave on '.$days.'. Change the dates, or cancel that leave first.'];
             }
 
             // A granted quota is a hard ceiling. Every other type may overrun its balance
@@ -198,8 +202,11 @@ class LeaveController extends Controller
             if ($balanceType && LeaveLedger::isEligible($employee, $balanceType)) {
                 foreach (array_keys(LeaveLedger::daysByYear($leave)) as $year) {
                     if ($year < now()->year && LeaveLedger::rowFor($employee, $balanceType, $year, create: false) === null) {
-                        return ['date_from', 'There is no '.$balanceType->name.' balance for '.$year.', so leave in '.$year
-                            .' cannot be applied for here. Ask HR if a '.$year.' absence needs recording.'];
+                        return ['date_from', app()->getLocale() === 'ms'
+                            ? 'Tiada baki '.mb_strtolower(LeaveType::malayName($balanceType->name)).' untuk '.$year.', jadi cuti pada '.$year
+                                .' tidak boleh dimohon di sini. Sila hubungi HR jika ketiadaan pada '.$year.' perlu direkodkan.'
+                            : 'There is no '.$balanceType->name.' balance for '.$year.', so leave in '.$year
+                                .' cannot be applied for here. Ask HR if a '.$year.' absence needs recording.'];
                     }
                 }
             }
@@ -257,16 +264,6 @@ class LeaveController extends Controller
             : '';
 
         return back()->with('ok', "Leave application submitted{$for} ({$days} day".($days == 1 ? '' : 's').$unpaidNote.').');
-    }
-
-    /** "4 Jan", "4–5 Jan", "30 Dec – 2 Jan": a stretch of dates in a sentence. */
-    private function dayRange(Carbon $from, Carbon $to): string
-    {
-        return match (true) {
-            $from->isSameDay($to) => $from->format('j M'),
-            $from->isSameMonth($to, true) => $from->format('j').'–'.$to->format('j M'),
-            default => $from->format('j M').' – '.$to->format('j M'),
-        };
     }
 
     /** HR or a manager filed this request for someone else. */
@@ -782,7 +779,10 @@ class LeaveController extends Controller
                     && $parts->every(fn (LeaveRequest $part) => $part->paid_at === null));
 
             if (! $eligible) {
-                return false;
+                // A part payroll already deducted: say which payslip, on the Leave screen.
+                $paid = collect([$fresh, ...$parts])->first(fn (LeaveRequest $r) => $r->paid_at !== null);
+
+                return $paid ?? false;
             }
 
             $fresh->update(['status' => 'cancelled']);
@@ -805,11 +805,36 @@ class LeaveController extends Controller
             return true;
         });
 
+        if ($cancelled instanceof LeaveRequest) {
+            return redirect()->route('app.screen', ['screen' => 'leave', 'tab' => 'mine'])->with('leaveCancelRefused', $this->paidPartMessage($cancelled));
+        }
+
         abort_unless($cancelled, 422, 'Only an application still awaiting approval, or an approved leave that hasn\'t started yet, can be cancelled.');
 
         AuditLog::record('Cancelled leave', $actor->name.' · '.$leaveRequest->days.'d');
 
         return back()->with('ok', 'Leave application cancelled.');
+    }
+
+    /**
+     * Why a request with a part already in a payslip cannot be cancelled, naming the payslip
+     * month (the run that deducted it, else the month it was marked paid).
+     *
+     * @return array{en: string, ms: string}
+     */
+    private function paidPartMessage(LeaveRequest $paid): array
+    {
+        $run = Payslip::with('payrollRun')->where('employee_id', $paid->employee_id)->get()
+            ->first(fn (Payslip $p) => in_array($paid->id, $p->unpaid_leave_request_ids ?? [], true))?->payrollRun;
+        $month = $run && preg_match('/^\d{4}-\d{2}/', (string) $run->period)
+            ? Carbon::createFromFormat('Y-m-d', substr((string) $run->period, 0, 7).'-01')
+            : $paid->paid_at;
+        $months = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+
+        return [
+            'en' => 'Part of this leave is already in the '.$month->format('F Y').' payslip, so it cannot be cancelled here. Ask HR.',
+            'ms' => 'Sebahagian cuti ini sudah masuk slip gaji '.$months[$month->month - 1].' '.$month->year.', jadi ia tidak boleh dibatalkan di sini. Sila hubungi HR.',
+        ];
     }
 
     public function reject(Request $request, LeaveRequest $leaveRequest): RedirectResponse

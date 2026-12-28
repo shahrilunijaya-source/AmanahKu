@@ -34,7 +34,7 @@
             <input type="number" step="0.5" min="0" max="9999" name="max_carry_forward" value="{{ old('max_carry_forward', $lt->max_carry_forward ?? '') }}" placeholder="—" style="{{ $inp }}font-family:var(--font-mono);" />
         </div>
         <div style="flex:1;min-width:180px;">
-            <label style="{{ $lbl }}"><span x-text="$store.ui.lang==='en' ? 'Deducts from (optional)' : 'Ditolak dari (pilihan)'">Deducts from (optional)</span></label>
+            <label style="{{ $lbl }}"><span x-text="$store.ui.lang==='en' ? 'Deducts from (optional)' : 'Tolak daripada (pilihan)'">Deducts from (optional)</span></label>
             <select name="deducts_from_leave_type_id" style="{{ $inp }}background:#fff;">
                 <option value=""><span>— none —</span></option>
                 @foreach ($allLeaveTypes as $o)

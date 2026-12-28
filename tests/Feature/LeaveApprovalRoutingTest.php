@@ -559,7 +559,11 @@ class LeaveApprovalRoutingTest extends TestCase
             'days' => 2, 'status' => 'approved', 'verified_by_id' => $manager->id, 'paid_at' => now(),
         ]);
 
-        $this->actingAsEmployee($report)->post("/app/leave/{$req->id}/cancel")->assertStatus(422);
+        // Back on My leave with a plain message naming the payslip, not a bare 422 page.
+        $this->actingAsEmployee($report)->post("/app/leave/{$req->id}/cancel")
+            ->assertRedirect('/app/leave?tab=mine')
+            ->assertSessionHas('leaveCancelRefused', fn (array $m) => str_contains($m['en'], 'payslip, so it cannot be cancelled here. Ask HR.')
+                && str_contains($m['ms'], 'Sila hubungi HR.'));
         $this->assertSame('approved', $req->fresh()->status);
     }
 

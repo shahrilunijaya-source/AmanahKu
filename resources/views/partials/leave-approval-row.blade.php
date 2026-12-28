@@ -27,7 +27,7 @@
         $waitingDays = (int) ($a->status === 'verified' ? $a->verified_at : $a->created_at)?->diffInDays(now());
         $isStuck = $waitingDays >= 5;
         [$whereEn, $whereMs, $stepEn, $stepMs] = match (true) {
-            $a->status === 'verified' => ['With management', 'Dengan pengurusan', 'to approve', 'lulus'],
+            $a->status === 'verified' => ['With management', 'Dengan pengurusan', 'to approve', 'untuk diluluskan'],
             $isOverdue => ['Manager has not verified', 'Pengurus belum sahkan', 'you can approve', 'anda boleh lulus'],
             $isMine => ['With you', 'Dengan anda', 'to verify', 'sahkan'],
             default => ['With manager', 'Dengan pengurus', 'to verify', 'sahkan'],
@@ -50,18 +50,18 @@
                 $after = $firstRow ? max(0, (float) $firstRow->balance - ($paidByYear[$firstYear] ?? 0)) : null;
                 $balName = $plan['balanceType']?->name ?? '';
                 // The same day list the person saw before sending, at full width above the
-                // buttons. With no balance row at all the sentence below says it better.
-                if (array_filter($plan['rows']) !== []) {
-                    $lines = \App\Services\LeaveLedger::dayLines($a, $plan['segments']);
-                    $after = collect($plan['rows'])->filter()->map(fn ($row, $y) => [$y, (float) $row->balance - ($paidByYear[$y] ?? 0)]);
-                    $chargeLine = [
-                        'en' => \App\Services\LeaveLedger::dayListText($lines, $balName, 'en').'.',
-                        'ms' => \App\Services\LeaveLedger::dayListText($lines, $balName, 'ms').'.',
-                        'afterEn' => 'Balance after approval: '.$after->map(fn ($p) => \App\Models\LeaveType::bareName($balName).' '.$p[0].' '.$num($p[1]))->implode(' · '),
-                        'afterMs' => 'Baki selepas diluluskan: '.$after->map(fn ($p) => \App\Models\LeaveType::malayName($balName).' '.$p[0].' '.$num($p[1]))->implode(' · '),
-                    ];
-                    $after = $firstRow ? max(0, (float) $firstRow->balance - ($paidByYear[$firstYear] ?? 0)) : null;
-                }
+                // buttons, always: with no balance row (or an unticked one) every day is
+                // unpaid, and the approver must see that before cutting someone's pay.
+                $lines = \App\Services\LeaveLedger::dayLines($a, $plan['segments']);
+                $afterRows = collect($plan['rows'])->filter()->map(fn ($row, $y) => [$y, (float) $row->balance - ($paidByYear[$y] ?? 0)]);
+                $chargeLine = [
+                    'en' => \App\Services\LeaveLedger::dayListText($lines, $balName, 'en').'.',
+                    'ms' => \App\Services\LeaveLedger::dayListText($lines, $balName, 'ms').'.',
+                    'unpaidEn' => $unpaidDays > 0 ? $num($unpaidDays).' '.($unpaidDays == 1 ? 'day' : 'days').' unpaid: no pay for '.($unpaidDays == 1 ? 'that day' : 'those days').'.' : null,
+                    'unpaidMs' => $unpaidDays > 0 ? $num($unpaidDays).' hari tanpa gaji: gaji tidak dibayar untuk hari itu.' : null,
+                    'afterEn' => $afterRows->isEmpty() ? '' : 'Balance after approval: '.$afterRows->map(fn ($p) => \App\Models\LeaveType::bareName($balName).' '.$p[0].' '.$num($p[1]))->implode(' · '),
+                    'afterMs' => $afterRows->isEmpty() ? '' : 'Baki selepas diluluskan: '.$afterRows->map(fn ($p) => \App\Models\LeaveType::malayName($balName).' '.$p[0].' '.$num($p[1]))->implode(' · '),
+                ];
             }
         } elseif ($a->employee && $a->leaveType) {
             $bal = $a->employee->leaveBalances->firstWhere('leave_type_id', $a->leave_type_id);
@@ -113,7 +113,12 @@
             {{-- Full width, above the buttons, on a phone too: what approving does, day by day. --}}
             <div class="uj-ap-days" style="grid-column:1 / -1;font-size:var(--t-sm);line-height:1.5;padding:8px 12px;border-radius:8px;background:var(--shelf, #f4f2ec);">
                 <b style="display:block;color:var(--ink);" x-text="$store.ui.lang==='en' ? @js($chargeLine['en']) : @js($chargeLine['ms'])">{{ $chargeLine['en'] }}</b>
-                <span style="color:var(--muted);" x-text="$store.ui.lang==='en' ? @js($chargeLine['afterEn']) : @js($chargeLine['afterMs'])">{{ $chargeLine['afterEn'] }}</span>
+                @if ($chargeLine['unpaidEn'])
+                    <b style="display:block;color:var(--red-active, #b01b22);" x-text="$store.ui.lang==='en' ? @js($chargeLine['unpaidEn']) : @js($chargeLine['unpaidMs'])">{{ $chargeLine['unpaidEn'] }}</b>
+                @endif
+                @if ($chargeLine['afterEn'] !== '')
+                    <span style="color:var(--muted);" x-text="$store.ui.lang==='en' ? @js($chargeLine['afterEn']) : @js($chargeLine['afterMs'])">{{ $chargeLine['afterEn'] }}</span>
+                @endif
             </div>
         @endif
         <span class="uj-ap-acts" @if ($act && $chargeLine) style="grid-column:1 / -1;" @endif>

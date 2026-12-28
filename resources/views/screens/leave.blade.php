@@ -149,6 +149,11 @@
 
     {{-- ── My leave ── --}}
     <div role="tabpanel" x-show="tab === 'mine'" x-cloak class="uj-lv-panel">
+        @if (is_array(session('leaveCancelRefused')))
+            {{-- A cancel refused because payroll already deducted part of the leave. --}}
+            <div class="uj-lv-note" data-tone="bad" role="alert"
+                 x-text="$store.ui.lang==='en' ? @js(session('leaveCancelRefused')['en']) : @js(session('leaveCancelRefused')['ms'])">{{ session('leaveCancelRefused')['en'] }}</div>
+        @endif
         @if ($ledger->isNotEmpty())
             <div>
                 <h3 class="uj-card-title" style="margin-bottom:3px;"><span x-text="$store.ui.lang==='en' ? 'Your balances, {{ now()->year }}' : 'Baki anda, {{ now()->year }}'">Your balances, {{ now()->year }}</span></h3>

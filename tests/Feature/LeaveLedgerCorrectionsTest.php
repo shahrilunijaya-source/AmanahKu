@@ -471,7 +471,11 @@ class LeaveLedgerCorrectionsTest extends TestCase
         $this->as($director)->post("/app/leave/{$leave->id}/approve")->assertRedirect();
         $leave->parts()->update(['paid_at' => now()]);
 
-        $this->as($staff)->post("/app/leave/{$leave->id}/cancel")->assertStatus(422);
+        $this->as($staff)->post("/app/leave/{$leave->id}/cancel")->assertRedirect('/app/leave?tab=mine');
+        $this->as($staff)->post("/app/leave/{$leave->parts()->first()->id}/cancel")->assertRedirect('/app/leave?tab=mine');
+        $this->as($staff)->get('/app/leave?tab=mine')->assertOk()
+            ->assertSee('Part of this leave is already in the December 2026 payslip, so it cannot be cancelled here. Ask HR.', false)
+            ->assertSee('Sebahagian cuti ini sudah masuk slip gaji Disember 2026, jadi ia tidak boleh dibatalkan di sini. Sila hubungi HR.', false);
 
         $this->assertSame('approved', $leave->fresh()->status);
         $this->assertSame(0.0, $this->balance($staff, 2026));
@@ -491,5 +495,40 @@ class LeaveLedgerCorrectionsTest extends TestCase
         $this->as($director)->post("/app/leave/{$filedBefore->id}/approve")->assertRedirect();
         $this->assertSame('Unpaid', $filedBefore->fresh()->leaveType->name, 'An unticked row pays for nothing.');
         $this->assertSame(5.0, (float) $row->fresh()->balance);
+    }
+
+    public function test_the_approver_sees_the_unpaid_days_when_there_is_no_balance_row_or_it_is_unticked(): void
+    {
+        [$manager, $director, $staff] = $this->people(9);
+        $hr = $this->member('hr', 'HR');
+        // Saved for 2027 before HR unticked Annual, and Emergency sent after it.
+        $annual = $this->leave($staff, $this->annual, '2027-01-04', '2027-01-05', 2, 'verified', ['verified_by_id' => $manager->id]);
+        $this->setupPost($hr, $staff, false);
+        $this->leave($staff, $this->emergency, '2026-12-14', '2026-12-15', 2, 'verified', ['verified_by_id' => $manager->id]);
+
+        $this->as($director)->get('/app/leave?tab=approvals')->assertOk()
+            ->assertSee('14–15 Dec: Unpaid.', false)
+            ->assertSee('4–5 Jan: Unpaid.', false)
+            ->assertSee('2 days unpaid: no pay for those days.', false)
+            ->assertSee('14–15 Dis: Tanpa gaji.', false)
+            ->assertSee('2 hari tanpa gaji: gaji tidak dibayar untuk hari itu.', false);
+
+        $this->as($director)->post("/app/leave/{$annual->id}/approve")->assertRedirect();
+        $this->assertSame('Unpaid', $annual->fresh()->leaveType->name, 'What the approver was shown is what approving did.');
+    }
+
+    public function test_on_the_malay_screen_the_server_refusals_are_in_malay(): void
+    {
+        [, , $staff] = $this->people();
+        $this->leave($staff, $this->annual, '2027-01-04', '2027-01-06', 3, 'approved');
+        // The toggle's cookie as the browser sends it: plain, not encrypted.
+        $post = fn (string $from, string $to) => $this->as($staff)->from('/app/leave')->call('POST', '/app/leave', [
+            'leave_type_id' => $this->emergency->id, 'date_from' => $from, 'date_to' => $to, 'reason' => 'Urusan keluarga',
+        ], ['amanahku-lang' => 'ms']);
+
+        $post('2027-01-01', '2027-01-05')
+            ->assertSessionHasErrors(['date_from' => 'Anda sudah ada cuti pada 4–5 Jan. Tukar tarikh, atau batalkan cuti itu dahulu.']);
+        $post('2025-12-15', '2025-12-16')
+            ->assertSessionHasErrors(['date_from' => 'Tiada baki cuti tahunan untuk 2025, jadi cuti pada 2025 tidak boleh dimohon di sini. Sila hubungi HR jika ketiadaan pada 2025 perlu direkodkan.']);
     }
 }

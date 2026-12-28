@@ -264,6 +264,10 @@ class SetupGuideTest extends TestCase
             ->get('/app/setup')->assertOk()->getContent();
 
         $this->assertStringContainsString('data-guide-dock', $html);
+        // The dock is fixed over the page: its height is reserved below the content so
+        // the last buttons on a screen (Cancel, Approve) can be scrolled clear of it.
+        $this->assertStringContainsString('.uj-main { padding-bottom: calc(var(--uj-guide-h, 0px) + 32px + var(--uj-dock-h)) !important; }', $html);
+        $this->assertStringContainsString("setProperty('--uj-guide-h'", $html);
         $this->assertStringContainsString("Alpine.store('guide'", $html);
         $this->assertMatchesRegularExpression('/id="uj-guide-steps"[^>]*>\s*\[\{"key":"modules"/', $html);
         $this->assertStringContainsString('"key":"review"', $html);
