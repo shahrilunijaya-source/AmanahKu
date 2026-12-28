@@ -156,6 +156,10 @@
     @endif
 </div>
 
+@if ($canBulkJoinedDates ?? false)
+    @include('partials.staff-load-joined-dates')
+@endif
+
 {{-- ── Provision logins ──────────────────────────────────────────────── --}}
 <div class="uj-card" style="padding:20px;">
     <h3 class="uj-card-title" style="margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Create logins' : 'Cipta login'">Create logins</span></h3>

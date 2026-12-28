@@ -363,6 +363,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/calendar-sync/retry-event/{event}', [CalendarSyncController::class, 'retryEvent'])->name('calendar-sync.retry-event');
         Route::post('/app/employees', [EmployeeController::class, 'store'])->name('employees.store');
         Route::post('/app/employees/import', [EmployeeController::class, 'import'])->name('employees.import');
+        Route::post('/app/employees/joined-dates/preview', [EmployeeController::class, 'joinedDatesPreview'])->name('employees.joined-dates.preview');
+        Route::post('/app/employees/joined-dates/apply', [EmployeeController::class, 'joinedDatesApply'])->name('employees.joined-dates.apply');
         Route::post('/app/employees/{employee}', [EmployeeController::class, 'update'])->name('employees.update');
         Route::post('/app/employees/{employee}/employment', [EmploymentRecordController::class, 'update'])->name('employees.employment.update');
         Route::post('/app/employees/{employee}/personal', [PersonalRecordController::class, 'update'])->whereNumber('employee')->name('employees.personal.update');
@@ -809,6 +811,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/app/messages/pane', [MessageController::class, 'pane'])->name('messages.pane');
         Route::get('/app/messages/attachments/{attachment}', [MessageController::class, 'attachment'])->name('messages.attachment');
         Route::get('/app/employees/import-template', [EmployeeController::class, 'importTemplate'])->name('employees.import.template');
+        Route::get('/app/employees/joined-dates/template', [EmployeeController::class, 'joinedDatesTemplate'])->name('employees.joined-dates.template');
         Route::get('/app/position/import-template', [PositionController::class, 'importTemplate'])->name('position.import.template');
         Route::get('/app/reports/export/employees', [ReportController::class, 'exportEmployees'])->name('reports.export.employees');
         // The attendance ledger as a file. Must stay above /app/{screen?} or the
