@@ -489,7 +489,7 @@ class ClaimHrLedgerTest extends TestCase
         $page = $this->ledger();
         $ledger = $page->viewData('claimLedger');
         $this->assertSame('rebuild', $ledger['payroll'][$late->id]['state']);
-        $this->assertSame(['amount' => 80.0, 'count' => 1, 'people' => [['name' => 'Nur Aina Binti Abdullah Rahman Al-Hafiz', 'amount' => 80.0, 'count' => 1, 'redo' => '2026-12']]], $ledger['summary']['unpaid']);
+        $this->assertSame(['amount' => 80.0, 'count' => 1, 'people' => [['name' => 'Nur Aina Binti Abdullah Rahman Al-Hafiz', 'amount' => 80.0, 'count' => 1, 'redo' => '2026-12', 'approved' => true]]], $ledger['summary']['unpaid']);
         // Never in a payroll's steps, whichever month it names.
         $this->assertSame(0.0, $ledger['flow']['total']['amount']);
         $this->assertSame(25.0, $this->ledger('&pm=2027-01')->viewData('claimLedger')['flow']['total']['amount']);
@@ -610,6 +610,119 @@ class ClaimHrLedgerTest extends TestCase
         $this->assertSame('Waiting for Kussairi Manager to verify, 1 day', $now['text'][0]);
         $this->assertSame('Redo the December pay', $now['note'][0]);
         $page->assertSee('data-unpaid-reason', false);
+        // None of her claims outside the pay is approved yet: redoing the pay now would take none.
+        $page->assertSee('RM 45.25 not in pay yet. Approve first, then redo the December pay.')
+            ->assertSee('RM 45.25 belum masuk gaji. Luluskan dahulu, kemudian buat semula gaji Disember.');
+    }
+
+    /**
+     * Checker case S3: November finalised with no pay date keeps its claims on their way, so
+     * the page's own month stays early. January still holds claims: it must stay in the
+     * month list, and its Needs attention button must open January on its rows.
+     */
+    public function test_every_month_with_claims_stays_reachable_when_last_month_has_no_pay_date(): void
+    {
+        $this->at('2026-11-10 09:00:00');
+        $this->claim($this->aina, 'approved', 60, '2026-11-10 09:00:00', ['approved_by_id' => $this->director->id, 'approved_at' => '2026-11-11 09:00:00']);
+        $this->at('2026-11-27 10:00:00');
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-11', 'payment_date' => '2026-11-30'])->assertSessionHasNoErrors();
+        $nov = PayrollRun::where('period', '2026-11')->firstOrFail();
+        $this->as($this->hr)->post("/app/payroll/runs/{$nov->id}/finalize")->assertSessionHasNoErrors();
+        $nov->forceFill(['payment_date' => null])->save();
+
+        $this->at('2026-12-28 10:00:00');
+        $this->claim($this->staff, 'approved', 40, '2026-12-05 08:00:00', ['approved_by_id' => $this->director->id, 'approved_at' => '2026-12-07 09:00:00']);
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        // After the 25th cut-off: January's, still waiting.
+        $this->claim($this->staff, 'submitted', 20, '2026-12-26 08:00:00', ['title' => 'January taxi']);
+        $this->claim($this->aina, 'submitted', 30, '2026-12-27 08:00:00', ['title' => 'January parking']);
+
+        $page = $this->ledger();
+        $ledger = $page->viewData('claimLedger');
+        $this->assertSame('2026-11', $ledger['thisPeriod'], 'November is still on its way: no pay date');
+        $this->assertSame('2026-12', $ledger['focusPeriod']);
+        $this->assertContains('2027-01', $ledger['months']);
+        $this->assertSame('2027-01', $ledger['flow']['next']);
+        $page->assertSee('January 2027: 2 claims not approved yet, RM 50.00.');
+
+        preg_match('/data-attention-line="other-waiting".*?<a href="([^"]+)"/s', $page->getContent(), $m);
+        $opened = $this->as($this->hr)->get(html_entity_decode($m[1]))->assertOk()->viewData('claimLedger');
+        $this->assertSame('2027-01', $opened['flow']['period']);
+        $this->assertSame(['January parking', 'January taxi'], $opened['list']->pluck('title')->sort()->values()->all());
+        // And the arrow back from January reaches December.
+        $this->assertSame('2026-12', $opened['flow']['prev']);
+    }
+
+    /**
+     * Checker case S5: December is finalised, and Ravi, who left on the 20th, is not in it. His
+     * approved claim waits for his own final pay, which HR has not made: it must not say
+     * the December pay takes it, and Needs attention says to make the final pay.
+     */
+    public function test_a_leavers_approved_claim_waiting_for_a_final_pay_not_made_says_so(): void
+    {
+        $this->at('2026-12-10 10:00:00');
+        $ravi = $this->member('employee', 'Ravi Kumar', $this->manager->id);
+        $theirs = $this->claim($ravi, 'approved', 287.50, '2026-12-10 08:00:00', ['title' => 'Laptop bag',
+            'approved_by_id' => $this->director->id, 'approved_at' => '2026-12-11 09:00:00']);
+        $this->claim($this->staff, 'approved', 20, '2026-12-04 08:00:00', ['title' => 'Taxi', 'approved_by_id' => $this->director->id, 'approved_at' => '2026-12-05 09:00:00']);
+        $ravi->forceFill(['last_working_day' => '2026-12-20', 'status' => 'resigned'])->save();
+        $this->at('2026-12-21 10:00:00');
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        $run = PayrollRun::where('kind', 'monthly')->firstOrFail();
+        $this->as($this->hr)->post("/app/payroll/runs/{$run->id}/finalize")->assertSessionHasNoErrors();
+        $this->assertSame('approved', $theirs->fresh()->status, 'the December run does not hold it');
+
+        $this->at('2026-12-28 10:00:00');
+        $page = $this->ledger('&pm=2026-12');
+        $ledger = $page->viewData('claimLedger');
+        $this->assertTrue($ledger['payroll'][$theirs->id]['finalPay']);
+        $meta = $ledger['meta'][$theirs->id];
+        $this->assertSame(['ready', true], [$meta['step'], $meta['finalPay']]);
+        // Still counted in December's step 2, and the card says one of them is not the December pay's.
+        $this->assertSame(['amount' => 307.5, 'count' => 2], array_intersect_key($ledger['flow']['steps']['ready'], ['amount' => 1, 'count' => 1]));
+        $this->assertSame(['count' => 1, 'names' => ['Ravi']], $ledger['flow']['steps']['ready']['finalPay']);
+        $page->assertSee('Masuk gaji Disember, akan dibayar 31 Dis 2026. 1 tunggu gaji akhir.');
+
+        $row = ClaimLedger::nowLine($ledger['list']->firstWhere('id', $theirs->id), $meta);
+        $this->assertSame(["Waiting for Ravi's final pay. HR to make it.", 'Tunggu gaji akhir Ravi. HR perlu buat gaji akhir.'], $row['text']);
+        $page->assertSee('Tunggu gaji akhir Ravi. HR perlu buat gaji akhir.')->assertSee('Buat gaji akhir Ravi');
+        $this->assertSame(['Approved', "Waiting for Ravi's final pay"], [ClaimLedger::statusLine($theirs, $meta)['chip'][0], ClaimLedger::statusLine($theirs, $meta)['note'][0]]);
+
+        // Needs attention names it, with a button to just that claim.
+        $this->assertSame([['name' => 'Ravi Kumar', 'first' => 'Ravi', 'amount' => 287.5, 'count' => 1, 'month' => '2026-12']], $ledger['summary']['finalPay']);
+        $page->assertSee('data-attention-line="final-pay"', false)
+            ->assertSee('Ravi Kumar (sudah berhenti): RM 287.50 tunggu gaji akhir. Buat gaji akhir Ravi.');
+        preg_match('/data-attention-line="final-pay".*?<a href="([^"]+)"/s', $page->getContent(), $m);
+        $opened = $this->as($this->hr)->get(html_entity_decode($m[1]))->assertOk()->viewData('claimLedger');
+        $this->assertSame([$theirs->id], $opened['list']->pluck('id')->all());
+
+        $csv = $this->as($this->hr)->get('/app/claims/export?pm=2026-12&cst=ready')->streamedContent();
+        $this->assertStringContainsString("Approved · Waiting for Ravi's final pay", $csv);
+
+        // Once HR makes his final pay, it holds the claim and the line goes.
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $ravi->id, 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        $after = $this->ledger('&pm=2026-12');
+        $this->assertFalse($after->viewData('claimLedger')['meta'][$theirs->id]['finalPay']);
+        $this->assertSame([], $after->viewData('claimLedger')['summary']['finalPay']);
+        $after->assertDontSee('data-attention-line="final-pay"', false);
+    }
+
+    /** Checker point 3: a query value sent as an array is ignored on every tab and the export, never a 500. */
+    public function test_array_query_values_are_ignored_not_a_server_error(): void
+    {
+        $this->scenario();
+        $keys = ['pm', 'claims_month', 'cst', 'ctype', 'cq', 'claims_page', 'tab', 'st', 'q', 'from', 'to', 'period', 'again', 'for'];
+        foreach ([$this->hr, $this->director] as $who) {
+            foreach ($keys as $key) {
+                foreach (['all', 'mine', 'approvals'] as $tab) {
+                    $this->as($who)->get("/app/claims?tab={$tab}&{$key}[]=x")->assertOk();
+                }
+                $this->as($who)->get("/app/claims/export?{$key}[]=x")->assertOk();
+            }
+        }
+        // Ignored means the default: this month, no status, type or search.
+        $filters = $this->ledger('&pm[]=2026-11&cst[]=waiting&ctype[]=travel&cq[]=Aina')->viewData('claimLedger')['filters'];
+        $this->assertSame(['pm' => '2026-12', 'status' => '', 'type' => '', 'q' => ''], $filters);
     }
 
     public function test_no_attention_box_when_nothing_needs_it(): void

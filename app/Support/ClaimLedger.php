@@ -114,7 +114,7 @@ final class ClaimLedger
      * it while with management. The days count from that same moment, so the red flag
      * (STUCK_DAYS or more) reads the same rule. Each line is [English, Malay].
      *
-     * @param  array{stage: string, unpaid: bool, stateText: array{0: string, 1: string}|null, since: CarbonImmutable|null, waitingDays: int|null, paidOn: CarbonImmutable|null}  $meta
+     * @param  array{stage: string, unpaid: bool, finalPay?: bool, stateText: array{0: string, 1: string}|null, since: CarbonImmutable|null, waitingDays: int|null, paidOn: CarbonImmutable|null}  $meta
      * @return array{chip: array{0: string, 1: string}, note: array{0: string, 1: string}, reason: array{0: string, 1: string}}
      */
     public static function statusLine(Claim $c, array $meta): array
@@ -136,6 +136,8 @@ final class ClaimLedger
         $manager = $c->employee?->reportsTo?->display_name;
 
         return ['reason' => $reason] + match ($meta['stage']) {
+            'approved' => ['chip' => self::STAGE_NAMES['approved'], 'note' => ($meta['finalPay'] ?? false)
+                ? ['Waiting for '.self::firstName($c)."'s final pay", 'Tunggu gaji akhir '.self::firstName($c)] : $none],
             'submitted' => ['chip' => $manager ? ['Waiting for '.$manager, 'Menunggu '.$manager] : self::STAGE_NAMES['submitted'], 'note' => $waiting()],
             'verified' => ['chip' => self::STAGE_NAMES['verified'], 'note' => $waiting()],
             'paid' => ['chip' => $meta['paidOn'] ? ['Paid '.$day($meta['paidOn'])[0], 'Dibayar '.$day($meta['paidOn'])[1]] : self::STAGE_NAMES['paid'], 'note' => $none],
@@ -143,6 +145,12 @@ final class ClaimLedger
             'cancelled' => ['chip' => self::STAGE_NAMES['cancelled'], 'note' => ['by the claimant', 'oleh penuntut']],
             default => ['chip' => self::STAGE_NAMES[$meta['stage']] ?? [ucfirst($meta['stage']), ucfirst($meta['stage'])], 'note' => $none],
         };
+    }
+
+    /** The claimant's first name, as the cards and rows use it ("Ravi"). */
+    public static function firstName(Claim $c): string
+    {
+        return (string) strtok((string) ($c->employee->display_name ?? ''), ' ');
     }
 
     /**
@@ -172,7 +180,7 @@ final class ClaimLedger
      * says so, except while it still waits for approval: then the wait stays first and the
      * payroll line goes in `note` under it. Each line is [English, Malay].
      *
-     * @param  array{stage: string, unpaid: bool, payState?: string|null, runKind?: string|null, runFinalized?: bool, payDate?: CarbonImmutable|null, stateText: array{0: string, 1: string}|null, waitingDays: int|null, stuck: bool, month: string|null, paidOn: CarbonImmutable|null}  $meta
+     * @param  array{stage: string, unpaid: bool, finalPay?: bool, payState?: string|null, runKind?: string|null, runFinalized?: bool, payDate?: CarbonImmutable|null, stateText: array{0: string, 1: string}|null, waitingDays: int|null, stuck: bool, month: string|null, paidOn: CarbonImmutable|null}  $meta
      * @param  array<string, string>  $short  shortNames() of the managers shown
      * @return array{text: array{0: string, 1: string}, tone: string, note: array{0: string, 1: string}|null}
      */
@@ -207,13 +215,16 @@ final class ClaimLedger
             $meta['unpaid'] && ($meta['payState'] ?? null) === ClaimPayroll::STATE_REBUILD && $meta['month'] !== null => $line(
                 ['Redo the '.$month($meta['month'])[0].' pay', 'Buat semula gaji '.$month($meta['month'])[1]], 'error'),
             $meta['unpaid'] && $meta['stateText'] !== null => $line($meta['stateText'], 'error'),
+            // A leaver's final pay takes it, and HR has not made that run yet.
+            $meta['stage'] === 'approved' && $payrollAllowed && ($meta['finalPay'] ?? false) => $line(
+                ['Waiting for '.self::firstName($c)."'s final pay. HR to make it.", 'Tunggu gaji akhir '.self::firstName($c).'. HR perlu buat gaji akhir.'], 'amber'),
             $meta['stage'] === 'approved' && $payrollAllowed && $meta['month'] !== null => $line(
                 ['Goes into '.$month($meta['month'])[0].' pay', 'Masuk gaji '.$month($meta['month'])[1]], 'info'),
             $meta['stage'] === 'approved' => $line(['Approved, to be paid', 'Diluluskan, menunggu bayaran'], 'info'),
             // In a finalised run whose pay date has not come yet, or has none stored.
             $meta['stage'] === 'in_payroll' && $meta['month'] !== null => $line(match (true) {
                 // A draft, or a finalised run whose pay date has not come yet, or has none stored.
-                ! ($meta['runFinalized'] ?? false) => ['In the '.$month($meta['month'])[0].' draft pay', 'Dalam draf gaji '.$month($meta['month'])[1]],
+                ! ($meta['runFinalized'] ?? false) => ['In the '.$pay($meta).' draft', 'Dalam draf '.$payMs($meta)],
                 ($meta['payDate'] ?? null) !== null => ['Goes into '.$pay($meta).', to be paid '.$meta['payDate']->format('j M'), 'Masuk '.$payMs($meta).', akan dibayar '.$meta['payDate']->locale('ms')->translatedFormat('j M')],
                 default => [ucfirst($pay($meta)).' finalised, no pay date', ucfirst($payMs($meta)).' dimuktamadkan, tiada tarikh bayaran'],
             }, 'info'),
@@ -233,7 +244,7 @@ final class ClaimLedger
      * The opened row's labelled lines, above the timeline: everything the four columns
      * leave out. Lines that have nothing to say are left out. Each value is [English, Malay].
      *
-     * @param  array{stage: string, unpaid: bool, hasPayroll: bool, month: string|null, payNote: array{0: string, 1: string}|null, stateText?: array{0: string, 1: string}|null, paidByFinal?: bool}  $meta
+     * @param  array{stage: string, unpaid: bool, finalPay?: bool, hasPayroll: bool, month: string|null, payNote: array{0: string, 1: string}|null, stateText?: array{0: string, 1: string}|null, paidByFinal?: bool}  $meta
      * @return list<array{label: array{0: string, 1: string}, value: array{0: string, 1: string}, key: string}>
      */
     public static function details(Claim $c, array $meta, bool $payrollAllowed = true): array
@@ -257,6 +268,11 @@ final class ClaimLedger
             $lines[] = ['key' => 'final-pay', 'label' => ['Paid in', 'Dibayar dalam'], 'value' => [
                 'Their own final pay on leaving, apart from the monthly pay', 'Gaji akhir semasa berhenti, berasingan daripada gaji bulanan']];
         }
+        if ($payrollAllowed && ($meta['finalPay'] ?? false)) {
+            $first = self::firstName($c);
+            $lines[] = ['key' => 'final-pay', 'label' => ['Paid in', 'Dibayar dalam'], 'value' => [$first."'s final pay, not made yet", 'Gaji akhir '.$first.', belum dibuat']];
+            $lines[] = ['key' => 'hr-does', 'label' => ['What HR does', 'Tindakan HR'], 'value' => ['Make '.$first."'s final pay", 'Buat gaji akhir '.$first]];
+        }
         if ($meta['unpaid'] && ($meta['stateText'] ?? null) !== null) {
             $lines[] = ['key' => 'hr-does', 'label' => ['What HR does', 'Tindakan HR'], 'value' => $meta['stateText']];
         }
@@ -276,14 +292,15 @@ final class ClaimLedger
      *     focusPeriod: string,
      *     shortNames: array<string, string>,
      *     summary: array{
-     *         unpaid: array{amount: float, count: int, people: list<array{name: string, amount: float, count: int, redo: string|null}>},
+     *         unpaid: array{amount: float, count: int, people: list<array{name: string, amount: float, count: int, redo: string|null, approved: bool}>},
+     *         finalPay: list<array{name: string, first: string, amount: float, count: int, month: string}>,
      *         otherWaiting: array{amount: float, count: int, months: array<string, array{count: int, amount: float}>},
      *     },
      *     flow: array{
      *         period: string,
      *         steps: array{
      *             waiting: array{amount: float, count: int, stuck: int, holders: list<array{name: array{0: string, 1: string}, count: int}>},
-     *             ready: array{amount: float, count: int},
+     *             ready: array{amount: float, count: int, finalPay: array{count: int, names: list<string>}},
      *             paid: array{amount: float, count: int, runs: list<array{kind: string, period: string, name: string, date: CarbonImmutable|null}>, finals: int, monthly: int},
      *         },
      *         total: array{amount: float, count: int},
@@ -300,8 +317,8 @@ final class ClaimLedger
      *     totals: array{amount: float, count: int, excluded: int, listAmount: float, listCount: int},
      *     byType: array<string, float>,
      *     byPerson: array<string, float>,
-     *     meta: array<int, array{stage: string, step: string, fromMonth: string|null, payState: string|null, paidByFinal: bool, runKind: string|null, runFinalized: bool, payDate: CarbonImmutable|null, runId: int|null, stateText: array{0: string, 1: string}|null, payNote: array{0: string, 1: string}|null, unpaid: bool, month: string|null, hasPayroll: bool, since: CarbonImmutable|null, waitingDays: int|null, stuck: bool, paidOn: CarbonImmutable|null}>,
-     *     payroll: array<int, array{period: string, due: string, late: bool, state: string, run: PayrollRun|null, leaverDay: string|null}>,
+     *     meta: array<int, array{stage: string, step: string, fromMonth: string|null, payState: string|null, paidByFinal: bool, runKind: string|null, runFinalized: bool, payDate: CarbonImmutable|null, runId: int|null, finalPay: bool, stateText: array{0: string, 1: string}|null, payNote: array{0: string, 1: string}|null, unpaid: bool, month: string|null, hasPayroll: bool, since: CarbonImmutable|null, waitingDays: int|null, stuck: bool, paidOn: CarbonImmutable|null}>,
+     *     payroll: array<int, array{period: string, due: string, late: bool, state: string, run: PayrollRun|null, leaverDay: string|null, finalPay: bool}>,
      * }
      */
     public static function build(Request $request): array
@@ -393,6 +410,9 @@ final class ClaimLedger
                 'payDate' => $run?->payment_date ? CarbonImmutable::instance($run->payment_date) : null,
                 'runId' => $run?->id,
                 'unpaid' => $stateText !== null,
+                // An approved claim of a leaver no monthly run takes any more: only their own
+                // final pay run, which HR has not made yet, will pay it.
+                'finalPay' => $c->status === 'approved' && $stateText === null && ($pay['finalPay'] ?? false),
                 // A claim marked paid with no payslip holding it (older data) has no payroll
                 // month to name: it is listed under All months only, and in no month's total.
                 'month' => $pay['period'] ?? ($c->status === 'paid' ? null : ClaimPayroll::periodFor($c->created_at ?? $c->date, $cutoffDay)),
@@ -410,10 +430,21 @@ final class ClaimLedger
         $thisPeriod = max($month($calendar, -1), min($calendar, $unsettled->min() ?? $calendar));
         $nextPeriod = $month($thisPeriod, 1);
 
-        $months = collect(range(0, self::MONTHS_BACK + 1))->map(fn (int $i) => $month($nextPeriod, -$i))->all();
-        // The month HR acts on next: this one until its monthly run is finalised, then the next.
-        $thisRun = PayrollRun::where('kind', 'monthly')->where('period', $thisPeriod)->first(['id', 'finalized_at']);
-        $focusPeriod = $thisRun?->finalized_at ? $nextPeriod : $thisPeriod;
+        // The months the arrows reach, newest first: the usual window, widened to every month
+        // that holds a claim, so a month the page links to (Needs attention) is always there.
+        $claimMonths = collect($meta)->pluck('month')->filter()->values();
+        $top = max($nextPeriod, (string) ($claimMonths->max() ?? $nextPeriod));
+        $bottom = min($month($nextPeriod, -(self::MONTHS_BACK + 1)), (string) ($claimMonths->min() ?? $nextPeriod));
+        $months = [];
+        for ($p = $top; $p >= $bottom; $p = $month($p, -1)) {
+            $months[] = $p;
+        }
+        // The month HR acts on next: the first from this one whose monthly run is not finalised.
+        $finalized = PayrollRun::where('kind', 'monthly')->where('period', '>=', $thisPeriod)->whereNotNull('finalized_at')->pluck('period')->all();
+        $focusPeriod = $thisPeriod;
+        while (in_array($focusPeriod, $finalized, true) && $focusPeriod < $top) {
+            $focusPeriod = $month($focusPeriod, 1);
+        }
         $filters = self::filters($request, $focusPeriod, $months);
         $pm = $filters['pm'];
 
@@ -451,12 +482,16 @@ final class ClaimLedger
             ->map(fn (Collection $g) => [
                 'kind' => (string) $meta[$g->first()->id]['runKind'],
                 'period' => (string) $meta[$g->first()->id]['month'],
-                'name' => (string) strtok((string) ($g->first()->employee->display_name ?? ''), ' '),
+                'name' => self::firstName($g->first()),
                 'date' => $meta[$g->first()->id]['payDate'],
             ])->values();
         $steps['paid']['runs'] = $paidRuns->all();
         $steps['paid']['finals'] = $paidRuns->where('kind', 'final')->count();
         $steps['paid']['monthly'] = $paidRuns->where('kind', '!=', 'final')->count();
+        // Approved claims in step 2 that the month's pay does not take: a leaver's final pay does.
+        $finalSet = $monthClaims->filter(fn (Claim $c) => $meta[$c->id]['step'] === 'ready' && $meta[$c->id]['finalPay']);
+        $steps['ready']['finalPay'] = ['count' => $finalSet->count(),
+            'names' => $finalSet->map(fn (Claim $c) => self::firstName($c))->unique()->values()->all()];
         $index = array_search($pm, $months, true);
         $flow = [
             'period' => $pm,
@@ -483,7 +518,17 @@ final class ClaimLedger
                     'amount' => round((float) $g->sum('amount'), 2),
                     'count' => $g->count(),
                     'redo' => $g->every(fn (Claim $c) => $meta[$c->id]['payState'] === ClaimPayroll::STATE_REBUILD) ? $meta[$g->first()->id]['month'] : null,
+                    // Redoing the pay takes only approved claims: with none yet, approval comes first.
+                    'approved' => $g->contains(fn (Claim $c) => ! in_array($c->status, ['submitted', 'verified'], true)),
                 ])->values()->all()],
+            // Leavers whose approved claims wait for their own final pay run, not made yet.
+            'finalPay' => $claims->filter(fn (Claim $c) => $meta[$c->id]['finalPay'])->groupBy('employee_id')->map(fn (Collection $g) => [
+                'name' => (string) ($g->first()->employee->display_name ?? ''),
+                'first' => self::firstName($g->first()),
+                'amount' => round((float) $g->sum('amount'), 2),
+                'count' => $g->count(),
+                'month' => (string) $meta[$g->first()->id]['month'],
+            ])->values()->all(),
             'otherWaiting' => ['amount' => round((float) $otherWaiting->sum('amount'), 2), 'count' => $otherWaiting->count(),
                 'months' => $otherWaiting->groupBy(fn (Claim $c) => (string) $meta[$c->id]['month'])->sortKeys()
                     ->map(fn (Collection $g) => ['count' => $g->count(), 'amount' => round((float) $g->sum('amount'), 2)])->all()],
@@ -570,15 +615,17 @@ final class ClaimLedger
      */
     private static function filters(Request $request, string $defaultPeriod, array $months): array
     {
-        $pm = (string) ($request->query('pm') ?? $request->query('claims_month') ?? '');
-        $status = (string) $request->query('cst', '');
-        $type = (string) $request->query('ctype', '');
+        // A value sent as an array (pm[]=x) is read as missing, never cast.
+        $text = fn (string $key) => is_string($v = $request->query($key)) ? $v : '';
+        $pm = $text('pm') !== '' ? $text('pm') : $text('claims_month');
+        $status = $text('cst');
+        $type = $text('ctype');
 
         return [
             'pm' => $pm === 'all' || in_array($pm, $months, true) ? $pm : $defaultPeriod,
             'status' => in_array($status, self::STATUS_FILTERS, true) ? $status : '',
             'type' => in_array($type, self::TYPES, true) ? $type : '',
-            'q' => mb_substr(trim((string) $request->query('cq', '')), 0, 100),
+            'q' => mb_substr(trim($text('cq')), 0, 100),
         ];
     }
 }

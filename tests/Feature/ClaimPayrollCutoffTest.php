@@ -275,7 +275,7 @@ class ClaimPayrollCutoffTest extends TestCase
         $this->assertArrayNotHasKey($cancelled->id, $map);
         $this->travelTo(Carbon::parse('2026-12-10 10:00:00', 'Asia/Kuala_Lumpur'));
         $map = ClaimPayroll::forClaims(collect([$rejected, $cancelled, $pending]));
-        $this->assertSame(['period' => '2026-12', 'due' => '2026-12', 'late' => false, 'state' => 'waiting', 'run' => null, 'leaverDay' => null], $map[$pending->id]);
+        $this->assertSame(['period' => '2026-12', 'due' => '2026-12', 'late' => false, 'state' => 'waiting', 'run' => null, 'leaverDay' => null, 'finalPay' => false], $map[$pending->id]);
     }
 
     // ── Never a month already behind us ──────────────────────────

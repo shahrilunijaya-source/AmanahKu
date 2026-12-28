@@ -429,7 +429,8 @@ trait BuildsWorkData
             'period' => $request->query('period') === 'range' ? 'range' : 'all',
             'from' => min($from, $to),
             'to' => max($from, $to),
-            'q' => trim((string) $request->query('q')),
+            // A value sent as an array (q[]=x) is read as no search, never cast.
+            'q' => is_string($q = $request->query('q')) ? trim($q) : '',
         ];
     }
 

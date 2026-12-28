@@ -44,17 +44,30 @@
     $monthPairF = fn (string $period) => $monthPair($period, 'F');
     $stepDone = [
         'waiting' => $holders->isEmpty() ? ['Nothing waiting', 'Tiada yang menunggu'] : ['Waiting for: '.$who(0), 'Tunggu: '.$who(1)],
-        'ready' => match (true) {
-            // Empty because everything already went into the pay, or because nothing is approved yet.
-            $flow['steps']['ready']['count'] === 0 && $flow['steps']['paid']['count'] > 0 => ['All included in payroll', 'Semua sudah masuk gaji'],
-            $flow['steps']['ready']['count'] === 0 => ['Nothing approved yet', 'Belum ada yang lulus'],
-            ! $payrollAllowed || $fpShort === null => ['Waiting to be paid', 'Menunggu bayaran'],
-            // Only claims this month's pay takes are in this step (ClaimPayroll moves the rest on).
-            $flow['run'] === 'finalized' && $flow['payDate'] !== null => ['Goes into '.$fpShort[0].' pay, to be paid '.$dayPair($flow['payDate'])[0], 'Masuk gaji '.$fpShort[1].', akan dibayar '.$dayPair($flow['payDate'])[1]],
-            $flow['run'] === 'finalized' => [$fpShort[0].' pay finalised, no pay date', 'Gaji '.$fpShort[1].' dimuktamadkan, tiada tarikh bayaran'],
-            $flow['run'] === 'open' => ['In the '.$fpShort[0].' draft pay', 'Dalam draf gaji '.$fpShort[1]],
-            default => ['Goes into '.$fpShort[0].' pay', 'Masuk gaji '.$fpShort[1]],
-        },
+        'ready' => (function () use ($flow, $payrollAllowed, $fpShort, $dayPair) {
+            $base = match (true) {
+                // Empty because everything already went into the pay, or because nothing is approved yet.
+                $flow['steps']['ready']['count'] === 0 && $flow['steps']['paid']['count'] > 0 => ['All included in payroll', 'Semua sudah masuk gaji'],
+                $flow['steps']['ready']['count'] === 0 => ['Nothing approved yet', 'Belum ada yang lulus'],
+                ! $payrollAllowed || $fpShort === null => ['Waiting to be paid', 'Menunggu bayaran'],
+                // Only claims this month's pay takes are in this step (ClaimPayroll moves the rest on).
+                $flow['run'] === 'finalized' && $flow['payDate'] !== null => ['Goes into '.$fpShort[0].' pay, to be paid '.$dayPair($flow['payDate'])[0], 'Masuk gaji '.$fpShort[1].', akan dibayar '.$dayPair($flow['payDate'])[1]],
+                $flow['run'] === 'finalized' => [$fpShort[0].' pay finalised, no pay date', 'Gaji '.$fpShort[1].' dimuktamadkan, tiada tarikh bayaran'],
+                $flow['run'] === 'open' => ['In the '.$fpShort[0].' pay draft', 'Dalam draf gaji '.$fpShort[1]],
+                default => ['Goes into '.$fpShort[0].' pay', 'Masuk gaji '.$fpShort[1]],
+            };
+            // Approved claims only a leaver's final pay takes, not this month's pay.
+            $fin = $flow['steps']['ready']['finalPay'];
+            $names = collect($fin['names']);
+            $who = $names->take(2)->implode(', ').($names->count() > 2 ? ' +'.($names->count() - 2) : '');
+
+            return match (true) {
+                ! $payrollAllowed || $fin['count'] === 0 => $base,
+                $fin['count'] === $flow['steps']['ready']['count'] && $names->count() === 1 => ['Waiting for '.$who."'s final pay", 'Tunggu gaji akhir '.$who],
+                $fin['count'] === $flow['steps']['ready']['count'] => ['Waiting for final pay: '.$who, 'Tunggu gaji akhir: '.$who],
+                default => [$base[0].'. '.$fin['count'].' '.($fin['count'] === 1 ? 'waits' : 'wait').' for a final pay.', $base[1].'. '.$fin['count'].' tunggu gaji akhir.'],
+            };
+        })(),
         'paid' => (function () use ($flow, $fpShort, $dayPair, $monthPairF) {
             $p = $flow['steps']['paid'];
             $runs = collect($p['runs']);
@@ -194,13 +207,22 @@
         $attention = [];
         // One short line per person who has left, and one per other month still waiting.
         foreach ($payrollAllowed ? $u['people'] : [] as $person) {
-            $do = $person['redo'] !== null
-                ? ['Redo the '.$monthPair($person['redo'], 'F')[0].' pay.', 'Buat semula gaji '.$monthPair($person['redo'], 'F')[1].'.']
-                : ['HR to check.', 'HR perlu semak.'];
+            $do = match (true) {
+                // Redoing the pay takes approved claims only: with none yet, approval comes first.
+                $person['redo'] !== null && ! $person['approved'] => ['Approve first, then redo the '.$monthPair($person['redo'], 'F')[0].' pay.', 'Luluskan dahulu, kemudian buat semula gaji '.$monthPair($person['redo'], 'F')[1].'.'],
+                $person['redo'] !== null => ['Redo the '.$monthPair($person['redo'], 'F')[0].' pay.', 'Buat semula gaji '.$monthPair($person['redo'], 'F')[1].'.'],
+                default => ['HR to check.', 'HR perlu semak.'],
+            };
             $attention[] = ['key' => 'unpaid', 'href' => $lurl(['pm' => 'all', 'cst' => 'unpaid', 'ctype' => null, 'cq' => $person['name'], 'claims_page' => null]),
                 'on' => $f['pm'] === 'all' && $f['status'] === 'unpaid' && $f['q'] === $person['name'],
                 'text' => [$person['name'].' (has left): '.$rm($person['amount']).' not in pay yet. '.$do[0],
                     $person['name'].' (sudah berhenti): '.$rm($person['amount']).' belum masuk gaji. '.$do[1]]];
+        }
+        foreach ($payrollAllowed ? $sum['finalPay'] : [] as $person) {
+            $attention[] = ['key' => 'final-pay', 'href' => $lurl(['pm' => $person['month'], 'cst' => 'ready', 'ctype' => null, 'cq' => $person['name'], 'claims_page' => null]),
+                'on' => $f['pm'] === $person['month'] && $f['status'] === 'ready' && $f['q'] === $person['name'],
+                'text' => [$person['name'].' (has left): '.$rm($person['amount']).' waits for the final pay. Make '.$person['first']."'s final pay.",
+                    $person['name'].' (sudah berhenti): '.$rm($person['amount']).' tunggu gaji akhir. Buat gaji akhir '.$person['first'].'.']];
         }
         foreach ($ow['months'] as $period => $o) {
             $mp = $monthPair($period);
