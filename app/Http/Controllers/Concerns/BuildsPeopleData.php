@@ -100,6 +100,7 @@ trait BuildsPeopleData
     {
         return array_merge($this->orgOptions(), [
             'canSeeSalary' => $this->hasTenantRole($request, ['director', 'hr']),
+            'canBulkJoinedDates' => ($tenant = app(CurrentTenant::class)->get()) !== null && (bool) $request->user()?->canInTenant($tenant, 'staff.update'),
         ]);
     }
 

@@ -42,6 +42,25 @@ final class LifecycleNotices
     }
 
     /**
+     * A corrected joined date (profile edit, bulk update) opens the hire notices only for
+     * someone who has none yet and whose deadline is today or later. A correction on
+     * long-serving staff must not open overdue to-dos, and existing notices stay as they are.
+     */
+    public function onJoinedDateCorrected(Employee $employee): void
+    {
+        if ($employee->joined_at === null) {
+            return;
+        }
+        $due = CarbonImmutable::parse($employee->joined_at)->addDays(self::HIRE_WINDOW_DAYS);
+        $hasAny = PayrollNotice::withoutGlobalScopes()->where('tenant_id', $employee->tenant_id)
+            ->where('employee_id', $employee->id)->whereIn('type', ['cp22', 'socso_form2', 'kwsp_registration'])->exists();
+        if ($hasAny || $due->toDateString() < now()->toDateString()) {
+            return;
+        }
+        $this->onHired($employee);
+    }
+
+    /**
      * A CP22A is due 30 days before the last working day, but never in the past — HR who
      * learns of a leaving date late still gets a due date they can act on. An unfiled
      * notice follows the date as it moves (and goes away if it is cleared); a filed one
