@@ -198,8 +198,9 @@ final class ClaimLedger
         $payMs = fn (array $m) => ($m['runKind'] ?? null) === 'final' ? 'gaji akhir' : 'gaji '.$month((string) $m['month'])[1];
         $note = match (true) {
             ! $meta['unpaid'] => null,
+            // Shown under a claim still waiting for approval: redoing the pay takes it only once approved.
             ($meta['payState'] ?? null) === ClaimPayroll::STATE_REBUILD && $meta['month'] !== null => [
-                'Redo the '.$month($meta['month'])[0].' pay', 'Buat semula gaji '.$month($meta['month'])[1]],
+                'Approve first, then redo the '.$month($meta['month'])[0].' pay', 'Luluskan dahulu, kemudian buat semula gaji '.$month($meta['month'])[1]],
             default => $meta['stateText'],
         };
         $line = fn (array $text, string $tone, ?array $note = null) => ['text' => $text, 'tone' => $tone, 'note' => $note];
@@ -300,7 +301,7 @@ final class ClaimLedger
      *         period: string,
      *         steps: array{
      *             waiting: array{amount: float, count: int, stuck: int, holders: list<array{name: array{0: string, 1: string}, count: int}>},
-     *             ready: array{amount: float, count: int, finalPay: array{count: int, names: list<string>}},
+     *             ready: array{amount: float, count: int, finalPay: array{count: int, names: list<string>}, finalRun: array{count: int, names: list<string>}},
      *             paid: array{amount: float, count: int, runs: list<array{kind: string, period: string, name: string, date: CarbonImmutable|null}>, finals: int, monthly: int},
      *         },
      *         total: array{amount: float, count: int},
@@ -492,6 +493,10 @@ final class ClaimLedger
         $finalSet = $monthClaims->filter(fn (Claim $c) => $meta[$c->id]['step'] === 'ready' && $meta[$c->id]['finalPay']);
         $steps['ready']['finalPay'] = ['count' => $finalSet->count(),
             'names' => $finalSet->map(fn (Claim $c) => self::firstName($c))->unique()->values()->all()];
+        // And those a leaver's final pay run already holds (a draft, or not paid out yet).
+        $finalRunSet = $monthClaims->filter(fn (Claim $c) => $meta[$c->id]['step'] === 'ready' && $meta[$c->id]['runKind'] === 'final');
+        $steps['ready']['finalRun'] = ['count' => $finalRunSet->count(),
+            'names' => $finalRunSet->map(fn (Claim $c) => self::firstName($c))->unique()->values()->all()];
         $index = array_search($pm, $months, true);
         $flow = [
             'period' => $pm,

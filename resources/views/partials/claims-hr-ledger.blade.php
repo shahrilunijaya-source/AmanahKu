@@ -44,7 +44,7 @@
     $monthPairF = fn (string $period) => $monthPair($period, 'F');
     $stepDone = [
         'waiting' => $holders->isEmpty() ? ['Nothing waiting', 'Tiada yang menunggu'] : ['Waiting for: '.$who(0), 'Tunggu: '.$who(1)],
-        'ready' => (function () use ($flow, $payrollAllowed, $fpShort, $dayPair) {
+        'ready' => (function () use ($flow, $payrollAllowed, $fpShort, $dayPair): ?array {
             $base = match (true) {
                 // Empty because everything already went into the pay, or because nothing is approved yet.
                 $flow['steps']['ready']['count'] === 0 && $flow['steps']['paid']['count'] > 0 => ['All included in payroll', 'Semua sudah masuk gaji'],
@@ -56,17 +56,27 @@
                 $flow['run'] === 'open' => ['In the '.$fpShort[0].' pay draft', 'Dalam draf gaji '.$fpShort[1]],
                 default => ['Goes into '.$fpShort[0].' pay', 'Masuk gaji '.$fpShort[1]],
             };
-            // Approved claims only a leaver's final pay takes, not this month's pay.
+            // Claims in step 2 that this month's pay does not take: those a leaver's final pay
+            // run holds, and those waiting for a final pay run HR has not made yet.
             $fin = $flow['steps']['ready']['finalPay'];
-            $names = collect($fin['names']);
-            $who = $names->take(2)->implode(', ').($names->count() > 2 ? ' +'.($names->count() - 2) : '');
+            $inFinal = $flow['steps']['ready']['finalRun'];
+            $list = fn (array $names) => collect($names)->take(2)->implode(', ').(count($names) > 2 ? ' +'.(count($names) - 2) : '');
+            $monthly = $flow['steps']['ready']['count'] - $fin['count'] - $inFinal['count'];
+            $parts = array_values(array_filter([
+                $inFinal['count'] > 0 ? ($monthly === 0 && $fin['count'] === 0
+                    ? (count($inFinal['names']) === 1 ? ['In '.$inFinal['names'][0]."'s final pay", 'Dalam gaji akhir '.$inFinal['names'][0]] : ['In final pay: '.$list($inFinal['names']), 'Dalam gaji akhir: '.$list($inFinal['names'])])
+                    : [$inFinal['count'].' in a final pay', $inFinal['count'].' dalam gaji akhir']) : null,
+                $fin['count'] > 0 ? ($monthly === 0 && $inFinal['count'] === 0
+                    ? (count($fin['names']) === 1 ? ['Waiting for '.$fin['names'][0]."'s final pay", 'Tunggu gaji akhir '.$fin['names'][0]] : ['Waiting for final pay: '.$list($fin['names']), 'Tunggu gaji akhir: '.$list($fin['names'])])
+                    : [$fin['count'].' '.($fin['count'] === 1 ? 'waits' : 'wait').' for a final pay', $fin['count'].' tunggu gaji akhir']) : null,
+            ]));
+            if (! $payrollAllowed || $parts === [] || $base === null) {
+                return $base;
+            }
+            // The month's own line only when some claims are this month's pay's.
+            $all = $monthly > 0 ? array_merge([$base], $parts) : $parts;
 
-            return match (true) {
-                ! $payrollAllowed || $fin['count'] === 0 => $base,
-                $fin['count'] === $flow['steps']['ready']['count'] && $names->count() === 1 => ['Waiting for '.$who."'s final pay", 'Tunggu gaji akhir '.$who],
-                $fin['count'] === $flow['steps']['ready']['count'] => ['Waiting for final pay: '.$who, 'Tunggu gaji akhir: '.$who],
-                default => [$base[0].'. '.$fin['count'].' '.($fin['count'] === 1 ? 'waits' : 'wait').' for a final pay.', $base[1].'. '.$fin['count'].' tunggu gaji akhir.'],
-            };
+            return [implode('. ', array_column($all, 0)).($monthly > 0 || count($parts) > 1 ? '.' : ''), implode('. ', array_column($all, 1)).($monthly > 0 || count($parts) > 1 ? '.' : '')];
         })(),
         'paid' => (function () use ($flow, $fpShort, $dayPair, $monthPairF) {
             $p = $flow['steps']['paid'];
@@ -308,7 +318,7 @@
                                     </dd></div>
                                 @endforeach
                             </dl>
-                            @include('partials.claims-timeline', ['c' => $c])
+                            @include('partials.claims-timeline', ['c' => $c, 'finalPayAware' => true])
                         </div>
                         <div class="uj-ch-in-side">
                             @if ($c->reason)

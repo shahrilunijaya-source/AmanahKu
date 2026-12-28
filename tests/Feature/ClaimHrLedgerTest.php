@@ -608,7 +608,8 @@ class ClaimHrLedgerTest extends TestCase
         $this->assertSame('unpaid', $meta['step']);
         $now = ClaimLedger::nowLine($page->viewData('claimLedger')['list']->firstWhere('id', $leftWaiting->id), $meta);
         $this->assertSame('Waiting for Kussairi Manager to verify, 1 day', $now['text'][0]);
-        $this->assertSame('Redo the December pay', $now['note'][0]);
+        // The row note says the same as the attention line: approval comes first.
+        $this->assertSame(['Approve first, then redo the December pay', 'Luluskan dahulu, kemudian buat semula gaji Disember'], $now['note']);
         $page->assertSee('data-unpaid-reason', false);
         // None of her claims outside the pay is approved yet: redoing the pay now would take none.
         $page->assertSee('RM 45.25 not in pay yet. Approve first, then redo the December pay.')
@@ -696,6 +697,14 @@ class ClaimHrLedgerTest extends TestCase
         $opened = $this->as($this->hr)->get(html_entity_decode($m[1]))->assertOk()->viewData('claimLedger');
         $this->assertSame([$theirs->id], $opened['list']->pluck('id')->all());
 
+        // The opened row's timeline names the final pay, not the December pay. (The approver's
+        // own Approvals panel keeps its shared wording.)
+        $hrPanel = substr($page->getContent(), (int) strpos($page->getContent(), 'data-claims-hr'));
+        $this->assertStringContainsString('Akan masuk gaji akhir Ravi', $hrPanel);
+        $this->assertStringContainsString('Gaji akhir belum dibuat', $hrPanel);
+        $this->assertStringContainsString('Diluluskan. Akan masuk gaji akhir Ravi, yang belum dibuat oleh HR.', $hrPanel);
+        $this->assertStringNotContainsString('Akan masuk gaji Disember 2026', $hrPanel);
+
         $csv = $this->as($this->hr)->get('/app/claims/export?pm=2026-12&cst=ready')->streamedContent();
         $this->assertStringContainsString("Approved · Waiting for Ravi's final pay", $csv);
 
@@ -705,6 +714,26 @@ class ClaimHrLedgerTest extends TestCase
         $this->assertFalse($after->viewData('claimLedger')['meta'][$theirs->id]['finalPay']);
         $this->assertSame([], $after->viewData('claimLedger')['summary']['finalPay']);
         $after->assertDontSee('data-attention-line="final-pay"', false);
+    }
+
+    /** Step 2's card does not count a claim in a leaver's final pay draft as in the month's draft. */
+    public function test_the_step_two_card_names_claims_a_final_pay_draft_holds_apart(): void
+    {
+        $this->at('2026-12-10 10:00:00');
+        $leaver = $this->member('employee', 'Leaver Person', $this->manager->id);
+        $this->claim($leaver, 'approved', 30, '2026-12-04 08:00:00', ['approved_by_id' => $this->director->id, 'approved_at' => '2026-12-05 09:00:00']);
+        $leaver->forceFill(['last_working_day' => '2026-12-12'])->save();
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id, 'payment_date' => '2026-12-12'])->assertSessionHasNoErrors();
+
+        // Only the final pay draft so far: the card names it, not the December draft.
+        $only = $this->ledger('&pm=2026-12');
+        $this->assertSame(['count' => 1, 'names' => ['Leaver']], $only->viewData('claimLedger')['flow']['steps']['ready']['finalRun']);
+        $only->assertSee('Dalam gaji akhir Leaver')->assertDontSee('Dalam draf gaji Disember');
+
+        // With a December draft holding another claim, the card says both.
+        $this->claim($this->staff, 'approved', 20, '2026-12-04 08:00:00', ['approved_by_id' => $this->director->id, 'approved_at' => '2026-12-05 09:00:00']);
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        $this->ledger('&pm=2026-12')->assertSee('Dalam draf gaji Disember. 1 dalam gaji akhir.')->assertSee('In the December pay draft. 1 in a final pay.');
     }
 
     /** Checker point 3: a query value sent as an array is ignored on every tab and the export, never a 500. */
