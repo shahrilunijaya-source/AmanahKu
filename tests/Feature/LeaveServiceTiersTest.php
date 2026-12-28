@@ -219,9 +219,9 @@ class LeaveServiceTiersTest extends TestCase
     {
         $this->actingAs($this->member('hr')->user)->withSession(['current_tenant' => $this->tenant->id])
             ->get('/app/leave-setup')->assertOk()
-            ->assertSee('0y 15 · 5y 18')
-            ->assertSee('name="service_tiers[1][years]"', false)
-            ->assertSee('Someone who joins during the year is not prorated')
-            ->assertSee('Empty means nothing carries');
+            ->assertSee('15 days, 18 after 5 years.')
+            ->assertSee("'service_tiers[' + i + '][years]'", false)
+            ->assertSee('Someone who joins mid-year gets the full number, not a share of it.')
+            ->assertSee('They lapse on 1 January');
     }
 }

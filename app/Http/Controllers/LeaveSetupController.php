@@ -15,6 +15,7 @@ use App\Services\LeaveLedger;
 use App\Tenancy\CurrentTenant;
 use App\Timesheet\WeekReconciler;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +62,9 @@ class LeaveSetupController extends Controller
             'setupStaff' => $staff,
             'balanceMatrix' => $matrix,
             'entitlementMatrix' => $entitlementMatrix,
+            // Types with history cannot be deleted (deleteLeaveType); the card says so up front.
+            'leaveTypesInUse' => LeaveBalance::distinct()->pluck('leave_type_id')
+                ->merge(LeaveRequest::distinct()->pluck('leave_type_id'))->map(fn ($id) => (int) $id)->unique()->values()->all(),
             'holidays' => PublicHoliday::orderBy('date')->get(),
             // Recent quota grants for the Replacement tab, so HR can see what it has
             // already handed out before granting more. Capped: this is a running log,
@@ -317,6 +321,48 @@ class LeaveSetupController extends Controller
         }
 
         return back()->with('ok', $leaveType->name.' updated'.($rebased > 0 ? ' ('.$rebased.' balances follow the new rule)' : '').'.');
+    }
+
+    /**
+     * Read-only: how many people's balance for the rules year would move if the form as
+     * it stands now were saved. Same permission and checks as the save, writes nothing.
+     * The screen shows it beside Save and never waits on it.
+     */
+    public function previewLeaveType(Request $request, LeaveType $leaveType): JsonResponse
+    {
+        $this->authorizeTenantRole($request, self::PRIVILEGED_ROLES);
+        $this->assertTenant($leaveType);
+
+        $year = max(now()->year, LeaveLedger::RULES_FROM);
+        try {
+            $data = $this->validateType($request, $leaveType->id);
+        } catch (ValidationException) {
+            return response()->json(['year' => $year, 'staff' => null]);
+        }
+        if ($leaveType->is_unpaid) {
+            $data['entitlement'] = 0;
+        }
+
+        $after = $leaveType->replicate()->fill($data);
+        if ($after->accrues() || $after->is_hr_granted_only || $after->deducts_from_leave_type_id !== null) {
+            return response()->json(['year' => $year, 'staff' => 0]);
+        }
+
+        $moves = fn (Employee $employee, int $atYear): bool => abs(LeaveLedger::ruleEntitlement($employee, $after, $atYear)
+            - LeaveLedger::ruleEntitlement($employee, $leaveType, $atYear)) > 0.001;
+
+        // Rows already open for that year or later move on save (rebaseOpenYears) unless HR
+        // typed the person's own total; people still to have theirs opened get the new rule.
+        $rows = LeaveBalance::where('leave_type_id', $leaveType->id)->where('year', '>=', $year)->with('employee')->get();
+        $affected = $rows->filter(fn (LeaveBalance $row) => $row->employee !== null && $row->entitlement === null && $moves($row->employee, (int) $row->year))
+            ->pluck('employee_id');
+
+        $opened = $rows->pluck('employee_id');
+        $unopened = Employee::active()->whereNotIn('id', $opened)->get()
+            ->filter(fn (Employee $employee) => LeaveLedger::isEligible($employee, $leaveType) && $moves($employee, $year))
+            ->pluck('id');
+
+        return response()->json(['year' => $year, 'staff' => $affected->merge($unopened)->unique()->count()]);
     }
 
     /** The rule as one line for the audit log: "0y 15 · 5y 18" or "16 days flat". */
