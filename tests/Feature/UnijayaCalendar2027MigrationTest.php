@@ -21,6 +21,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -174,20 +175,92 @@ class UnijayaCalendar2027MigrationTest extends TestCase
         $this->assertStringContainsString('week 1, 09:00-13:00, half → week 1, 10:00-14:00, half', $set->target);
     }
 
-    public function test_ac3_saturday_in_the_work_week_or_the_old_tot_flag_is_cleared_so_the_twelve_still_hold(): void
+    /**
+     * Live may not be in the expected state. Each start: the every-month rule (weeks, counts)
+     * or none, the TOT flag, Saturday in work_days, and the path the migration must take.
+     *
+     * @return array<string, array{0: ?array{0: list<int>, 1: string}, 1: bool, 2: bool, 3: string}>
+     */
+    public static function startingStates(): array
     {
-        $tenant = $this->unijaya();
-        $tenant->forceFill(['work_days' => [1, 2, 3, 4, 5, 6], 'tot_saturday' => true])->save();
+        return [
+            'expected: rule week 1 half' => [[[1], 'half'], false, false, 'rule'],
+            'TOT flag, no rule' => [null, true, false, 'tot'],
+            'no rule, no flag' => [null, false, false, 'per-month'],
+            'HR rule weeks 1 and 3, full' => [[[1, 3], 'full'], false, false, 'per-month'],
+            'HR rule week 2, half' => [[[2], 'half'], false, false, 'per-month'],
+            'TOT flag next to a rule' => [[[1], 'half'], true, false, 'rule'],
+            'Saturday in work_days' => [[[1], 'half'], false, true, 'rule'],
+        ];
+    }
 
+    /**
+     * Every Saturday of $year that is a working day, with its share of a day.
+     *
+     * @return array<string, float>
+     */
+    private function saturdays(Tenant $tenant, int $year): array
+    {
+        $week = $this->workWeek($tenant);
+        $out = [];
+        for ($d = Carbon::parse("first saturday of january {$year}"); $d->year === $year; $d->addWeek()) {
+            if ($week->isWorkingDay($d)) {
+                $out[$d->toDateString()] = $week->dayFraction($d);
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param  ?array{0: list<int>, 1: string}  $rule */
+    #[DataProvider('startingStates')]
+    public function test_past_saturdays_stay_and_2027_is_right_whatever_live_looks_like(?array $rule, bool $tot, bool $saturdayListed, string $path): void
+    {
+        $tenant = Tenant::create(['slug' => 'unijaya-resources-sdn-bhd', 'name' => 'Unijaya', 'initials' => 'UR',
+            'work_days' => $saturdayListed ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5], 'tot_saturday' => $tot]);
+        if ($rule !== null) {
+            WorkDayRule::withoutGlobalScopes()->create(['tenant_id' => $tenant->id, 'weekday' => 6, 'month' => null, 'weeks' => $rule[0],
+                'start_time' => '09:00:00', 'end_time' => '13:00:00', 'counts' => $rule[1]]);
+        }
+        // HR's own April rule stays as HR set it, in every path.
+        WorkDayRule::withoutGlobalScopes()->create(['tenant_id' => $tenant->id, 'weekday' => 6, 'month' => '2027-04', 'weeks' => [1],
+            'start_time' => '10:00:00', 'end_time' => '14:00:00', 'counts' => 'half']);
+        $past = $this->saturdays($tenant, 2026);
+
+        $migration = $this->migration();
+        $migration->up();
+
+        $this->assertSame($past, $this->saturdays($tenant, 2026), 'The 2026 Saturdays are the same working days, the same share.');
+        $this->assertStringStartsWith($path, $migration->summary['path']);
+        $this->assertStringContainsString('calendar-2027 (Unijaya): Saturday path '.$path, $migration->summary['line']);
+        $this->assertStringContainsString('Saturday in work_days: '.($saturdayListed ? 'yes (HR to decide)' : 'no'), $migration->summary['line']);
+        $this->assertSame($saturdayListed ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5], $tenant->fresh()->work_days, 'work_days is never changed.');
+
+        $flagStays = $tot && $rule !== null;
+        $this->assertSame($flagStays, (bool) $tenant->fresh()->tot_saturday, 'The flag is cleared only when it becomes the rule.');
+        if ($saturdayListed || $flagStays) {
+            // Either would move past Saturdays if cleared, so HR decides; 2027 is not right until then.
+            $this->assertSame(1, AuditLog::withoutGlobalScopes()->where('action', 'Working Saturdays: HR to decide (release 2026-12-29)')->where('field', $saturdayListed ? 'work_days' : 'tot_saturday')->count());
+            $this->assertStringContainsString('HR to decide', $migration->summary['line']);
+        } else {
+            $this->assertSame(self::WORKING_SATURDAYS, $this->workingSaturdays($tenant));
+            foreach (self::WORKING_SATURDAYS as $date) {
+                $this->assertSame(0.5, $this->workWeek($tenant)->dayFraction(Carbon::parse($date)), $date);
+            }
+        }
+        if ($path === 'per-month' && $rule !== null) {
+            $every = WorkDayRule::withoutGlobalScopes()->where('tenant_id', $tenant->id)->whereNull('month')->first();
+            $this->assertSame([$rule[0], '09:00:00', $rule[1]], [$every->weeks, $every->start_time, $every->counts], 'HR\'s every-month rule is left alone.');
+        }
+
+        // Twice adds nothing; down() puts the start back.
+        $count = AuditLog::withoutGlobalScopes()->count();
         $this->migration()->up();
-
-        $this->assertSame([1, 2, 3, 4, 5], $tenant->fresh()->work_days);
-        $this->assertFalse((bool) $tenant->fresh()->tot_saturday);
-        $this->assertSame(self::WORKING_SATURDAYS, $this->workingSaturdays($tenant));
-
+        $this->assertSame($count, AuditLog::withoutGlobalScopes()->count());
         $this->migration()->down();
-        $this->assertSame([1, 2, 3, 4, 5, 6], $tenant->fresh()->work_days);
-        $this->assertTrue((bool) $tenant->fresh()->tot_saturday);
+        $this->assertSame($past, $this->saturdays($tenant, 2026));
+        $this->assertSame($tot, (bool) $tenant->fresh()->tot_saturday);
+        $this->assertSame(['2027-04'], WorkDayRule::withoutGlobalScopes()->where('tenant_id', $tenant->id)->whereNotNull('month')->pluck('month')->all());
     }
 
     public function test_ac4_a_saved_week_holding_new_years_day_gets_its_public_holiday_row_and_another_workspace_none(): void

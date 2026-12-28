@@ -17,13 +17,23 @@ use Illuminate\Support\Facades\DB;
  * moved to week 2 in January, February and May and to week 3 in March.
  *
  * Unijaya only, found by its production slug. A date that already has any holiday is left
- * exactly as it is. A one-month Saturday rule HR already entered for one of the four
- * months is left as HR set it, and that is noted in the audit log. The every-month
- * Saturday rule is set to week 1, 10:00-14:00, half, with its old values in the audit row.
- * This changes no past judgement: an attendance record stores its expected start, minimum
- * hours, late status and flags when it is punched (ClockService), and every report reads
- * those. Saturday in work_days, or the legacy tot_saturday flag, would make other Saturdays
- * working days, so they are cleared, with an audit row.
+ * exactly as it is. A one-month Saturday rule HR already entered is left as HR set it, and
+ * that is noted in the audit log.
+ *
+ * Work-day rules have no date range, so changing the every-month Saturday rule or the
+ * work week also re-describes every past Saturday (which ones were working days, and how
+ * much). Attendance records keep what was judged at the punch (expected start, minimum
+ * hours, late status, flags), but the attendance report and the timesheet capacity read
+ * the rules. So the Saturdays are set by whichever path keeps the past as it is:
+ *  - rule: the every-month rule is already week 1 and half (what live should have). Only
+ *    its hours change, to 10:00-14:00; the same past days stay half working days.
+ *  - tot: no every-month rule and the legacy tot_saturday flag on. The rule is created
+ *    (week 1, half) and the flag cleared: the same past days.
+ *  - per-month: anything else (no rule and no flag, or a rule HR has edited). The
+ *    every-month rule is left alone and each 2027 month gets its own one-month rule, so
+ *    2027 is right and the past does not move.
+ * Saturday listed in work_days, or the flag on next to a rule, is never changed here:
+ * clearing either would move past Saturdays. One audit row says HR must decide.
  *
  * Each holiday added reconciles the saved timesheet weeks holding it, exactly as adding
  * it on Leave Setup does (LeaveSetupController::storeHoliday), with Unijaya bound as the
@@ -32,8 +42,8 @@ use Illuminate\Support\Facades\DB;
  *
  * Every write is an audit row. Running it twice adds nothing. down() removes only what
  * up() wrote and nobody has changed since, and audits that too. No leave request,
- * balance or attendance record is touched; leave:calendar-2027-report lists the leave
- * requests whose stored day count the new calendar would change.
+ * balance or attendance record is touched; stored leave day counts are not recounted.
+ * One plain line in the deploy log says which path ran and what was added or kept.
  */
 return new class extends Migration
 {
@@ -46,6 +56,11 @@ return new class extends Migration
     private const KEPT_RULE = 'Kept working Saturday set by HR (release 2026-12-29)';
 
     private const SET_WEEK = 'Set work week (release 2026-12-29)';
+
+    private const HR_DECIDES = 'Working Saturdays: HR to decide (release 2026-12-29)';
+
+    /** What the run did, for the deploy log line (and the tests). @var array<string, int|string> */
+    public array $summary = [];
 
     /** @var array<string, string> */
     private const HOLIDAYS = [
@@ -66,8 +81,9 @@ return new class extends Migration
         '2027-12-25' => 'Christmas Day',
     ];
 
-    /** The Saturday that works instead of week 1 in these months. @var array<string, int> */
-    private const MONTH_WEEKS = ['2027-01' => 2, '2027-02' => 2, '2027-03' => 3, '2027-05' => 2];
+    /** The Saturday that works in each month of 2027 (week 1 unless the memo moves it). @var array<string, int> */
+    private const MONTH_WEEKS = ['2027-01' => 2, '2027-02' => 2, '2027-03' => 3, '2027-04' => 1, '2027-05' => 2, '2027-06' => 1,
+        '2027-07' => 1, '2027-08' => 1, '2027-09' => 1, '2027-10' => 1, '2027-11' => 1, '2027-12' => 1];
 
     private const START = '10:00:00';
 
@@ -82,20 +98,69 @@ return new class extends Migration
 
         $this->asTenant($tenant, function () use ($tenant): void {
             DB::transaction(function () use ($tenant): void {
-                // The week and the Saturday rules first, so the timesheet weeks the holidays
-                // reconcile are rebuilt under the 2027 calendar as a whole.
-                $this->clearSaturdayWeek($tenant);
+                $this->summary = ['path' => '', 'holidays_added' => 0, 'holidays_kept' => 0, 'rules_added' => 0, 'rules_updated' => 0, 'rules_kept' => 0];
+
+                // The Saturday rules first, so the timesheet weeks the holidays reconcile are
+                // rebuilt under the 2027 calendar as a whole.
+                $this->setSaturdays($tenant);
                 $tenant->refresh();
-                $this->setRule($tenant, null, [1]);
-                foreach (self::MONTH_WEEKS as $month => $week) {
-                    $this->setRule($tenant, $month, [$week]);
-                }
 
                 foreach (self::HOLIDAYS as $date => $name) {
                     $this->addHoliday($tenant, $date, $name);
                 }
             });
         });
+
+        $days = array_map('intval', (array) $tenant->fresh()?->work_days);
+        $s = $this->summary;
+        $line = 'calendar-2027 (Unijaya): Saturday path '.$s['path']
+            .'; holidays added '.$s['holidays_added'].', kept '.$s['holidays_kept']
+            .'; Saturday rules added '.$s['rules_added'].', updated '.$s['rules_updated'].', kept '.$s['rules_kept']
+            .'; Saturday in work_days: '.(in_array(6, $days, true) ? 'yes (HR to decide)' : 'no')
+            .($tenant->fresh()?->tot_saturday ? '; TOT flag on next to a rule (HR to decide)' : '').'.';
+        $this->summary['line'] = $line;
+        if (! app()->runningUnitTests()) {
+            fwrite(STDOUT, $line.PHP_EOL);
+        }
+    }
+
+    /** Picks the path that keeps past Saturdays as they are (see the class comment). */
+    private function setSaturdays(Tenant $tenant): void
+    {
+        $every = DB::table('work_day_rules')->where('tenant_id', $tenant->id)->where('weekday', 6)->whereNull('month')->orderBy('id')->first();
+        $values = $every ? $this->ruleValues($every) : null;
+        $row = DB::table('tenants')->where('id', $tenant->id)->first(['work_days', 'tot_saturday']);
+        $tot = (bool) $row->tot_saturday;
+
+        if ($values !== null && $values['weeks'] === [1] && $values['counts'] === WorkDayRule::HALF) {
+            $this->summary['path'] = 'rule (every-month rule set to 10:00-14:00)';
+            $this->setRule($tenant, null, [1]);
+        } elseif ($every === null && $tot) {
+            $this->summary['path'] = 'tot (every-month rule created from the TOT flag)';
+            $this->setRule($tenant, null, [1]);
+            DB::table('tenants')->where('id', $tenant->id)->update(['tot_saturday' => false]);
+            $this->audit($tenant, self::SET_WEEK, Tenant::class, $tenant->id, 'tot_saturday',
+                'TOT Saturday flag · on → off (the every-month working Saturday rule replaces it)', '1', '0');
+            $tot = false;
+        } else {
+            $this->summary['path'] = 'per-month (every-month rule left as it is)';
+        }
+
+        // The four moved months always; in the per-month path every 2027 month.
+        foreach (self::MONTH_WEEKS as $month => $week) {
+            if ($week !== 1 || str_starts_with($this->summary['path'], 'per-month')) {
+                $this->setRule($tenant, $month, [$week]);
+            }
+        }
+
+        $days = array_map('intval', (array) json_decode((string) ($row->work_days ?? '[]'), true));
+        foreach (['work_days' => in_array(6, $days, true), 'tot_saturday' => $tot] as $field => $set) {
+            if ($set && ! DB::table('audit_logs')->where('tenant_id', $tenant->id)->where('action', self::HR_DECIDES)->where('field', $field)->exists()) {
+                $this->audit($tenant, self::HR_DECIDES, Tenant::class, $tenant->id, $field,
+                    ($field === 'work_days' ? 'Saturday is a listed work day' : 'The TOT Saturday flag is on next to a rule')
+                    .': not changed, since past Saturdays would move. The 2027 working Saturdays are not right until HR decides.', null, null);
+            }
+        }
     }
 
     public function down(): void
@@ -126,8 +191,11 @@ return new class extends Migration
     private function addHoliday(Tenant $tenant, string $date, string $name): void
     {
         if (DB::table('public_holidays')->where('tenant_id', $tenant->id)->whereDate('date', $date)->exists()) {
+            $this->summary['holidays_kept']++;
+
             return;
         }
+        $this->summary['holidays_added']++;
 
         $id = DB::table('public_holidays')->insertGetId([
             'tenant_id' => $tenant->id, 'name' => $name, 'date' => $date, 'state' => null,
@@ -173,6 +241,7 @@ return new class extends Migration
             $id = DB::table('work_day_rules')->insertGetId(['tenant_id' => $tenant->id, 'weekday' => 6, 'month' => $month,
                 'weeks' => json_encode($weeks), 'start_time' => self::START, 'end_time' => self::END, 'counts' => WorkDayRule::HALF,
                 'created_at' => now(), 'updated_at' => now()]);
+            $this->summary['rules_added']++;
             $this->audit($tenant, self::SET_RULE, WorkDayRule::class, $id, 'rule',
                 $label.' · none → '.$this->ruleText($target), null, json_encode($target));
 
@@ -181,10 +250,13 @@ return new class extends Migration
 
         $current = $this->ruleValues($rule);
         if ($current == $target) {
+            $this->summary['rules_kept']++;
+
             return;
         }
 
         if ($month !== null) {
+            $this->summary['rules_kept']++;
             // HR's own decision for that month stands; say so once.
             if (! DB::table('audit_logs')->where('tenant_id', $tenant->id)->where('action', self::KEPT_RULE)->where('subject_id', $rule->id)->exists()) {
                 $this->audit($tenant, self::KEPT_RULE, WorkDayRule::class, $rule->id, 'rule',
@@ -194,6 +266,7 @@ return new class extends Migration
             return;
         }
 
+        $this->summary['rules_updated']++;
         DB::table('work_day_rules')->where('id', $rule->id)->update(['weeks' => json_encode($weeks), 'start_time' => self::START,
             'end_time' => self::END, 'counts' => WorkDayRule::HALF, 'updated_at' => now()]);
         $this->audit($tenant, self::SET_RULE, WorkDayRule::class, $rule->id, 'rule',
@@ -218,26 +291,6 @@ return new class extends Migration
         $this->audit($tenant, 'Reverted working Saturday (rollback of 2026-12-29 release)', WorkDayRule::class, $rule->id, 'rule',
             $label.' · '.$this->ruleText((array) json_decode((string) $log->new_value, true)).' → '.($log->old_value === null ? 'none' : $this->ruleText((array) json_decode((string) $log->old_value, true))),
             $log->new_value, $log->old_value);
-    }
-
-    /** Saturday listed in work_days, or the legacy TOT flag, would make other Saturdays work. */
-    private function clearSaturdayWeek(Tenant $tenant): void
-    {
-        $row = DB::table('tenants')->where('id', $tenant->id)->first(['work_days', 'tot_saturday']);
-        $days = array_map('intval', (array) json_decode((string) ($row->work_days ?? '[]'), true));
-
-        if (in_array(6, $days, true)) {
-            $new = array_values(array_diff($days, [6]));
-            DB::table('tenants')->where('id', $tenant->id)->update(['work_days' => json_encode($new)]);
-            $this->audit($tenant, self::SET_WEEK, Tenant::class, $tenant->id, 'work_days',
-                'Work days · '.implode(',', $days).' → '.implode(',', $new).' (Saturday follows the working Saturday rules)', json_encode($days), json_encode($new));
-        }
-
-        if ((bool) $row->tot_saturday) {
-            DB::table('tenants')->where('id', $tenant->id)->update(['tot_saturday' => false]);
-            $this->audit($tenant, self::SET_WEEK, Tenant::class, $tenant->id, 'tot_saturday',
-                'TOT Saturday flag · on → off (the working Saturday rules replace it)', '1', '0');
-        }
     }
 
     private function revertWeek(Tenant $tenant, object $log): void
