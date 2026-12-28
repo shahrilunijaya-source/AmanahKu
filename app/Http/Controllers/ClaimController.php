@@ -89,7 +89,7 @@ class ClaimController extends Controller
         $request->validate([
             'receipt' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:8192'],
         ], [
-            'receipt.required' => 'A '.$data['type'].' claim needs a receipt or supporting document.',
+            'receipt.required' => 'Every claim needs a receipt or supporting document. Attach it in step 3, then submit again.',
         ]);
 
         $receiptPath = null;

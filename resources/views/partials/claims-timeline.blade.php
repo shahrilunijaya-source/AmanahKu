@@ -23,10 +23,14 @@
     // Moved: its own month's payroll was already run when it was approved, so it went to a later one.
     $dueMonth = $pay && $pay['due'] < $pay['period'] ? \Illuminate\Support\Carbon::createFromFormat('!Y-m', $pay['due']) : null;
     $movedEn = $dueMonth ? ' Moved from the '.$dueMonth->format('F Y').' payroll, which had already been run.' : '';
-    $movedMs = $dueMonth ? ' Dipindahkan daripada gaji '.$dueMonth->locale('ms')->translatedFormat('F Y').' yang sudah dijalankan.' : '';
+    $movedMs = $dueMonth ? ' Dipindahkan daripada gaji '.$dueMonth->locale('ms')->translatedFormat('F Y').' kerana gaji itu sudah diproses.' : '';
+    // Before payment: the pay date HR set on the run, once there is a run with one.
+    $payDate = $inRun ? $run->payment_date : null;
+    $payNote = [$payDate ? 'Pay date '.$payDate->format('j M Y') : 'Pay date not set yet', $payDate ? 'Tarikh bayaran '.$payDate->locale('ms')->translatedFormat('j M Y') : 'Tarikh bayaran belum ditetapkan'];
+    $msDate = fn ($d) => $d->locale('ms')->translatedFormat('j M Y');
 
     $steps = [['state' => 'done', 'en' => 'Submitted', 'ms' => 'Dihantar', 'who' => null, 'at' => $c->created_at]];
-    $verified = ['state' => 'done', 'en' => 'Verified by superior', 'ms' => 'Disahkan oleh penyelia', 'who' => $actor('verifiedBy'), 'at' => $c->verified_at];
+    $verified = ['state' => 'done', 'en' => 'Verified by manager', 'ms' => 'Disahkan oleh pengurus', 'who' => $actor('verifiedBy'), 'at' => $c->verified_at];
     if (in_array($c->status, ['rejected', 'cancelled'], true)) {
         if ($c->verified_at) {
             $steps[] = $verified;
@@ -39,8 +43,8 @@
         $steps[] = match (true) {
             (bool) $c->verified_at => $verified,
             // Approved while still unverified: the manager ran out of time (approval shortcut).
-            $approved => ['state' => 'done', 'en' => 'Not verified in time, management approved directly', 'ms' => 'Tidak disahkan dalam masa, pengurusan meluluskan terus', 'who' => null, 'at' => null],
-            default => ['state' => 'pending', 'en' => 'Verified by superior', 'ms' => 'Disahkan oleh penyelia', 'who' => null, 'at' => null],
+            $approved => ['state' => 'done', 'en' => 'Manager did not verify in time, management approved directly', 'ms' => 'Pengurus tidak mengesahkan dalam masa, pengurusan meluluskan terus', 'who' => null, 'at' => null],
+            default => ['state' => 'pending', 'en' => 'Verified by manager', 'ms' => 'Disahkan oleh pengurus', 'who' => null, 'at' => null],
         };
         $steps[] = $approved
             ? ['state' => 'done', 'en' => 'Approved by management', 'ms' => 'Diluluskan oleh pengurusan', 'who' => $actor('approvedBy'), 'at' => $c->approved_at]
@@ -51,9 +55,9 @@
         if ($payrollAllowed || $c->status === 'paid') {
             $steps[] = match (true) {
                 $c->status === 'paid' => ['state' => 'done', 'en' => $payEn ? 'Paid in the '.$payEn : 'Paid', 'ms' => $payMs ? 'Dibayar dalam '.$payMs : 'Dibayar', 'who' => null, 'at' => null, 'on' => $paidOn],
-                $inRun => ['state' => 'current', 'en' => 'In the '.$payEn, 'ms' => 'Dalam '.$payMs, 'who' => null, 'at' => null],
-                $payEn !== null && $dueMonth => ['state' => 'pending', 'en' => 'Moved to the '.$payEn, 'ms' => 'Dipindahkan ke '.$payMs, 'who' => null, 'at' => null],
-                $payEn !== null => ['state' => 'pending', 'en' => 'Goes into the '.$payEn, 'ms' => 'Masuk '.$payMs, 'who' => null, 'at' => null],
+                $inRun => ['state' => 'current', 'en' => 'In the '.$payEn, 'ms' => 'Dalam '.$payMs, 'who' => null, 'at' => null, 'note' => $payNote],
+                $payEn !== null && $dueMonth => ['state' => 'pending', 'en' => 'Moved to the '.$payEn, 'ms' => 'Dipindahkan ke '.$payMs, 'who' => null, 'at' => null, 'note' => $payNote],
+                $payEn !== null => ['state' => 'pending', 'en' => 'Goes into the '.$payEn, 'ms' => 'Akan masuk '.$payMs, 'who' => null, 'at' => null, 'note' => $payNote],
                 default => ['state' => 'pending', 'en' => 'Pays next payroll run', 'ms' => 'Dibayar dalam gaji berikutnya', 'who' => null, 'at' => null],
             };
         }
@@ -63,25 +67,27 @@
     // else reading the trail (manager, HR, a super-admin) is told who did it.
     $cancelledBy = request()->attributes->get('employee')?->id === $c->employee_id ? null : $c->employee?->display_name;
     $thenEn = $payEn && $payrollAllowed ? ' Goes into the '.$payEn.' once approved.'.$movedEn : '';
-    $thenMs = $payMs && $payrollAllowed ? ' Masuk '.$payMs.' selepas diluluskan.'.$movedMs : '';
+    $thenMs = $payMs && $payrollAllowed ? ' Akan masuk '.$payMs.' selepas diluluskan.'.$movedMs : '';
+    $declinedBy = $actor('rejectedBy');
     $nextEn = match (true) {
         $c->status === 'submitted' => 'Waiting for your manager to verify.'.$thenEn,
         $c->status === 'verified' => 'Waiting for management’s final approval.'.$thenEn,
-        $c->status === 'approved' && $inRun => 'In the '.$payEn.'. Paid once HR finalizes that payroll.'.$movedEn,
+        $c->status === 'approved' && $inRun => 'In the '.$payEn.'. Paid when HR confirms that payroll.'.$movedEn,
         $c->status === 'approved' => 'Approved.'.($payrollAllowed ? ($payEn ? ' Goes into the '.$payEn.'.'.$movedEn : ' Pays in the next payroll run.') : ''),
         $c->status === 'paid' => 'Paid'.($payEn ? ' in the '.$payEn : '').($paidOn ? ' on '.$paidOn->format('j M Y') : '').'.'.$movedEn,
-        $c->status === 'rejected' => 'Declined.',
-        $c->status === 'cancelled' => $cancelledBy ? "Cancelled by {$cancelledBy}." : 'You cancelled this.',
+        // Declining records no reason (claims have no column for one), so say so plainly.
+        $c->status === 'rejected' => ($declinedBy ? "Declined by {$declinedBy}." : 'Declined.').' No reason given.',
+        $c->status === 'cancelled' => $cancelledBy ? "Cancelled by {$cancelledBy}." : 'You cancelled this claim.',
         default => '',
     };
     $nextMs = match (true) {
         $c->status === 'submitted' => 'Menunggu pengurus anda mengesahkan.'.$thenMs,
         $c->status === 'verified' => 'Menunggu kelulusan akhir pengurusan.'.$thenMs,
-        $c->status === 'approved' && $inRun => 'Dalam '.$payMs.'. Dibayar selepas HR memuktamadkan gaji itu.'.$movedMs,
-        $c->status === 'approved' => 'Diluluskan.'.($payrollAllowed ? ($payMs ? ' Masuk '.$payMs.'.'.$movedMs : ' Dibayar dalam gaji berikutnya.') : ''),
-        $c->status === 'paid' => 'Dibayar'.($payMs ? ' dalam '.$payMs : '').($paidOn ? ' pada '.$paidOn->format('j M Y') : '').'.'.$movedMs,
-        $c->status === 'rejected' => 'Ditolak.',
-        $c->status === 'cancelled' => $cancelledBy ? "Dibatalkan oleh {$cancelledBy}." : 'Anda batalkan ini.',
+        $c->status === 'approved' && $inRun => 'Dalam '.$payMs.'. Dibayar apabila HR mengesahkan gaji itu.'.$movedMs,
+        $c->status === 'approved' => 'Diluluskan.'.($payrollAllowed ? ($payMs ? ' Akan masuk '.$payMs.'.'.$movedMs : ' Dibayar dalam gaji berikutnya.') : ''),
+        $c->status === 'paid' => 'Dibayar'.($payMs ? ' dalam '.$payMs : '').($paidOn ? ' pada '.$msDate($paidOn) : '').'.'.$movedMs,
+        $c->status === 'rejected' => ($declinedBy ? "Ditolak oleh {$declinedBy}." : 'Ditolak.').' Tiada sebab diberikan.',
+        $c->status === 'cancelled' => $cancelledBy ? "Dibatalkan oleh {$cancelledBy}." : 'Anda telah membatalkan tuntutan ini.',
         default => '',
     };
     $dotCol = ['done' => 'var(--success)', 'current' => 'var(--info)', 'pending' => 'var(--muted-soft)', 'rejected' => 'var(--error)'];
@@ -104,13 +110,13 @@
                         <span style="color:var(--ink);font-weight:500;">{{ $st['who'] }}</span>
                     @endif
                     @if ($st['at'])<span>{{ $st['at']->format('j M Y, g:ia') }}</span>@endif
-                    @if (! empty($st['on']))<span>{{ $st['on']->format('j M Y') }}</span>@endif
-                    @if ($st['state'] === 'pending' && ! $st['at'] && empty($st['who']))<span x-text="$store.ui.lang==='en' ? 'not yet' : 'belum'">not yet</span>@endif
+                    @if (! empty($st['on']))<span x-text="$store.ui.lang==='en' ? @js($st['on']->format('j M Y')) : @js($msDate($st['on']))">{{ $st['on']->format('j M Y') }}</span>@endif
+                    @if (! empty($st['note']))<span data-pay-date x-text="$store.ui.lang==='en' ? @js($st['note'][0]) : @js($st['note'][1])">{{ $st['note'][0] }}</span>@endif
                 </div>
             </div>
         </div>
     @endforeach
-    <div style="font-size:11.5px;color:{{ in_array($c->status, ['rejected', 'cancelled'], true) ? 'var(--error)' : 'var(--info)' }};padding-left:21px;">
+    <div style="font-size:13px;line-height:1.45;color:{{ in_array($c->status, ['rejected', 'cancelled'], true) ? 'var(--error)' : 'var(--info)' }};padding-left:21px;">
         <span x-text="$store.ui.lang==='en' ? @js($nextEn) : @js($nextMs)">{{ $nextEn }}</span>
     </div>
 </div>

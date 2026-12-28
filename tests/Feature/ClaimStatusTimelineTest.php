@@ -120,7 +120,10 @@ class ClaimStatusTimelineTest extends TestCase
         $run = PayrollRun::where('period', '2026-12')->firstOrFail();
 
         $this->as($this->staff)->get('/app/claims')->assertOk()
-            ->assertSee('In the December 2026 payroll. Paid once HR finalizes that payroll.')
+            ->assertSee('In the December 2026 payroll. Paid when HR confirms that payroll.')
+            ->assertSee('Pay date 31 Dec 2026')
+            ->assertSee('Tarikh bayaran 31 Dis 2026')
+            ->assertSee('cannot be cancelled now that it is in a payroll')
             ->assertDontSee('Paid in the December 2026 payroll');
 
         $this->as($this->hr)->post("/app/payroll/runs/{$run->id}/finalize")->assertSessionHasNoErrors();
@@ -151,7 +154,46 @@ class ClaimStatusTimelineTest extends TestCase
         $this->as($this->manager)->post("/app/claims/{$claim->id}/reject")->assertRedirect();
 
         $this->as($this->staff)->get('/app/claims')->assertOk()
-            ->assertSee('Declined')->assertSee('Kussairi Manager')->assertSee('9 Dec 2026, 4:45pm');
+            ->assertSee('Declined')->assertSee('Kussairi Manager')->assertSee('9 Dec 2026, 4:45pm')
+            ->assertSee('Declined by Kussairi Manager. No reason given.')
+            ->assertSee('Ditolak oleh Kussairi Manager. Tiada sebab diberikan.')
+            ->assertSee('?again='.$claim->id, false);
+    }
+
+    public function test_claim_again_fills_the_form_from_your_own_declined_claim_only(): void
+    {
+        $mine = Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->staff->id, 'type' => 'travel',
+            'title' => 'Hotel upgrade Penang', 'amount' => 350, 'status' => 'rejected', 'date' => '2026-12-05', 'reason' => 'Late check-in']);
+        $colleague = $this->member('employee', 'Other Staff', $this->manager->id);
+        $theirs = Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $colleague->id, 'type' => 'expense',
+            'title' => 'Secret dinner', 'amount' => 99, 'status' => 'rejected', 'date' => '2026-12-05']);
+
+        $this->as($this->staff)->get('/app/claims?again='.$mine->id)->assertOk()
+            ->assertSee("title: 'Hotel upgrade Penang'", false)
+            ->assertSee('value="Late check-in"', false);
+        $this->as($this->staff)->get('/app/claims?again='.$theirs->id)->assertOk()
+            ->assertDontSee('Secret dinner');
+    }
+
+    public function test_an_approved_claim_without_a_run_says_its_pay_date_is_not_set_yet(): void
+    {
+        $this->approvedClaim();
+
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee('Pay date not set yet')
+            ->assertSee('Akan masuk gaji Disember 2026.');
+    }
+
+    public function test_the_claimant_reads_a_plain_cancelled_line_in_both_languages(): void
+    {
+        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->staff->id, 'type' => 'expense',
+            'title' => 'Dropped', 'amount' => 10, 'status' => 'cancelled', 'date' => '2026-12-05']);
+
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee('You cancelled this claim.')
+            ->assertSee('Anda telah membatalkan tuntutan ini.')
+            ->assertSee('Disahkan oleh pengurus', false)
+            ->assertDontSee('penyelia');
     }
 
     public function test_the_verifier_and_final_approver_see_the_same_trail(): void
@@ -188,13 +230,12 @@ class ClaimStatusTimelineTest extends TestCase
         $this->at('2026-12-25 23:59:00');
         $this->as($this->staff)->get('/app/claims')->assertOk()
             ->assertSee('data-claim-cutoff', false)
-            ->assertSee('goes into the <b>December 2026 payroll</b>', false)
-            ->assertSee('Cut-off for it: 25 Dec 2026, 11:59pm.');
+            ->assertSee('Submit by 25 Dec 2026, 11:59pm, and this claim goes into the <b>December 2026 payroll</b> once it is approved.', false)
+            ->assertSee('Hantar sebelum 25 Dis 2026, 11:59 malam');
 
         $this->at('2026-12-26 00:00:00');
         $this->as($this->staff)->get('/app/claims')->assertOk()
-            ->assertSee('goes into the <b>January 2027 payroll</b>', false)
-            ->assertSee('Cut-off for it: 25 Jan 2027, 11:59pm.');
+            ->assertSee('Today is after 25 Dec, so this claim goes into the <b>January 2027 payroll</b> once it is approved. Next cut-off: 25 Jan 2027.', false);
     }
 
     public function test_the_claim_form_says_when_hr_already_ran_this_months_payroll(): void
@@ -218,5 +259,11 @@ class ClaimStatusTimelineTest extends TestCase
         $this->as($this->staff)->get('/app/claims')->assertOk()
             ->assertSee('In payroll')
             ->assertDontSee(route('claims.cancel', $claim), false);
+    }
+
+    public function test_a_claim_sent_without_a_receipt_gets_one_plain_message(): void
+    {
+        $this->as($this->staff)->post(route('claims.store'), ['type' => 'expense', 'title' => 'Courier', 'amount' => 45, 'date' => '2026-12-20'])
+            ->assertSessionHasErrors(['receipt' => 'Every claim needs a receipt or supporting document. Attach it in step 3, then submit again.']);
     }
 }
