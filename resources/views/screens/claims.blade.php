@@ -53,9 +53,31 @@
     $approveCount = $isApprover ? ($claimsToApprove?->count() ?? 0) : 0;
     $reviewCount = $verifyCount + $approveCount;
 
-    $sc = ['cancelled' => 'muted', 'submitted' => 'amber', 'verified' => 'info', 'approved' => 'success', 'paid' => 'muted', 'rejected' => 'error'];
-    $statusEn = ['cancelled' => 'Cancelled', 'submitted' => 'With your manager', 'verified' => 'With management', 'approved' => 'Approved' . ($payrollAllowed ? ' · pays next run' : ''), 'paid' => 'Paid', 'rejected' => 'Declined'];
-    $statusMs = ['cancelled' => 'Dibatalkan', 'submitted' => 'Dengan pengurus', 'verified' => 'Dengan pengurusan', 'approved' => 'Diluluskan' . ($payrollAllowed ? ' · gaji berikutnya' : ''), 'paid' => 'Dibayar', 'rejected' => 'Ditolak'];
+    // Each claim's payroll (ClaimPayroll::forClaims): the run holding it, or the month it is due in.
+    $claimPayroll = $claimPayroll ?? [];
+    $runOf = fn ($c) => $claimPayroll[$c->id]['run'] ?? null;
+    $monthOf = fn ($c) => isset($claimPayroll[$c->id]) ? \Illuminate\Support\Carbon::createFromFormat('!Y-m', $claimPayroll[$c->id]['period']) : null;
+    // One word for where a claim stands. An approved claim a payroll run already holds is "In payroll".
+    $stageOf = fn ($c) => $c->status === 'approved' && $runOf($c) ? 'in_payroll' : $c->status;
+
+    $sc = ['cancelled' => 'muted', 'submitted' => 'amber', 'verified' => 'info', 'approved' => 'success', 'in_payroll' => 'info', 'paid' => 'success', 'rejected' => 'error'];
+    $statusEn = ['cancelled' => 'Cancelled', 'submitted' => 'With your manager', 'verified' => 'With management', 'approved' => 'Approved', 'in_payroll' => 'In payroll', 'paid' => 'Paid', 'rejected' => 'Declined'];
+    $statusMs = ['cancelled' => 'Dibatalkan', 'submitted' => 'Dengan pengurus', 'verified' => 'Dengan pengurusan', 'approved' => 'Diluluskan', 'in_payroll' => 'Dalam gaji', 'paid' => 'Dibayar', 'rejected' => 'Ditolak'];
+
+    // The progress line on each claim: submitted, verified, approved, paid. `now` marks the
+    // step it is waiting on, `bad` where it stopped.
+    $progressOf = function ($c) use ($runOf) {
+        $done = ['submitted' => 1, 'verified' => 2, 'approved' => 3, 'paid' => 4, 'rejected' => $c->verified_at ? 2 : 1, 'cancelled' => $c->verified_at ? 2 : 1][$c->status] ?? 1;
+        $stop = ['rejected' => 'bad', 'cancelled' => 'off'][$c->status] ?? 'now';
+
+        return collect(range(0, 3))->map(fn ($i) => $i < $done ? 'done' : ($i === $done ? $stop : ''))->all();
+    };
+
+    // "Your claims" summary: what is still waiting, approved but not paid yet, and paid this year.
+    $mineSum = fn (array $statuses, ?callable $also = null) => $myClaims->whereIn('status', $statuses)->filter($also ?? fn () => true);
+    $mineWaiting = $mineSum(['submitted', 'verified']);
+    $mineToPay = $mineSum(['approved']);
+    $minePaid = $mineSum(['paid'], fn ($c) => ($c->paid_at ?? $c->updated_at)?->year === now()->year);
 
     $money = fn ($v) => 'RM ' . number_format((float) $v, 2);
 
@@ -103,13 +125,36 @@
     .uj-ct-bar .trk { grid-column:1 / -1; height:4px; border-radius:999px; background:var(--hairline-soft); overflow:hidden; }
     .uj-ct-bar .trk i { display:block; height:100%; background:var(--ink); border-radius:999px; }
     @media (max-width:640px) { .uj-ct-split { grid-template-columns:1fr; } .uj-ct-chips { flex-direction:column; } .uj-ct-chip { justify-content:space-between; } }
+    /* Claims status: the info pill, the payroll month and the four-step progress line. */
+    .uj-cl .uj-stamp[data-tone="info"] { background:#eaf1f8; color:#1b4a72; }
+    .uj-cl-pm { color:var(--ink); font-weight:500; }
+    .uj-cl .uj-lv-rw-1, .uj-cl .uj-lv-rw-2 { display:block; }
+    .uj-cl-prog { display:flex; gap:3px; width:132px; margin-top:7px; }
+    .uj-cl-prog i { flex:1; height:4px; border-radius:999px; background:var(--hairline); }
+    .uj-cl-prog i[data-s="done"] { background:var(--success); }
+    .uj-cl-prog i[data-s="now"] { background:color-mix(in srgb, var(--info) 45%, #fff); }
+    .uj-cl-prog i[data-s="bad"] { background:var(--error); }
+    .uj-cl-prog i[data-s="off"] { background:var(--muted-soft); }
+    .uj-cl-side { display:flex; flex-direction:column; align-items:flex-end; gap:5px; flex-shrink:0; }
+    .uj-cl-sum { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; margin:0 0 12px; }
+    .uj-cl-sum .uj-ct-chip { min-width:0; flex-direction:column; gap:2px; }
+    .uj-cl-sum .uj-ct-chip small { font-size:11.5px; color:var(--muted); }
+    @media (max-width:640px) {
+        .uj-cl-sum { grid-template-columns:1fr; }
+        .uj-cl-sum .uj-ct-chip { flex-direction:row; justify-content:space-between; align-items:baseline; }
+        .uj-cl .uj-lv-rw-head { padding:12px 14px; gap:10px; }
+        .uj-cl .uj-lv-rw-ico { display:none; }
+        /* Company ledger on a phone: drop the type column so the employee's name keeps its room. */
+        .uj-cl .uj-cl-all-type { display:none; }
+        .uj-cl .uj-cl-all-st { width:112px !important; }
+    }
 </style>
 
 @include('partials.guide', [
     'key' => 'claims',
     'en'  => [
         'title' => 'Claims',
-        'body'  => 'Claim back what you spent for work in three steps: the type, the amount, then the receipt. Mileage is worked out from the distance; medical is checked against your yearly cap. Each claim goes to your manager to verify, then to management to approve' . ($payrollAllowed ? ', and approved claims are paid in the next payroll run.' : '.'),
+        'body'  => 'Claim back what you spent for work in three steps: the type, the amount, then the receipt. Mileage is worked out from the distance; medical is checked against your yearly cap. Each claim goes to your manager to verify, then to management to approve' . ($payrollAllowed ? '. Claims submitted by the cut-off day (the 25th unless HR changed it) are paid in that month\'s payroll; from the next day, in the next month\'s.' : '.'),
         'who'   => 'Staff claim · Managers verify · Management approves',
         'steps' => [
             'Claim back — pick the type. Medical shows what is left of your cap.',
@@ -120,7 +165,7 @@
     ],
     'ms'  => [
         'title' => 'Tuntutan',
-        'body'  => 'Tuntut balik wang yang anda belanja untuk kerja dalam tiga langkah: jenis, jumlah, kemudian resit. Mileage dikira daripada jarak; perubatan disemak dengan had tahunan. Setiap tuntutan dihantar kepada pengurus untuk disahkan, kemudian pengurusan untuk diluluskan' . ($payrollAllowed ? ', dan tuntutan yang diluluskan dibayar dalam gaji berikutnya.' : '.'),
+        'body'  => 'Tuntut balik wang yang anda belanja untuk kerja dalam tiga langkah: jenis, jumlah, kemudian resit. Mileage dikira daripada jarak; perubatan disemak dengan had tahunan. Setiap tuntutan dihantar kepada pengurus untuk disahkan, kemudian pengurusan untuk diluluskan' . ($payrollAllowed ? '. Tuntutan yang dihantar sebelum hari tutup (25hb kecuali HR menukarnya) dibayar dalam gaji bulan itu; mulai hari berikutnya, dalam gaji bulan depan.' : '.'),
         'who'   => 'Staf tuntut · Pengurus sahkan · Pengurusan luluskan',
         'steps' => [
             'Tuntut balik — pilih jenis. Perubatan menunjukkan baki had anda.',
@@ -131,7 +176,7 @@
     ],
 ])
 
-<div class="uj-lv" x-data="{
+<div class="uj-lv uj-cl" x-data="{
         tab: @js($initialTab),
         go(t) {
             this.tab = t;
@@ -170,8 +215,101 @@
         @include('partials.claims-apply')
     </div>
 
-    {{-- ── My claims ── --}}
+    {{-- ── My claims: the list first (status, amount, payroll month), the yearly ledger after ── --}}
     <div role="tabpanel" x-show="tab === 'mine'" x-cloak class="uj-lv-panel">
+        <div>
+            <h3 class="uj-card-title" style="margin-bottom:3px;"><span x-text="$store.ui.lang==='en' ? 'Your claims' : 'Tuntutan anda'">Your claims</span></h3>
+            <p style="font-size:var(--t-sm);color:var(--muted);margin:0 0 12px;">
+                <span x-text="$store.ui.lang==='en'
+                    ? 'Tap any claim to see who approved it, when, and which payroll pays it.'
+                    : 'Ketik mana-mana tuntutan untuk lihat siapa meluluskannya, bila, dan gaji mana yang membayarnya.'"></span>
+            </p>
+            @if ($myClaims->isNotEmpty())
+                <div class="uj-cl-sum">
+                    @foreach ([[$mineWaiting, 'Waiting for approval', 'Menunggu kelulusan'], [$mineToPay, 'Approved, not paid yet', 'Diluluskan, belum dibayar'], [$minePaid, 'Paid this year', 'Dibayar tahun ini']] as [$set, $en, $ms])
+                        <div class="uj-ct-chip">
+                            <span class="l" x-text="$store.ui.lang==='en' ? @js($en) : @js($ms)">{{ $en }}</span>
+                            <span class="v">{{ $money($set->sum('amount')) }}</span>
+                            <small x-text="$store.ui.lang==='en' ? @js($set->count().' '.Str::plural('claim', $set->count())) : @js($set->count().' tuntutan')">{{ $set->count() }} {{ Str::plural('claim', $set->count()) }}</small>
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+            @if ($employee ?? null)
+                {{-- The month's claims on the Borang Tuntutan Perjalanan, ready to sign and hand in. --}}
+                <form method="get" action="{{ route('claims.form', $employee) }}" style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:0 0 12px;">
+                    <input type="month" name="month" value="{{ now()->format('Y-m') }}" required class="uj-lv-in" style="width:auto;height:36px;">
+                    <button type="submit" class="uj-btn-ghost" style="height:36px;padding:0 14px;font-size:var(--t-sm);display:inline-flex;align-items:center;gap:7px;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+                        <span x-text="$store.ui.lang==='en' ? 'Download claim form' : 'Muat turun borang tuntutan'">Download claim form</span>
+                    </button>
+                </form>
+            @endif
+            <div class="uj-card">
+                @forelse ($myClaims as $c)
+                    @php
+                        $tm = $typeMeta[$c->type] ?? $typeMeta['other'];
+                        $stage = $stageOf($c);
+                        $pm = $monthOf($c);
+                    @endphp
+                    <div class="uj-lv-rw" x-data="{ open: false }" :data-open="open ? '' : null">
+                        <button type="button" class="uj-lv-rw-head" @click="open = !open">
+                            <span class="uj-lv-rw-ico" style="background:{{ $tm['bg'] }};color:{{ $tm['tint'] }};">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $tm['icon'] }}"/></svg>
+                            </span>
+                            <span class="uj-lv-rw-t">
+                                <span class="uj-lv-rw-1">{{ $c->title }}</span>
+                                <span class="uj-lv-rw-2">
+                                    {{ ucfirst($c->type) }} · {{ $c->date->format('j M Y') }}
+                                    @if ($pm && $payrollAllowed)
+                                        · <span class="uj-cl-pm" x-text="$store.ui.lang==='en' ? @js($pm->format('M Y').' payroll') : @js('Gaji '.$pm->locale('ms')->translatedFormat('M Y'))">{{ $pm->format('M Y') }} payroll</span>
+                                    @endif
+                                </span>
+                                <span class="uj-cl-prog" role="img" :aria-label="$store.ui.lang==='en' ? @js('Progress: '.($statusEn[$stage] ?? $c->status)) : @js('Kemajuan: '.($statusMs[$stage] ?? $c->status))">
+                                    @foreach ($progressOf($c) as $seg)<i data-s="{{ $seg }}"></i>@endforeach
+                                </span>
+                            </span>
+                            <span class="uj-cl-side">
+                                <span class="uj-cl-amt">{{ $c->currency }} {{ number_format($c->amount, 2) }}</span>
+                                <span class="uj-stamp" data-tone="{{ $sc[$stage] ?? 'muted' }}"
+                                      x-text="$store.ui.lang==='en' ? @js($statusEn[$stage] ?? ucfirst($c->status)) : @js($statusMs[$stage] ?? ucfirst($c->status))">{{ $statusEn[$stage] ?? ucfirst($c->status) }}</span>
+                            </span>
+                            <svg class="uj-lv-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                        </button>
+                        <div class="uj-lv-fold" :style="open ? 'grid-template-rows:1fr' : 'grid-template-rows:0fr'">
+                            <div><div class="uj-lv-rw-in">
+                                @if ($c->reason)<div class="uj-lv-quote">“{{ $c->reason }}”</div>@endif
+                                @if ($c->receipt_path)
+                                    <div style="margin-bottom:11px;">
+                                        <a href="{{ route('claims.receipt', $c) }}" style="font-size:var(--t-sm);color:var(--red);text-decoration:none;">
+                                            <span x-text="$store.ui.lang==='en' ? 'Open receipt' : 'Buka resit'">Open receipt</span>@if ($c->receipt_name) — {{ $c->receipt_name }}@endif
+                                        </a>
+                                    </div>
+                                @endif
+                                @include('partials.claims-timeline', ['c' => $c])
+                                {{-- A claim a payroll run already holds is HR's to take out, not the claimant's to cancel. --}}
+                                @if (in_array($c->status, ['submitted', 'verified', 'approved'], true) && ! $c->paid_at && ! $runOf($c))
+                                    <form method="post" action="{{ route('claims.cancel', $c) }}" style="margin-top:11px;">
+                                        @csrf
+                                        <button type="submit" class="uj-btn-ghost" style="height:34px;padding:0 14px;font-size:var(--t-sm);">
+                                            <span x-text="$store.ui.lang==='en' ? 'Cancel this claim' : 'Batalkan tuntutan ini'">Cancel this claim</span>
+                                        </button>
+                                    </form>
+                                @endif
+                            </div></div>
+                        </div>
+                    </div>
+                @empty
+                    <div class="uj-lv-empty">
+                        <b x-text="$store.ui.lang==='en' ? 'No claims yet' : 'Belum ada tuntutan'">No claims yet</b>
+                        <span x-text="$store.ui.lang==='en'
+                            ? 'Use the Claim back tab to submit your first one. It will appear here with the name of whoever is holding it.'
+                            : 'Guna tab Tuntut balik untuk menghantar yang pertama. Ia akan muncul di sini dengan nama sesiapa yang memegangnya.'"></span>
+                    </div>
+                @endforelse
+            </div>
+        </div>
+
         <div>
             <h3 class="uj-card-title" style="margin-bottom:3px;"><span x-text="$store.ui.lang==='en' ? 'Your year' : 'Tahun anda'">Your year</span></h3>
             <p style="font-size:var(--t-sm);color:var(--muted);margin:0 0 12px;">
@@ -203,76 +341,6 @@
                         </span>
                     </div>
                 @endforeach
-            </div>
-        </div>
-
-        <div>
-            <h3 class="uj-card-title" style="margin-bottom:3px;"><span x-text="$store.ui.lang==='en' ? 'Your claims' : 'Tuntutan anda'">Your claims</span></h3>
-            <p style="font-size:var(--t-sm);color:var(--muted);margin:0 0 12px;">
-                <span x-text="$store.ui.lang==='en'
-                    ? 'Tap any claim to see where it is and who is holding it.'
-                    : 'Ketik mana-mana tuntutan untuk lihat statusnya dan siapa memegangnya.'"></span>
-            </p>
-            @if ($employee ?? null)
-                {{-- The month's claims on the Borang Tuntutan Perjalanan, ready to sign and hand in. --}}
-                <form method="get" action="{{ route('claims.form', $employee) }}" style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:0 0 12px;">
-                    <input type="month" name="month" value="{{ now()->format('Y-m') }}" required class="uj-lv-in" style="width:auto;height:36px;">
-                    <button type="submit" class="uj-btn-ghost" style="height:36px;padding:0 14px;font-size:var(--t-sm);display:inline-flex;align-items:center;gap:7px;">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
-                        <span x-text="$store.ui.lang==='en' ? 'Download claim form' : 'Muat turun borang tuntutan'">Download claim form</span>
-                    </button>
-                </form>
-            @endif
-            <div class="uj-card">
-                @forelse ($myClaims as $c)
-                    @php $tm = $typeMeta[$c->type] ?? $typeMeta['other']; @endphp
-                    <div class="uj-lv-rw" x-data="{ open: false }" :data-open="open ? '' : null">
-                        <button type="button" class="uj-lv-rw-head" @click="open = !open">
-                            <span class="uj-lv-rw-ico" style="background:{{ $tm['bg'] }};color:{{ $tm['tint'] }};">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $tm['icon'] }}"/></svg>
-                            </span>
-                            <span class="uj-lv-rw-t">
-                                <span class="uj-lv-rw-1">{{ $c->title }}</span>
-                                <span class="uj-lv-rw-2">
-                                    {{ ucfirst($c->type) }} · {{ $c->date->format('j M') }}
-                                    @if ($c->receipt_path) · 📎 {{ $c->receipt_name }}@endif
-                                </span>
-                            </span>
-                            <span class="uj-cl-amt">{{ $c->currency }} {{ number_format($c->amount, 2) }}</span>
-                            <span class="uj-stamp" data-tone="{{ $sc[$c->status] ?? 'muted' }}"
-                                  x-text="$store.ui.lang==='en' ? @js($statusEn[$c->status] ?? ucfirst($c->status)) : @js($statusMs[$c->status] ?? ucfirst($c->status))">{{ $statusEn[$c->status] ?? ucfirst($c->status) }}</span>
-                            <svg class="uj-lv-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
-                        </button>
-                        <div class="uj-lv-fold" :style="open ? 'grid-template-rows:1fr' : 'grid-template-rows:0fr'">
-                            <div><div class="uj-lv-rw-in">
-                                @if ($c->reason)<div class="uj-lv-quote">“{{ $c->reason }}”</div>@endif
-                                @if ($c->receipt_path)
-                                    <div style="margin-bottom:11px;">
-                                        <a href="{{ route('claims.receipt', $c) }}" style="font-size:var(--t-sm);color:var(--red);text-decoration:none;">
-                                            <span x-text="$store.ui.lang==='en' ? 'Open receipt' : 'Buka resit'">Open receipt</span>@if ($c->receipt_name) — {{ $c->receipt_name }}@endif
-                                        </a>
-                                    </div>
-                                @endif
-                                @include('partials.claims-timeline', ['c' => $c])
-                                @if (in_array($c->status, ['submitted', 'verified', 'approved'], true) && ! $c->paid_at)
-                                    <form method="post" action="{{ route('claims.cancel', $c) }}" style="margin-top:11px;">
-                                        @csrf
-                                        <button type="submit" class="uj-btn-ghost" style="height:34px;padding:0 14px;font-size:var(--t-sm);">
-                                            <span x-text="$store.ui.lang==='en' ? 'Cancel this claim' : 'Batalkan tuntutan ini'">Cancel this claim</span>
-                                        </button>
-                                    </form>
-                                @endif
-                            </div></div>
-                        </div>
-                    </div>
-                @empty
-                    <div class="uj-lv-empty">
-                        <b x-text="$store.ui.lang==='en' ? 'No claims yet' : 'Belum ada tuntutan'">No claims yet</b>
-                        <span x-text="$store.ui.lang==='en'
-                            ? 'Use the Claim back tab to submit your first one. It will appear here with the name of whoever is holding it.'
-                            : 'Guna tab Tuntut balik untuk menghantar yang pertama. Ia akan muncul di sini dengan nama sesiapa yang memegangnya.'"></span>
-                    </div>
-                @endforelse
             </div>
         </div>
     </div>
@@ -355,6 +423,8 @@
                     'currency' => $c->currency,
                     'date' => $c->date?->toDateString(),
                     'changed' => optional($c->updated_at)->toIso8601String(),
+                    'payroll' => $monthOf($c)?->format('M Y'),
+                    'inRun' => $runOf($c) !== null,
                     'form' => $c->employee ? route('claims.form', ['employee' => $c->employee, 'month' => $c->date?->format('Y-m')]) : null,
                 ])->values()),
                 q: '', fstatus: 'all', ftype: 'all', month: @js($claimsMonth),
@@ -471,9 +541,9 @@
                     <div style="width:78px;" x-text="$store.ui.lang==='en' ? 'Date' : 'Tarikh'">Date</div>
                     <div style="flex:1;min-width:0;" x-text="$store.ui.lang==='en' ? 'Employee' : 'Pekerja'">Employee</div>
                     <div style="width:15px;flex:none;"></div>
-                    <div style="width:84px;" x-text="$store.ui.lang==='en' ? 'Type' : 'Jenis'">Type</div>
+                    <div class="uj-cl-all-type" style="width:84px;" x-text="$store.ui.lang==='en' ? 'Type' : 'Jenis'">Type</div>
                     <div style="width:96px;text-align:right;" x-text="$store.ui.lang==='en' ? 'Amount' : 'Jumlah'">Amount</div>
-                    <div style="width:150px;" x-text="$store.ui.lang==='en' ? 'Where it is' : 'Di mana'">Where it is</div>
+                    <div class="uj-cl-all-st" style="width:180px;" x-text="$store.ui.lang==='en' ? 'Where it is' : 'Di mana'">Where it is</div>
                 </div>
                 <template x-for="(r, i) in list" :key="i">
                     <div style="display:flex;align-items:center;gap:14px;padding:11px 20px;border-bottom:1px solid var(--hairline-soft);"
@@ -486,13 +556,14 @@
                            :aria-label="$store.ui.lang==='en' ? 'Claim form for this month' : 'Borang tuntutan bulan ini'">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
                         </a>
-                        <div style="width:84px;font-size:12px;color:var(--muted);" x-text="cap(r.type)"></div>
+                        <div class="uj-cl-all-type" style="width:84px;font-size:12px;color:var(--muted);" x-text="cap(r.type)"></div>
                         <div style="width:96px;text-align:right;font-size:13px;font-weight:600;color:var(--ink);font-family:var(--font-mono);" x-text="r.currency + ' ' + r.amount.toFixed(2)"></div>
-                        <div style="width:150px;font-size:11.5px;line-height:1.35;display:flex;flex-direction:column;">
+                        <div class="uj-cl-all-st" style="width:180px;font-size:11.5px;line-height:1.35;display:flex;flex-direction:column;">
                             <template x-if="r.status === 'submitted'"><span><span style="font-weight:500;" :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--ink)'" x-text="$store.ui.lang==='en' ? 'With manager' : 'Dengan pengurus'"></span><span :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--muted)'" x-text="($store.ui.lang==='en' ? ' · to verify · ' : ' · sahkan · ') + daysAgo(r.changed) + ($store.ui.lang==='en' ? 'd' : 'h') + (isStuck(r) ? ' ⚠' : '')"></span></span></template>
                             <template x-if="r.status === 'verified'"><span><span style="font-weight:500;" :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--ink)'" x-text="$store.ui.lang==='en' ? 'With management' : 'Dengan pengurusan'"></span><span :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--muted)'" x-text="($store.ui.lang==='en' ? ' · to approve · ' : ' · lulus · ') + daysAgo(r.changed) + ($store.ui.lang==='en' ? 'd' : 'h') + (isStuck(r) ? ' ⚠' : '')"></span></span></template>
-                            <template x-if="r.status === 'approved'"><span><span style="font-weight:500;color:var(--success-ink,#14614a);" x-text="$store.ui.lang==='en' ? 'Approved' : 'Diluluskan'"></span>@if($payrollAllowed)<span style="color:var(--muted);" x-text="$store.ui.lang==='en' ? ' · pays next run' : ' · gaji berikutnya'"></span>@endif</span></template>
-                            <template x-if="r.status === 'paid'"><span style="color:var(--muted);" x-text="$store.ui.lang==='en' ? 'Paid' : 'Dibayar'"></span></template>
+                            <template x-if="r.status === 'approved' && !r.inRun"><span><span style="font-weight:500;color:var(--success-ink,#14614a);" x-text="$store.ui.lang==='en' ? 'Approved' : 'Diluluskan'"></span>@if($payrollAllowed)<span style="color:var(--muted);" x-text="r.payroll ? ($store.ui.lang==='en' ? ' · ' + r.payroll + ' payroll' : ' · gaji ' + r.payroll) : ($store.ui.lang==='en' ? ' · pays next run' : ' · gaji berikutnya')"></span>@endif</span></template>
+                            <template x-if="r.status === 'approved' && r.inRun"><span><span style="font-weight:500;color:#1b4a72;" x-text="$store.ui.lang==='en' ? 'In payroll' : 'Dalam gaji'"></span><span style="color:var(--muted);" x-text="' · ' + r.payroll"></span></span></template>
+                            <template x-if="r.status === 'paid'"><span style="color:var(--muted);" x-text="($store.ui.lang==='en' ? 'Paid' : 'Dibayar') + (r.payroll ? ' · ' + r.payroll : '')"></span></template>
 <template x-if="r.status === 'cancelled'"><span style="color:var(--muted);" x-text="$store.ui.lang==='en' ? 'Cancelled' : 'Dibatalkan'"></span></template>
                                                         <template x-if="r.status === 'rejected'"><span style="color:var(--error,#cf2d56);font-weight:500;" x-text="$store.ui.lang==='en' ? 'Rejected' : 'Ditolak'"></span></template>
                         </div>

@@ -180,4 +180,43 @@ class ClaimStatusTimelineTest extends TestCase
             ->assertDontSee('data-claim-timeline="'.$claim->id.'"', false)
             ->assertDontSee('Client lunch Putrajaya');
     }
+
+    // ── The page: cut-off banner and the in-payroll state ────────
+
+    public function test_the_claim_form_says_which_payroll_a_new_claim_enters_around_the_cut_off(): void
+    {
+        $this->at('2026-12-25 23:59:00');
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee('data-claim-cutoff', false)
+            ->assertSee('goes into the <b>December 2026 payroll</b>', false)
+            ->assertSee('Cut-off for it: 25 Dec 2026, 11:59pm.');
+
+        $this->at('2026-12-26 00:00:00');
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee('goes into the <b>January 2027 payroll</b>', false)
+            ->assertSee('Cut-off for it: 25 Jan 2027, 11:59pm.');
+    }
+
+    public function test_the_claim_form_says_when_hr_already_ran_this_months_payroll(): void
+    {
+        $this->at('2026-12-20 10:00:00');
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee('HR has already run the December 2026 payroll')
+            ->assertSee('goes into the <b>January 2027 payroll</b>', false);
+    }
+
+    public function test_a_claim_in_a_draft_run_reads_in_payroll_and_offers_no_cancel(): void
+    {
+        $claim = $this->approvedClaim();
+        $this->as($this->staff)->get('/app/claims')->assertOk()->assertSee(route('claims.cancel', $claim), false);
+
+        $this->at('2026-12-26 10:00:00');
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee('In payroll')
+            ->assertDontSee(route('claims.cancel', $claim), false);
+    }
 }

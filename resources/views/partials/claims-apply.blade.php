@@ -8,7 +8,7 @@
      Field names (type, amount, title, date, reason, receipt) are unchanged, so
      ClaimController@store is untouched.
 
-     Params: $typeMeta, $medicalCap, $medicalRemaining, $approvalChain. --}}
+     Params: $typeMeta, $medicalCap, $medicalRemaining, $approvalChain, $claimCutoff (null when payroll is off). --}}
 @php
     // Per-type facts the form reasons about client-side. Every type needs a
     // receipt now, so only `capped` (medical, which spends the cap) varies.
@@ -89,6 +89,29 @@
 
     @if ($errors->any())
         <div class="uj-lv-note" data-tone="bad" style="margin:0 0 14px;">{{ $errors->first() }}</div>
+    @endif
+
+    {{-- Claims cut-off: which payroll this claim enters, before it is sent. --}}
+    @if ($claimCutoff ?? null)
+        @php
+            $cut = $claimCutoff;
+            $target = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $cut['period']);
+            $dueMonth = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $cut['deadlinePeriod']);
+            $alreadyRun = $cut['period'] !== $cut['deadlinePeriod'];
+            $dayEn = \Illuminate\Support\Carbon::create(2000, 1, $cut['day'])->format('jS');
+            $cutEn = 'Claims close on the '.$dayEn.' of each month at 11:59pm. '
+                .($alreadyRun ? 'HR has already run the '.$dueMonth->format('F Y').' payroll, so a' : 'A')
+                .' claim submitted now goes into the <b>'.$target->format('F Y').' payroll</b> once it is approved.'
+                .($alreadyRun ? '' : ' Cut-off for it: '.$cut['deadline']->format('j M Y').', 11:59pm.');
+            $cutMs = 'Tuntutan ditutup pada '.$cut['day'].'hb setiap bulan, jam 11:59 malam. '
+                .($alreadyRun ? 'HR sudah menjalankan gaji '.$dueMonth->locale('ms')->translatedFormat('F Y').', jadi t' : 'T')
+                .'untutan yang dihantar sekarang masuk <b>gaji '.$target->locale('ms')->translatedFormat('F Y').'</b> selepas diluluskan.'
+                .($alreadyRun ? '' : ' Tarikh tutup: '.$cut['deadline']->locale('ms')->translatedFormat('j M Y').', 11:59 malam.');
+        @endphp
+        <div class="uj-lv-note" data-tone="info" data-claim-cutoff style="margin:0 0 14px;display:flex;gap:10px;align-items:flex-start;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px;" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            <span x-html="$store.ui.lang==='en' ? @js($cutEn) : @js($cutMs)">{!! $cutEn !!}</span>
+        </div>
     @endif
 
     <div class="uj-lv-steps">

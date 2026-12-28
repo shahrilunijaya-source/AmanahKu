@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\FeatureManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -347,16 +348,19 @@ class ClaimApprovalRoutingTest extends TestCase
             ->assertDontSee('All claims');
     }
 
-    public function test_approved_claim_shows_payroll_suffix_when_payroll_is_on(): void
+    public function test_approved_claim_shows_its_payroll_month_when_payroll_is_on(): void
     {
+        $this->travelTo(Carbon::parse('2026-06-20 10:00:00', 'Asia/Kuala_Lumpur'));
         app(FeatureManager::class)->setTenant($this->tenant, 'module.payroll', true);
         $employee = $this->member('employee', 'Payee');
         $this->claim($employee, 'approved');
 
         $this->actingAsEmployee($employee)->get('/app/claims')->assertOk()
             ->assertViewHas('payrollAllowed', true)
-            ->assertSee('Approved · pays next run')
-            ->assertSee('paid in the next payroll run');
+            ->assertSee('Jun 2026 payroll')
+            ->assertSee('Approved. Goes into the June 2026 payroll.')
+            ->assertSee('paid in that month')
+            ->assertSee('data-claim-cutoff', false);
     }
 
     public function test_approved_claim_hides_payroll_suffix_when_payroll_is_off(): void
@@ -369,7 +373,8 @@ class ClaimApprovalRoutingTest extends TestCase
             ->assertViewHas('payrollAllowed', false)
             ->assertSee('Approved')
             ->assertDontSee('pays next run')
-            ->assertDontSee('payroll run');
+            ->assertDontSee('payroll run')
+            ->assertDontSee('data-claim-cutoff', false);
     }
 
     public function test_manager_claims_screen_has_the_approvals_queue_but_no_company_ledger(): void
