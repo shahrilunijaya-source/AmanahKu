@@ -191,19 +191,20 @@ final class ClaimLedger
             $sinceLocal = $since ? CarbonImmutable::instance($since)->setTimezone($tz) : null;
             $paidOn = $stage === 'paid' ? ($run->payment_date ?? $c->paid_at?->copy()->setTimezone($tz)) : null;
             $stateText = $pay ? ClaimPayroll::stateText($pay) : null;
-            $leaves = $c->employee?->last_working_day;
             $dueMonth = $pay && $pay['late'] ? CarbonImmutable::createFromFormat('!Y-m', $pay['due']) : null;
-            // Why a claim's payroll is not the one its submission date gives: a leaver's last
-            // payroll takes all their claims, or its own month was run before it was approved.
+            $leaves = $pay && $pay['leaverDay'] !== null ? CarbonImmutable::createFromFormat('!Y-m-d', $pay['leaverDay'], $tz) : null;
+            // Why a claim's payroll is not the one its submission date gives: its own month was
+            // run before it was approved, or the leaver rule (ClaimPayroll::forClaims) gave it
+            // the month of the last working day, and that last payroll takes it.
             $payNote = match (true) {
                 $pay === null || $stateText !== null || $stage === 'paid' => null,
-                $leaves !== null && $leaves->format('Y-m') === $pay['period'] => [
-                    ($leaves->isPast() ? 'Left ' : 'Leaving ').$leaves->format('j M Y').': paid in the last payroll',
-                    'Berhenti '.$leaves->locale('ms')->translatedFormat('j M Y').': dibayar dalam gaji terakhir',
-                ],
                 $dueMonth !== null => [
                     'Moved from '.$dueMonth->format('M Y').': that payroll was made before approval',
                     'Dipindah dari '.$dueMonth->locale('ms')->translatedFormat('M Y').': gaji itu dibuat sebelum kelulusan',
+                ],
+                $leaves !== null && $pay['period'] === $pay['due'] => [
+                    ($leaves->lt($now->copy()->setTimezone($tz)->startOfDay()) ? 'Left ' : 'Leaving ').$leaves->format('j M Y').': paid in the last payroll',
+                    'Berhenti '.$leaves->locale('ms')->translatedFormat('j M Y').': dibayar dalam gaji terakhir',
                 ],
                 default => null,
             };

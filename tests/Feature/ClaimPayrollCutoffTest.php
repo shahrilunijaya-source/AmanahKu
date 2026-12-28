@@ -275,7 +275,7 @@ class ClaimPayrollCutoffTest extends TestCase
         $this->assertArrayNotHasKey($cancelled->id, $map);
         $this->travelTo(Carbon::parse('2026-12-10 10:00:00', 'Asia/Kuala_Lumpur'));
         $map = ClaimPayroll::forClaims(collect([$rejected, $cancelled, $pending]));
-        $this->assertSame(['period' => '2026-12', 'due' => '2026-12', 'late' => false, 'state' => 'waiting', 'run' => null], $map[$pending->id]);
+        $this->assertSame(['period' => '2026-12', 'due' => '2026-12', 'late' => false, 'state' => 'waiting', 'run' => null, 'leaverDay' => null], $map[$pending->id]);
     }
 
     // ── Never a month already behind us ──────────────────────────
@@ -475,7 +475,7 @@ class ClaimPayrollCutoffTest extends TestCase
         // So the status says so plainly, instead of promising January.
         $map = ClaimPayroll::forClaims(collect([$late->fresh()]));
         $this->assertSame(ClaimPayroll::STATE_OUTSIDE, $map[$late->id]['state']);
-        $this->assertSame(['Not in any payroll: HR to pay separately', 'Tiada dalam mana-mana gaji: HR perlu bayar berasingan'], ClaimPayroll::stateText($map[$late->id]));
+        $this->assertSame(['Not in any payroll: HR to check', 'Tiada dalam mana-mana gaji: HR perlu semak'], ClaimPayroll::stateText($map[$late->id]));
         $this->assertSame([$late->id], ClaimPayroll::outsidePayroll($map));
     }
 
@@ -554,9 +554,9 @@ class ClaimPayrollCutoffTest extends TestCase
 
         $this->actingAs($leaverUser)->withSession(['current_tenant' => $this->tenant->id])->get('/app/claims')->assertOk()
             ->assertSee('data-pay-state="outside"', false)
-            ->assertSee("'Not in any payroll: HR to pay separately' : 'Tiada dalam mana-mana gaji: HR perlu bayar berasingan'", false)
-            ->assertSee('Approved. Not in any payroll: HR to pay separately.')
-            ->assertSee('Diluluskan. Tiada dalam mana-mana gaji: HR perlu bayar berasingan.')
+            ->assertSee("'Not in any payroll: HR to check' : 'Tiada dalam mana-mana gaji: HR perlu semak'", false)
+            ->assertSee('Approved. Not in any payroll: HR to check.')
+            ->assertSee('Diluluskan. Tiada dalam mana-mana gaji: HR perlu semak.')
             ->assertDontSee('Goes into the January 2027 payroll');
     }
 

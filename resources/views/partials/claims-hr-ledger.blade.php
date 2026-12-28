@@ -123,7 +123,7 @@
         @php $u = $sum['unpaid']; @endphp
         <div class="uj-ch-alert" role="status" data-unpaid-alert>
             <i></i>
-            <span>{{ $tx(($u['count'] === 1 ? '1 claim from someone who left is' : $u['count'].' claims from staff who left are').' not in any payroll ('.$rm($u['amount']).'). HR has to pay or redo it.', $u['count'].' tuntutan daripada staf yang telah berhenti tiada dalam mana-mana gaji ('.$rm($u['amount']).'). HR perlu bayar atau buat semula.') }}</span>
+            <span>{{ $tx(($u['count'] === 1 ? '1 claim from someone who has left is' : $u['count'].' claims from people who have left are').' not in any payroll ('.$rm($u['amount']).'). HR to check.', $u['count'].' tuntutan daripada staf yang telah berhenti tiada dalam mana-mana gaji ('.$rm($u['amount']).'). HR perlu semak.') }}</span>
             @if ($f['status'] !== 'unpaid')
                 <a href="{{ $lurl(['pm' => 'all', 'cst' => 'unpaid', 'ctype' => null, 'cq' => null]) }}">{{ $tx('Show them', 'Tunjukkan') }}</a>
             @endif

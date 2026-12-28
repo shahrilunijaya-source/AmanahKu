@@ -116,9 +116,11 @@ final class ClaimPayroll
      * run takes them all, as a final pay run does, since there is no next run for them. If
      * that last payroll already holds their payslip without the claim, `state` says whether
      * it can still be redone (rebuild) or not (outside); stateText() words every state.
+     * `leaverDay` is the last working day (Y-m-d) only when it gave `due` an earlier month
+     * than the submission date does, else null.
      *
      * @param  Collection<int, Claim>  $claims
-     * @return array<int, array{period: string, due: string, late: bool, state: string, run: PayrollRun|null}>
+     * @return array<int, array{period: string, due: string, late: bool, state: string, run: PayrollRun|null, leaverDay: string|null}>
      */
     public static function forClaims(Collection $claims): array
     {
@@ -147,7 +149,8 @@ final class ClaimPayroll
             $earliest,
             CarbonImmutable::createFromFormat('!Y-m', max(array_keys($taken)))->addMonthNoOverflow()->format('Y-m'),
         );
-        $leaverMonth = self::leaverMonths($claims->pluck('employee_id')->unique()->values()->all());
+        $leaverDay = self::leaverDays($claims->pluck('employee_id')->unique()->values()->all());
+        $leaverMonth = array_map(fn (string $day) => substr($day, 0, 7), $leaverDay);
         // Leavers no monthly run includes any more: their last payroll decides.
         $gone = array_diff(array_keys($leaverMonth), self::stillOnMonthlyPayroll(array_keys($leaverMonth)));
         $lastPayroll = self::lastPayrolls($gone);
@@ -155,8 +158,11 @@ final class ClaimPayroll
         foreach ($claims as $claim) {
             $run = $runByClaim[$claim->id] ?? null;
             $due = self::periodFor($claim->created_at ?? $claim->date, $cutoffDay);
+            // Set only when the leaver rule gave an earlier month than the submission date does.
+            $byLeaving = null;
             if (isset($leaverMonth[$claim->employee_id]) && $leaverMonth[$claim->employee_id] < $due) {
                 $due = $leaverMonth[$claim->employee_id];
+                $byLeaving = $leaverDay[$claim->employee_id];
             }
             $period = $run?->period;
             $state = $run === null ? self::STATE_WAITING : ($claim->status === 'paid' ? self::STATE_PAID : self::STATE_IN_PAYROLL);
@@ -187,7 +193,7 @@ final class ClaimPayroll
             $dueRunAt = $taken[$due] ?? null;
             $late = $period > $due && array_key_exists($due, $taken)
                 && ($claim->approved_at === null || $dueRunAt === null || $claim->approved_at->gte($dueRunAt));
-            $out[$claim->id] = ['period' => $period, 'due' => $due, 'late' => $late, 'state' => $state, 'run' => $run];
+            $out[$claim->id] = ['period' => $period, 'due' => $due, 'late' => $late, 'state' => $state, 'run' => $run, 'leaverDay' => $byLeaving];
         }
 
         return $out;
@@ -205,7 +211,10 @@ final class ClaimPayroll
         $month = CarbonImmutable::createFromFormat('!Y-m', $entry['period']);
 
         return match ($entry['state']) {
-            self::STATE_OUTSIDE => ['Not in any payroll: HR to pay separately', 'Tiada dalam mana-mana gaji: HR perlu bayar berasingan'],
+            // Neutral on purpose: a later run may still take the claim (a paid run deleted and
+            // created again, a final run after the last day moves), and HR has no way to mark a
+            // claim paid by hand, so paying it separately could pay it twice.
+            self::STATE_OUTSIDE => ['Not in any payroll: HR to check', 'Tiada dalam mana-mana gaji: HR perlu semak'],
             self::STATE_REBUILD => [
                 'Needs the '.$month->format('F Y').' payroll redone: HR to delete it and create it again',
                 'Gaji '.$month->locale('ms')->translatedFormat('F Y').' perlu dibuat semula: HR perlu padam dan cipta semula',
@@ -215,7 +224,8 @@ final class ClaimPayroll
     }
 
     /**
-     * Claim ids in $map that no payroll will pay (STATE_OUTSIDE), for a count on the HR view.
+     * Claim ids in $map that no payroll holds or will take as things stand (STATE_OUTSIDE),
+     * for a count on the HR view.
      *
      * @param  array<int, array{state: string}>  $map  forClaims() output
      * @return list<int>
@@ -288,27 +298,39 @@ final class ClaimPayroll
     }
 
     /**
-     * The month (Y-m) of each leaver's last working day, for claims: the employee record's
-     * own, else the latest open or completed offboarding case's, in any month. The one
-     * source for both the status line and which claims a monthly run takes, so the two
-     * always agree. (Salary proration reads only cases inside the run month; that is apart.)
+     * The month (Y-m) of each leaver's last working day, for claims: the month of
+     * leaverDays(). The one source for both the status line and which claims a monthly run
+     * takes, so the two always agree. (Salary proration reads only cases inside the run
+     * month; that is apart.)
      *
      * @param  list<int>  $employeeIds
      * @return array<int, string>
      */
     public static function leaverMonths(array $employeeIds): array
     {
-        $months = Employee::whereIn('id', $employeeIds)->whereNotNull('last_working_day')->get(['id', 'last_working_day'])
-            ->mapWithKeys(fn (Employee $e) => [$e->id => $e->last_working_day->format('Y-m')])->all();
-        OffboardingCase::whereIn('employee_id', array_diff($employeeIds, array_keys($months)))
+        return array_map(fn (string $day) => substr($day, 0, 7), self::leaverDays($employeeIds));
+    }
+
+    /**
+     * Each leaver's last working day (Y-m-d): the employee record's own, else the latest
+     * open or completed offboarding case's, in any month.
+     *
+     * @param  list<int>  $employeeIds
+     * @return array<int, string>
+     */
+    public static function leaverDays(array $employeeIds): array
+    {
+        $days = Employee::whereIn('id', $employeeIds)->whereNotNull('last_working_day')->get(['id', 'last_working_day'])
+            ->mapWithKeys(fn (Employee $e) => [$e->id => $e->last_working_day->format('Y-m-d')])->all();
+        OffboardingCase::whereIn('employee_id', array_diff($employeeIds, array_keys($days)))
             ->whereIn('status', ['in_progress', 'completed'])->whereNotNull('last_day')
-            // The raw Y-m-d column (toBase keeps the tenant scope): only its month is needed.
+            // The raw Y-m-d column (toBase keeps the tenant scope), latest case last.
             ->orderBy('last_day')->toBase()->get(['employee_id', 'last_day'])
-            ->each(function (object $case) use (&$months) {
-                $months[(int) $case->employee_id] = substr((string) $case->last_day, 0, 7);
+            ->each(function (object $case) use (&$days) {
+                $days[(int) $case->employee_id] = substr((string) $case->last_day, 0, 10);
             });
 
-        return $months;
+        return $days;
     }
 
     /** @return array<string, CarbonInterface|null> when each period's monthly run was created, keyed by period */

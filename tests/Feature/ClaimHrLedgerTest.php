@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Models\Claim;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\OffboardingCase;
 use App\Models\PayrollRun;
 use App\Models\SalaryStructure;
 use App\Models\Tenant;
@@ -321,7 +322,7 @@ class ClaimHrLedgerTest extends TestCase
         // Never counted in a payroll's total, whichever month it names.
         $this->assertSame(25.0, $ledger['summary']['this']['amount'] + $ledger['summary']['next']['amount']);
         $page->assertSee('data-unpaid-alert', false)
-            ->assertSee('1 claim from someone who left is not in any payroll (RM 80.00). HR has to pay or redo it.')
+            ->assertSee('1 claim from someone who has left is not in any payroll (RM 80.00). HR to check.')
             ->assertSee('cst=unpaid', false);
 
         $only = $this->ledger('&pm=all&cst=unpaid');
@@ -359,6 +360,47 @@ class ClaimHrLedgerTest extends TestCase
         $this->assertSame(['Leaving 31 Dec 2026: paid in the last payroll', 'Berhenti 31 Dis 2026: dibayar dalam gaji terakhir'], $meta[$leaver->id]['payNote']);
         $this->assertNull($meta[$other->id]['payNote']);
         $page->assertSee('Leaving 31 Dec 2026: paid in the last payroll');
+    }
+
+    public function test_the_leaver_line_shows_only_when_leaving_gave_the_month(): void
+    {
+        $this->at('2026-12-28 10:00:00');
+        // Siti is known to be leaving only from her offboarding case; the cut-off gives her
+        // 27 Dec claim January, her last day gives it December.
+        $siti = $this->member('employee', 'Siti Offboarding', $this->manager->id);
+        OffboardingCase::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $siti->id, 'reason' => 'resignation',
+            'last_day' => '2026-12-31', 'status' => 'in_progress']);
+        $sitiClaim = $this->claim($siti, 'submitted', 30, '2026-12-27 09:00:00', ['title' => 'Siti lunch']);
+        // Farah leaves on the 31st too, but her 5 Dec claim is December's by its own date.
+        $farah = $this->member('employee', 'Farah Leaver', $this->manager->id);
+        $farah->forceFill(['last_working_day' => '2026-12-31'])->save();
+        $farahClaim = $this->claim($farah, 'submitted', 20, '2026-12-05 09:00:00', ['title' => 'Farah parking']);
+
+        $page = $this->ledger('&pm=all');
+        $meta = $page->viewData('claimLedger')['meta'];
+        $this->assertSame(['2026-12', '2026-12'], [$meta[$sitiClaim->id]['month'], $meta[$farahClaim->id]['month']]);
+        $this->assertSame(['Leaving 31 Dec 2026: paid in the last payroll', 'Berhenti 31 Dis 2026: dibayar dalam gaji terakhir'], $meta[$sitiClaim->id]['payNote']);
+        $this->assertNull($meta[$farahClaim->id]['payNote']);
+        $page->assertSee('Leaving 31 Dec 2026: paid in the last payroll');
+    }
+
+    public function test_a_leaver_whose_claim_missed_a_payroll_already_made_reads_moved_from(): void
+    {
+        // Lim leaves on 15 Jan. December is run while his 22 Dec claim still waits.
+        $lim = $this->member('employee', 'Lim Leaver', $this->manager->id);
+        $lim->forceFill(['last_working_day' => '2027-01-15'])->save();
+        $this->at('2026-12-23 10:00:00');
+        $moved = $this->claim($lim, 'verified', 40, '2026-12-22 09:00:00', ['title' => 'Lim taxi', 'verified_at' => '2026-12-22 15:00:00']);
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        $this->at('2026-12-28 10:00:00');
+        $january = $this->claim($lim, 'submitted', 25, '2026-12-27 09:00:00', ['title' => 'Lim parking']);
+
+        $page = $this->ledger('&pm=all');
+        $meta = $page->viewData('claimLedger')['meta'];
+        $this->assertSame(['2027-01', '2027-01'], [$meta[$moved->id]['month'], $meta[$january->id]['month']]);
+        $this->assertSame(['Moved from Dec 2026: that payroll was made before approval', 'Dipindah dari Dis 2026: gaji itu dibuat sebelum kelulusan'], $meta[$moved->id]['payNote']);
+        $this->assertNull($meta[$january->id]['payNote']);
+        $page->assertSee('Moved from Dec 2026: that payroll was made before approval')->assertDontSee('Leaving 15 Jan 2027');
     }
 
     public function test_every_card_equals_its_own_list_and_csv_with_every_state_present(): void
