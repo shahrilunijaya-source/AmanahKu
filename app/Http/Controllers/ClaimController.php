@@ -287,9 +287,17 @@ class ClaimController extends Controller
         $cell = fn ($v) => is_string($v) && preg_match('/^[=+\-@\t\r]/', $v) === 1 ? "'".$v : $v;
 
         $pm = $ledger['filters']['pm'];
+        // Say what the total really adds up, which follows ClaimLedger's totals: one payroll
+        // month leaves out claims no payroll takes; all months adds them in.
+        $totalNote = match (true) {
+            in_array($ledger['filters']['status'], ['rejected', 'cancelled'], true) => $ms ? 'tuntutan ditolak dan dibatalkan tidak dijumlahkan' : 'rejected and cancelled claims are not added up',
+            $pm === 'all' => $ms ? 'semua bulan; tidak termasuk yang ditolak dan dibatalkan' : 'all months; excludes rejected and cancelled',
+            default => $ms ? 'gaji '.$monthName($pm).'; tidak termasuk yang ditolak, dibatalkan dan yang tiada dalam mana-mana gaji'
+                : 'the '.$monthName($pm).' payroll; excludes rejected, cancelled and claims not in any payroll',
+        };
         AuditLog::record('Exported company claims', ($pm === 'all' ? 'All months' : $pm).' · '.$ledger['list']->count().' claims');
 
-        return response()->streamDownload(function () use ($ledger, $l, $monthName, $day, $cell, $ms) {
+        return response()->streamDownload(function () use ($ledger, $l, $monthName, $day, $cell, $ms, $totalNote) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF"); // UTF-8 mark, so Excel reads Malay names right.
             fputcsv($out, $ms
@@ -316,7 +324,7 @@ class ClaimController extends Controller
                     $day($m['paidOn']),
                 ]), escape: '');
             }
-            fputcsv($out, [$ms ? 'JUMLAH' : 'TOTAL', '', '', '', '', '', '', number_format($ledger['totals']['amount'], 2, '.', ''), '', '', $ms ? 'tidak termasuk yang ditolak, dibatalkan atau tiada dalam gaji' : 'excludes rejected, cancelled and not in any payroll', ''], escape: '');
+            fputcsv($out, [$ms ? 'JUMLAH' : 'TOTAL', '', '', '', '', '', '', number_format($ledger['totals']['amount'], 2, '.', ''), '', '', $totalNote, ''], escape: '');
             fclose($out);
         }, 'company-claims-'.$pm.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
