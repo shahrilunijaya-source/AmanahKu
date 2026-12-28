@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -32,6 +33,12 @@ return new class extends Migration
 
     public function down(): void
     {
+        // Same refusal as 2026_12_28_190653's down(), checked here first: a rollback that
+        // reaches that migration must stop before this one has changed anything.
+        if (DB::table('leave_balances')->whereNotNull('year')->where('year', '!=', 2026)->exists()) {
+            throw new RuntimeException('leave_balances holds years other than 2026; restore the pre-migration dump instead of rolling back.');
+        }
+
         Schema::table('leave_balances', function (Blueprint $table) {
             $table->dropColumn('opted_out');
         });

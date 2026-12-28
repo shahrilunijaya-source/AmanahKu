@@ -550,7 +550,11 @@ class LeaveLedger
                 : null;
         }
 
-        $hasQuota = array_filter($rows) !== [] || ($type?->deducts_from_leave_type_id !== null);
+        // An unticked (opted-out) row still means the type has a balance for this person,
+        // one of zero: its days are refused or unpaid, never free.
+        $hasQuota = array_filter($rows) !== [] || ($type?->deducts_from_leave_type_id !== null)
+            || ($balanceType && ! $balanceType->is_hr_granted_only
+                && LeaveBalance::where('employee_id', $request->employee_id)->where('leave_type_id', $balanceType->id)->where('opted_out', true)->exists());
         if (! $hasQuota) {
             $byYear = [];
             foreach ($fractions as $date => $fraction) {

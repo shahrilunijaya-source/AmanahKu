@@ -128,4 +128,41 @@ class UnijayaLeaveRulesMigrationTest extends TestCase
         $this->assertTrue(Schema::hasColumn('leave_balances', 'year'));
         $this->assertSame([['years' => 0, 'days' => 15], ['years' => 5, 'days' => 18]], $annual->fresh()->service_tiers);
     }
+
+    public function test_every_leave_migration_refuses_to_roll_back_over_later_years_before_changing_anything(): void
+    {
+        $unijaya = Tenant::create(['slug' => 'unijaya-resources-sdn-bhd', 'name' => 'Unijaya Resources Sdn Bhd', 'initials' => 'UR']);
+        $types = $this->typesFor($unijaya);
+        $this->migration()->up();
+        app(CurrentTenant::class)->set($unijaya);
+        $employee = Employee::create(['name' => 'Aina', 'status' => 'active', 'workload' => 'green']);
+        LeaveBalance::create(['employee_id' => $employee->id, 'leave_type_id' => $types['Annual Leave']->id, 'year' => 2027, 'balance' => 15, 'opted_out' => false]);
+        app(CurrentTenant::class)->set(null);
+        $annualBefore = $types['Annual Leave']->fresh()->only(['service_tiers', 'max_carry_forward']);
+        $logsBefore = AuditLog::withoutGlobalScopes()->count();
+
+        // migrate:rollback --step=3 runs them newest first; the first one must already refuse.
+        foreach ([
+            '2026_12_28_200614_add_split_links_charges_and_opt_out_to_leave_tables.php',
+            '2026_12_28_190700_set_unijaya_leave_rules.php',
+            '2026_12_28_190653_add_year_to_leave_balances_and_service_tiers_to_leave_types.php',
+        ] as $file) {
+            try {
+                (require database_path('migrations/'.$file))->down();
+                $this->fail($file.' rolled back over a 2027 balance.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('years other than 2026', $e->getMessage(), $file);
+            }
+        }
+
+        foreach (['charged', 'part_of_id'] as $column) {
+            $this->assertTrue(Schema::hasColumn('leave_requests', $column), $column);
+        }
+        foreach (['opted_out', 'year', 'carried_forward'] as $column) {
+            $this->assertTrue(Schema::hasColumn('leave_balances', $column), $column);
+        }
+        $this->assertSame($annualBefore, $types['Annual Leave']->fresh()->only(['service_tiers', 'max_carry_forward']));
+        $this->assertSame($logsBefore, AuditLog::withoutGlobalScopes()->count(), 'No revert was written.');
+        $this->assertSame(1, LeaveBalance::withoutGlobalScopes()->where('year', 2027)->count());
+    }
 }

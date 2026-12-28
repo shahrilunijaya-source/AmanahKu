@@ -63,6 +63,12 @@ return new class extends Migration
 
     public function down(): void
     {
+        // Same refusal as 2026_12_28_190653's down(), checked here first: a rollback that
+        // reaches that migration must stop before this one has changed anything.
+        if (DB::table('leave_balances')->whereNotNull('year')->where('year', '!=', 2026)->exists()) {
+            throw new RuntimeException('leave_balances holds years other than 2026; restore the pre-migration dump instead of rolling back.');
+        }
+
         $tenantId = DB::table('tenants')->where('slug', self::SLUG)->value('id');
         if ($tenantId === null) {
             return;

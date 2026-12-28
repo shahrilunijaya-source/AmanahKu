@@ -476,4 +476,20 @@ class LeaveLedgerCorrectionsTest extends TestCase
         $this->assertSame('approved', $leave->fresh()->status);
         $this->assertSame(0.0, $this->balance($staff, 2026));
     }
+
+    public function test_an_unticked_type_with_no_yearly_figure_is_neither_applied_for_nor_approved_free(): void
+    {
+        [$manager, $director, $staff] = $this->people();
+        // Accrues monthly, no yearly entitlement or tiers: only the row says it applies.
+        $study = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Study', 'entitlement' => 0, 'monthly_accrual_days' => 1]);
+        $row = LeaveBalance::create(['employee_id' => $staff->id, 'leave_type_id' => $study->id, 'year' => 2026, 'balance' => 5]);
+        $filedBefore = $this->leave($staff, $study, '2026-12-14', '2026-12-15', 2, 'verified', ['verified_by_id' => $manager->id]);
+        $row->update(['opted_out' => true]);
+
+        $this->apply($staff, $study, '2026-12-21', '2026-12-22')->assertSessionHasErrors(['leave_type_id' => 'Study leave does not apply to you. Ask HR if you think it should.']);
+
+        $this->as($director)->post("/app/leave/{$filedBefore->id}/approve")->assertRedirect();
+        $this->assertSame('Unpaid', $filedBefore->fresh()->leaveType->name, 'An unticked row pays for nothing.');
+        $this->assertSame(5.0, (float) $row->fresh()->balance);
+    }
 }

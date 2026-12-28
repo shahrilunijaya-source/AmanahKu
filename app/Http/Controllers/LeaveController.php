@@ -85,7 +85,8 @@ class LeaveController extends Controller
         // granted", which is exactly the same "not yours to take" the entitlement types
         // express by the absence of a row.
         if ($type->deducts_from_leave_type_id === null && $quotaType
-            && ($quotaType->entitlement > 0 || $quotaType->serviceTiers() !== [] || $quotaType->is_hr_granted_only)
+            && ($quotaType->entitlement > 0 || $quotaType->serviceTiers() !== [] || $quotaType->is_hr_granted_only
+                || $quotaType->accrues() || LeaveBalance::where('employee_id', $employee->id)->where('leave_type_id', $quotaType->id)->exists())
             && ! LeaveLedger::isEligible($employee, $quotaType)) {
             return back()->withInput()->withErrors([
                 'leave_type_id' => $type->name.' leave does not apply to you. Ask HR if you think it should.',
