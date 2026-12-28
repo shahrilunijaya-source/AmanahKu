@@ -8,6 +8,7 @@ use App\Models\LeaveBalance;
 use App\Models\LeaveType;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\LeaveLedger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -127,31 +128,35 @@ class LeaveSetupTest extends TestCase
         $response->assertSee('type="hidden" name="applies['.$this->staff->id.']['.$this->annual->id.']" value="0"', false);
     }
 
-    public function test_unticking_a_type_removes_the_persons_balance(): void
+    public function test_unticking_a_type_stops_it_for_the_person(): void
     {
         LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 12]);
 
-        // An intern gets no annual leave: HR clears the tick and the row goes.
+        // An intern gets no annual leave: HR clears the tick. This year's row is kept,
+        // marked opted out, so it is never opened again from the rules (see LeaveLedger).
         $this->asHr()->post('/app/leave-setup', [
             'applies' => [$this->staff->id => [$this->annual->id => 0]],
             'balances' => [$this->staff->id => [$this->annual->id => 12]],
         ])->assertRedirect();
 
-        $this->assertDatabaseMissing('leave_balances', [
-            'employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id,
+        $this->assertDatabaseHas('leave_balances', [
+            'employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'opted_out' => true,
         ]);
+        $this->assertFalse(LeaveLedger::isEligible($this->staff, $this->annual));
+        $this->assertCount(0, $this->staff->fresh()->leaveBalances);
     }
 
-    public function test_ticking_a_type_with_no_days_still_opens_a_row(): void
+    public function test_ticking_a_type_with_no_days_opens_it_at_the_rule_amount(): void
     {
-        // The tick is the eligibility: without a row the type is never offered, so a
-        // person entitled to it but carrying nothing forward still needs one at zero.
+        // The tick is the eligibility: without a row the type is never offered. Left
+        // blank, the row opens at what the rules give the person, as the 1 January job
+        // would open it, never at zero.
         $this->asHr()->post('/app/leave-setup', [
             'applies' => [$this->staff->id => [$this->annual->id => 1]],
             'balances' => [$this->staff->id => [$this->annual->id => '']],
         ])->assertRedirect();
 
-        $this->assertEqualsWithDelta(0.0, (float) LeaveBalance::where('employee_id', $this->staff->id)
+        $this->assertEqualsWithDelta(18.0, (float) LeaveBalance::where('employee_id', $this->staff->id)
             ->where('leave_type_id', $this->annual->id)->value('balance'), 0.001);
     }
 
@@ -328,13 +333,13 @@ class LeaveSetupTest extends TestCase
         $this->asHr()->post('/app/leave-setup', ['entitlements' => [$this->staff->id => [$this->annual->id => 14]]]);
         $this->assertDatabaseMissing('leave_balances', ['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id]);
 
-        // Unticked in the same post: the row goes and the total goes with it.
+        // Unticked in the same post: the row is marked opted out and takes no total.
         LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 9]);
         $this->asHr()->post('/app/leave-setup', [
             'applies' => [$this->staff->id => [$this->annual->id => 0]],
             'entitlements' => [$this->staff->id => [$this->annual->id => 14]],
         ]);
-        $this->assertDatabaseMissing('leave_balances', ['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id]);
+        $this->assertDatabaseHas('leave_balances', ['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'opted_out' => true, 'entitlement' => null]);
     }
 
     public function test_a_negative_total_is_rejected(): void

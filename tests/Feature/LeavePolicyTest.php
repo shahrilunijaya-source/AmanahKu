@@ -9,6 +9,7 @@ use App\Models\LeaveType;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -407,6 +408,8 @@ class LeavePolicyTest extends TestCase
 
     public function test_bulk_approve_respects_segregation_of_duties(): void
     {
+        // Mid-year, so the requests a few days out fall in the same year as the balance.
+        Carbon::setTestNow('2026-06-01 09:00:00');
         $manager = $this->member('manager', 'Manager');
         $mgmt = $this->member('management', 'Director');
         $report = $this->member('employee', 'Reportee', $manager->id);

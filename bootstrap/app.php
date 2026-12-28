@@ -162,6 +162,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // misfire (AK-SEC-08). Restrict `at:` to your load-balancer CIDRs if known.
         $middleware->trustProxies(at: '*');
 
+        // The EN|BM toggle sets amanahku-lang from JavaScript, so it is never encrypted;
+        // EncryptCookies would drop it and every server message would stay English.
+        // Only this one cookie, and SetLocale accepts only the languages it knows.
+        $middleware->encryptCookies(except: ['amanahku-lang']);
+
         $middleware->alias([
             'tenant' => ResolveTenant::class,
             'company.active' => EnsureCompanyIsActive::class,

@@ -17,6 +17,7 @@ use App\Services\Payroll\PayslipPdfData;
 use App\Services\Payroll\PayslipYearToDate;
 use Dompdf\Dompdf;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -116,6 +117,45 @@ class PayrollPdfTest extends TestCase
         $this->actingAs($this->otherEmpUser)->withSession(['current_tenant' => $this->tenant->id]);
 
         return $this;
+    }
+
+    /** January's payslip shows the new year's balances even when the 1 January job did not run. */
+    public function test_a_payslip_opens_this_years_leave_balance_with_the_carry(): void
+    {
+        $annual = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Annual', 'entitlement' => 15, 'max_carry_forward' => 7]);
+        $this->emp->allLeaveBalances()->create(['leave_type_id' => $annual->id, 'year' => 2026, 'balance' => 10]);
+        $payslip = $this->payslipFor($this->emp);
+        Carbon::setTestNow('2027-01-30 09:00:00');
+
+        try {
+            $this->actingEmployee()->get(route('payroll.payslips.pdf', $payslip))->assertOk();
+
+            $row = $this->emp->allLeaveBalances()->where('year', 2027)->first();
+            $this->assertNotNull($row);
+            $this->assertSame(22.0, (float) $row->balance, '15 for 2027 plus 7 carried from the 10 left.');
+            $this->assertSame(0, $this->otherEmp->allLeaveBalances()->count(), 'Opening one payslip writes nobody else\'s rows.');
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    /** An older payslip keeps the balance of its own year, not this year's. */
+    public function test_a_payslip_shows_the_balance_of_its_own_year(): void
+    {
+        $annual = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Annual', 'entitlement' => 15, 'max_carry_forward' => 7]);
+        $this->emp->allLeaveBalances()->create(['leave_type_id' => $annual->id, 'year' => 2026, 'balance' => 4.5]);
+        $this->emp->allLeaveBalances()->create(['leave_type_id' => $annual->id, 'year' => 2027, 'balance' => 19.5, 'carried_forward' => 4.5]);
+        $payslip = $this->payslipFor($this->emp); // June 2026
+        Carbon::setTestNow('2027-02-01 09:00:00');
+
+        try {
+            $html = view('pdf.payslip', ['payslips' => collect([app(PayslipPdfData::class)->build($payslip->fresh(['lines']))])])->render();
+
+            $this->assertStringContainsString('<td>4.5</td>', $html);
+            $this->assertStringNotContainsString('<td>19.5</td>', $html);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function test_hr_downloads_a_finalized_payslip_pdf(): void

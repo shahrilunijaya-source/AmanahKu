@@ -25,8 +25,11 @@ use App\Models\WorkItem;
 use App\Services\DataScope;
 use App\Services\FeatureManager;
 use App\Services\GoogleCalendarClient;
+use App\Services\LeaveLedger;
 use App\Services\Payroll\PayrollReadiness;
 use App\Support\Calendar\CalendarSyncStatus;
+use App\Support\ClaimLedger;
+use App\Support\ClaimPayroll;
 use App\Support\Permissions;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Database\Eloquent\Builder;
@@ -466,7 +469,10 @@ trait BuildsWorkData
     private function claimsData(Request $request, ?Employee $employee): array
     {
         ['applyFor' => $applyFor, 'onBehalfStaff' => $onBehalfStaff] = $this->onBehalfData($request, $employee);
-        $myClaims = $employee?->claims()->latest('date')->get() ?? collect();
+        // Who verified, approved or declined each claim, for the status timeline.
+        $actors = ['verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name'];
+        $myClaims = $employee?->claims()->with($actors)->latest('date')->get() ?? collect();
+        $payrollAllowed = app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'payroll');
 
         // Medical allowance consumed this calendar year (all non-rejected medical claims),
         // so the form can show what's left against the annual cap. Counted for the person
@@ -496,34 +502,69 @@ trait BuildsWorkData
             // Whether an approved claim's "pays next run" payroll suffix means anything for
             // this tenant: payroll can be switched off, and the claims screen must not
             // promise a payroll run that will never happen.
-            'payrollAllowed' => app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'payroll'),
+            'payrollAllowed' => $payrollAllowed,
         ];
+        if ($payrollAllowed) {
+            // Claims cut-off: the payroll a claim submitted now goes into, shown before submitting.
+            $cutoffDay = ClaimPayroll::cutoffDay();
+            $thisMonth = ClaimPayroll::periodFor(now(), $cutoffDay);
+            $data['claimCutoff'] = [
+                'day' => $cutoffDay,
+                'period' => ClaimPayroll::periodForNewClaim(),
+                'deadline' => ClaimPayroll::deadlineFor($thisMonth, $cutoffDay)->setTimezone(ClaimPayroll::TIMEZONE),
+                'deadlinePeriod' => $thisMonth,
+            ];
+        }
 
         if ($isApprover) {
             // Every list on the Approvals tab reads the same filter bar (period, dates, search).
             $filters = $this->approvalFilters($request);
             $filter = fn (Builder $q) => $this->applyApprovalFilters($q, $filters, 'date', 'date', ['title', 'reason', 'type']);
             $data['approvalFilters'] = $filters;
-            $data['claimsToVerify'] = $filter($this->scopeToVerify(Claim::with('employee'), $request))->latest('date')->get();
-            $data['claimsToApprove'] = $filter($this->scopeToApprove(Claim::with(['employee', 'verifiedBy']), $request))->latest('date')->get();
+            $data['claimsToVerify'] = $filter($this->scopeToVerify(Claim::with(['employee', ...$actors]), $request))->latest('date')->get();
+            $data['claimsToApprove'] = $filter($this->scopeToApprove(Claim::with(['employee', ...$actors]), $request))->latest('date')->get();
             // Every settled claim from the people this viewer can act on, whoever decided it.
             // Paid counts as approved: payroll reimbursing it does not un-approve it.
-            $settled = fn (array $statuses) => $filter($this->scopeReviewable(Claim::with(['employee', 'verifiedBy']), $request))
+            $settled = fn (array $statuses) => $filter($this->scopeReviewable(Claim::with(['employee', ...$actors]), $request))
                 ->whereIn('status', $statuses)->latest('date')->get();
             $data['claimsApproved'] = $settled(['approved', 'paid']);
             $data['claimsRejected'] = $settled(['rejected']);
             $data['claimsCancelled'] = $settled(['cancelled']);
         }
 
-        if ($privileged) {
-            // Company-wide claims view, management/hr only. One month at a time (this month
-            // unless ?claims_month= says otherwise), every claim in it, so its totals are real.
+        // Each claim's payroll (the run holding it, or the month it is due in), for exactly
+        // the claims this viewer was already allowed to load above.
+        $data['claimPayroll'] = $payrollAllowed ? ClaimPayroll::forClaims($myClaims->concat(
+            collect(['claimsToVerify', 'claimsToApprove', 'claimsApproved', 'claimsRejected', 'claimsCancelled'])
+                ->flatMap(fn (string $key) => $data[$key] ?? collect())
+        )) : [];
+
+        if ($privileged && ! config('amanahku.claims_hr_ledger')) {
+            // The All claims list production has (8ec5f9eb), while the HR view by payroll is
+            // switched off: one month at a time by claim date (this month unless
+            // ?claims_month= says otherwise), every claim in it, so its totals are real. Each
+            // row's payroll is read from ClaimPayroll like every other claims list, so a claim
+            // moved to a later payroll or outside payroll (a leaver) says so.
             $month = (string) $request->query('claims_month');
             $month = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) === 1 ? $month : now()->format('Y-m');
             $start = Carbon::createFromFormat('Y-m-d', $month.'-01')->startOfDay();
             $data['claimsMonth'] = $month;
             $data['allClaims'] = Claim::with('employee')->whereBetween('date', [$start, $start->copy()->endOfMonth()])
                 ->latest('date')->get();
+            if ($payrollAllowed) {
+                $data['claimPayroll'] += ClaimPayroll::forClaims($data['allClaims']);
+            }
+        } elseif ($privileged) {
+            // Company-wide claims ledger, management/hr only: by payroll month, with the
+            // summary cards, filters and paging (ClaimLedger). Its rows read the same
+            // ClaimPayroll answer, added to the map the timeline partial reads.
+            $ledger = ClaimLedger::build($request);
+            $data['claimLedger'] = $ledger;
+            $data['allClaims'] = $ledger['list'];
+            $data['claimsMonth'] = $ledger['filters']['pm'];
+            if ($payrollAllowed) {
+                $data['claimPayroll'] += $ledger['payroll'];
+            }
         }
 
         return $data;
@@ -531,6 +572,9 @@ trait BuildsWorkData
 
     private function leaveData(Request $request, ?Employee $employee): array
     {
+        // Balances are kept per year: this year's rows exist before anything reads them (the
+        // approval rows included), even if the 1 January job has not run yet.
+        LeaveLedger::openYearForStaff(now()->year);
         // Two-step gate (see RoutesApprovalsByReportingLine): the immediate superior sees
         // their reports' submitted requests to verify; management sees verified ones to approve.
         // Both queues eager-load the requester's balances: the review row states what the
@@ -546,21 +590,43 @@ trait BuildsWorkData
         $filters = $this->approvalFilters($request);
         $filter = fn (Builder $q) => $this->applyApprovalFilters($q, $filters, 'date_from', 'date_to', ['reason', 'leaveType.name']);
         $actors = ['leaveType', 'verifiedBy:id,name,position_id', 'approvedBy:id,name,position_id', 'rejectedBy:id,name,position_id'];
-        $settledLeave = fn (array $statuses) => $filter($this->scopeReviewable(LeaveRequest::with(['employee', ...$actors]), $request))
-            ->whereIn('status', $statuses)->latest('date_from')->get();
+        $settledLeave = fn (array $statuses) => $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts.leaveType', ...$actors]), $request))
+            ->whereNull('part_of_id')->whereIn('status', $statuses)->latest('date_from')->get();
         $givesFinalApproval = $this->hasTenantRole($request, Permissions::FINAL_APPROVAL_ROLES);
-        $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', ...$actors]), $request))->latest()->get();
-        $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', ...$actors]), $request))->latest()->get();
+        $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$actors]), $request))->latest()->get();
+        $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$actors]), $request))->latest()->get();
+
+        // Also for the person themselves and whoever HR is applying for, if not active staff.
+        foreach (array_filter([$employee, $applyFor]) as $person) {
+            LeaveLedger::openYear($person, now()->year);
+        }
 
         return [
-            'balances' => $employee?->leaveBalances()->with('leaveType')->get() ?? collect(),
+            // This year's rows only: a person holds one row per type and year, and the screen
+            // names the year it shows. Next year's figures ride along in December (myYears).
+            'balances' => $employee?->leaveBalancesFor(now()->year) ?? collect(),
+            'myYears' => $employee ? LeaveLedger::yearsFor($employee) : [],
+            // Both years matter in December, or once the person has leave booked in the next.
+            'showNextYear' => now()->month === 12 || ($employee && $employee->leaveRequests()
+                ->whereIn('status', [...LeaveLedger::PENDING, 'approved'])->whereYear('date_to', now()->year + 1)->exists()),
+            // Per balance type and year, so the form charges each day to its own year and
+            // shows the split (and any unpaid days) before the request is sent.
+            'applyYears' => $applyFor ? LeaveLedger::yearsFor($applyFor) : [],
             // The Apply tab's own copy of the balances: the viewer's, unless HR is filing for
             // someone else — then that person's, so eligibility and "days left" are theirs.
-            'applyBalances' => $applyFor?->leaveBalances()->with('leaveType')->get() ?? collect(),
+            'applyBalances' => $applyFor?->leaveBalancesFor(now()->year) ?? collect(),
+            // The person's own leave still on the books, so the form refuses an overlap
+            // before sending (LeaveController::store() refuses it too).
+            'applyOwnLeave' => $applyFor ? $applyFor->leaveRequests()->whereIn('status', [...LeaveLedger::PENDING, 'approved'])
+                ->where('date_to', '>=', now()->subYear()->toDateString())->get(['id', 'date_from', 'date_to', 'half_day_period'])
+                ->map(fn (LeaveRequest $r) => ['from' => $r->date_from->toDateString(), 'to' => $r->date_to->toDateString(), 'half' => $r->half_day_period])
+                ->values()->all() : [],
             'applyFor' => $applyFor,
             'onBehalfStaff' => $onBehalfStaff,
             'leaveTypes' => LeaveType::orderBy('name')->get(),
-            'myRequests' => $employee?->leaveRequests()->with(['leaveType', 'verifiedBy:id,name,position_id', 'approvedBy:id,name,position_id', 'rejectedBy:id,name,position_id'])->latest()->get() ?? collect(),
+            // One request is one entry: the parts an approval split off (unpaid days, the next
+            // year) are shown inside it, not as requests of their own.
+            'myRequests' => $employee?->leaveRequests()->whereNull('part_of_id')->with(['parts.leaveType', 'leaveType', 'verifiedBy:id,name,position_id', 'approvedBy:id,name,position_id', 'rejectedBy:id,name,position_id'])->latest()->get() ?? collect(),
             // Where an HR-granted quota (Replacement) came from. Without this the days
             // appear in the balance with nothing saying which rest day earned them.
             'myLeaveGrants' => $employee?->leaveGrants()->with(['leaveType', 'grantedBy'])->latest('id')->get() ?? collect(),

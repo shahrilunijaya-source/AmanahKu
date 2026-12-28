@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\FeatureManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -347,16 +348,19 @@ class ClaimApprovalRoutingTest extends TestCase
             ->assertDontSee('All claims');
     }
 
-    public function test_approved_claim_shows_payroll_suffix_when_payroll_is_on(): void
+    public function test_approved_claim_shows_its_payroll_month_when_payroll_is_on(): void
     {
+        $this->travelTo(Carbon::parse('2026-06-20 10:00:00', 'Asia/Kuala_Lumpur'));
         app(FeatureManager::class)->setTenant($this->tenant, 'module.payroll', true);
         $employee = $this->member('employee', 'Payee');
         $this->claim($employee, 'approved');
 
         $this->actingAsEmployee($employee)->get('/app/claims')->assertOk()
             ->assertViewHas('payrollAllowed', true)
-            ->assertSee('Approved · pays next run')
-            ->assertSee('paid in the next payroll run');
+            ->assertSee('Jun 2026 payroll')
+            ->assertSee('Approved. Goes into the June 2026 payroll.')
+            ->assertSee('paid in that month')
+            ->assertSee('data-claim-cutoff', false);
     }
 
     public function test_approved_claim_hides_payroll_suffix_when_payroll_is_off(): void
@@ -369,7 +373,8 @@ class ClaimApprovalRoutingTest extends TestCase
             ->assertViewHas('payrollAllowed', false)
             ->assertSee('Approved')
             ->assertDontSee('pays next run')
-            ->assertDontSee('payroll run');
+            ->assertDontSee('payroll run')
+            ->assertDontSee('data-claim-cutoff', false);
     }
 
     public function test_manager_claims_screen_has_the_approvals_queue_but_no_company_ledger(): void
@@ -434,28 +439,33 @@ class ClaimApprovalRoutingTest extends TestCase
             ->assertSee('Company claims');
     }
 
-    public function test_company_ledger_loads_one_whole_month_and_defaults_to_this_month(): void
+    public function test_company_ledger_loads_one_whole_payroll_month_and_defaults_to_this_one(): void
     {
+        config(['amanahku.claims_hr_ledger' => true]);
         $this->travelTo('2026-06-25');
         $hr = $this->member('hr', 'HR Person');
         $someone = $this->member('employee', 'Someone');
-        // 60 June claims: more than the old 50-row cap, so the month total covers them all.
+        // 60 June claims: more than one page, so the month total still covers them all.
         for ($i = 0; $i < 60; $i++) {
             $this->claim($someone);
         }
+        // Declined in May: no payroll, so it is listed under the month it was submitted in.
         Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $someone->id, 'type' => 'travel', 'title' => 'May trip',
-            'amount' => 80, 'date' => '2026-05-31', 'status' => 'approved']);
+            'amount' => 80, 'date' => '2026-05-12', 'status' => 'rejected', 'created_at' => '2026-05-12 09:00:00']);
 
         $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all')->assertOk()
             ->assertViewHas('claimsMonth', '2026-06')
             ->assertViewHas('allClaims', fn ($claims) => $claims->count() === 60)
             ->assertSee('<option value="2026-06"', false);
 
+        $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all&pm=2026-05')
+            ->assertViewHas('allClaims', fn ($claims) => $claims->pluck('title')->all() === ['May trip']);
+        // The month picker's older name still works.
         $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all&claims_month=2026-05')
             ->assertViewHas('allClaims', fn ($claims) => $claims->pluck('title')->all() === ['May trip']);
 
-        // A malformed month falls back to this month instead of erroring.
-        $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all&claims_month=2026-13')
+        // A malformed month falls back to this payroll month instead of erroring.
+        $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all&pm=2026-13')
             ->assertViewHas('claimsMonth', '2026-06');
     }
 

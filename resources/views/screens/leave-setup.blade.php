@@ -112,7 +112,13 @@
                 <div style="flex:1;min-width:0;">
                     <div style="font-size:13.5px;color:var(--ink);font-weight:500;">{{ $lt->name }}</div>
                     <div style="display:flex;gap:6px;margin-top:5px;flex-wrap:wrap;">
-                        <span class="uj-pill" style="background:var(--canvas);color:var(--muted);{{ $pill }}">{{ $lt->entitlement + 0 }} <span x-text="$store.ui.lang==='en' ? 'days/yr' : 'hari/thn'">days/yr</span></span>
+                        @if ($lt->deducts_from_leave_type_id)
+                            {{-- Spends another type's balance: no days of its own to show. --}}
+                        @elseif ($lt->serviceTiers() !== [])
+                            <span class="uj-pill" style="background:var(--canvas);color:var(--ink);{{ $pill }}" title="Days a year by completed years of service">{{ $lt->serviceTiersLabel() }} <span x-text="$store.ui.lang==='en' ? 'days/yr by service' : 'hari/thn ikut khidmat'">days/yr by service</span></span>
+                        @else
+                            <span class="uj-pill" style="background:var(--canvas);color:var(--muted);{{ $pill }}">{{ $lt->entitlement + 0 }} <span x-text="$store.ui.lang==='en' ? 'days/yr' : 'hari/thn'">days/yr</span></span>
+                        @endif
                         @if ($lt->min_notice_days)<span class="uj-pill" style="background:var(--canvas);color:var(--muted);{{ $pill }}">{{ $lt->min_notice_days }}<span x-text="$store.ui.lang==='en' ? 'd notice' : 'h notis'">d notice</span></span>@endif
                         @if ($lt->requires_attachment)<span class="uj-pill" style="background:var(--canvas);color:var(--muted);{{ $pill }}"><span x-text="$store.ui.lang==='en' ? 'Attachment' : 'Lampiran'">Attachment</span></span>@endif
                         @if ($lt->is_unplanned)<span class="uj-pill" style="background:var(--canvas);color:var(--muted);{{ $pill }}"><span x-text="$store.ui.lang==='en' ? 'Unplanned' : 'Tidak dirancang'">Unplanned</span></span>@endif
@@ -243,7 +249,9 @@
                 $entRow = $entitlementMatrix->get($e->id);
                 foreach ($editableTypes as $t) {
                     $bal = $row?->get($t->id);
-                    $gridCells[$e->id.'_'.$t->id] = ['on' => $bal !== null, 'bal' => $bal, 'ent' => $entRow?->get($t->id)];
+                    // def: what the rules give this person this year (length-of-service tier or flat).
+                    $gridCells[$e->id.'_'.$t->id] = ['on' => $bal !== null, 'bal' => $bal, 'ent' => $entRow?->get($t->id),
+                        'def' => \App\Services\LeaveLedger::ruleEntitlement($e, $t, now()->year)];
                     $rowKeys[$e->id][] = $e->id.'_'.$t->id;
                 }
             }
@@ -279,7 +287,7 @@
                   cells: @js((object) $gridCells), orig: @js((object) $gridCells),
                   fmt(v) { return v === null || v === '' || isNaN(v) ? '0' : String(Number(Number(v).toFixed(1))); },
                   tid(k) { return k.split('_')[1]; },
-                  tot(k) { const c = this.cells[k]; return c.ent !== null ? c.ent : this.types[this.tid(k)].d; },
+                  tot(k) { const c = this.cells[k]; return c.ent !== null ? c.ent : c.def; },
                   pct(k) { const t = this.tot(k); return t > 0 ? Math.max(0, Math.min(1, (this.cells[k].bal || 0) / t)) : 0; },
                   low(k) { const c = this.cells[k], t = this.tot(k); return c.on && t > 0 && (c.bal || 0) / t <= 0.25; },
                   changed(k, f) { return this.cells[k][f] !== this.orig[k][f]; },
@@ -298,7 +306,7 @@
                   num(v) { return v === '' ? null : Number(v); },
                   setOn(on) { const c = this.cells[this.sel]; c.on = on; if (on && c.bal === null) c.bal = this.tot(this.sel); },
                   setEnt(v) { this.cells[this.sel].ent = this.num(v); },
-                  custom(k) { const c = this.cells[k]; return c.on && c.ent !== null && c.ent !== this.types[this.tid(k)].d; },
+                  custom(k) { const c = this.cells[k]; return c.on && c.ent !== null && c.ent !== c.def; },
                   fillCol(t, v) {
                       if (v === '' || v === null) return;
                       this.rowKeys.forEach((keys, i) => { if (! this.hit(i)) return; keys.forEach(k => { if (this.tid(k) == t && this.cells[k].on) this.cells[k].bal = Number(v); }); });
@@ -376,7 +384,7 @@
                                         <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;"
                                              x-text="$store.ui.lang==='en' ? 'off {{ $leaveTypes->firstWhere('id', $type->deducts_from_leave_type_id)?->name ?? 'Annual' }}' : 'dari {{ $leaveTypes->firstWhere('id', $type->deducts_from_leave_type_id)?->name ?? 'Annual' }}'">off {{ $leaveTypes->firstWhere('id', $type->deducts_from_leave_type_id)?->name ?? 'Annual' }}</div>
                                     @else
-                                        <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'default' : 'lalai'">default</span> {{ $days($type->entitlement) }}</div>
+                                        <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'default' : 'lalai'">default</span> {{ $type->serviceTiers() !== [] ? $type->serviceTiersLabel() : $days($type->entitlement) }}</div>
                                         {{-- Fill the days-left figure for every eligible person still in view,
                                              e.g. resetting Medical to 14 for everyone at the start of the year. --}}
                                         <div x-data="{ v: '' }" style="display:flex;gap:4px;margin-top:6px;font-weight:400;">
@@ -424,7 +432,7 @@
                                             <div x-show="cells['{{ $k }}'].on" @if ($cell === null) style="display:none;" @endif>
                                                 <div style="font-family:var(--font-mono);white-space:nowrap;display:flex;align-items:center;gap:4px;">
                                                     <span style="font-weight:600;color:var(--ink);" x-text="fmt(cells['{{ $k }}'].bal)">{{ $days($cell) }}</span>
-                                                    <span style="font-size:11.5px;color:var(--muted);">/ <span x-text="fmt(tot('{{ $k }}'))">{{ $days($entitlementMatrix->get($e->id)?->get($type->id) ?? $type->entitlement) }}</span></span>
+                                                    <span style="font-size:11.5px;color:var(--muted);">/ <span x-text="fmt(tot('{{ $k }}'))">{{ $days($entitlementMatrix->get($e->id)?->get($type->id) ?? ($gridCells[$k]['def'] ?? $type->entitlement)) }}</span></span>
                                                     <span x-show="custom('{{ $k }}')" x-cloak style="width:5px;height:5px;border-radius:50%;background:var(--red);" :title="$store.ui.lang==='en' ? 'Custom total' : 'Jumlah khas'"><span class="sr-only" x-text="$store.ui.lang==='en' ? 'custom total' : 'jumlah khas'"></span></span>
                                                     <span x-show="dirty('{{ $k }}')" x-cloak style="width:5px;height:5px;border-radius:50%;background:#a8670b;" :title="$store.ui.lang==='en' ? 'Not saved yet' : 'Belum disimpan'"><span class="sr-only" x-text="$store.ui.lang==='en' ? 'not saved yet' : 'belum disimpan'"></span></span>
                                                 </div>
@@ -474,11 +482,11 @@
                             <div x-show="cells[sel].on"><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;">
                                 <label style="display:block;">
                                     <span style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;" x-text="$store.ui.lang==='en' ? 'Entitled this year' : 'Kelayakan tahun ini'"></span>
-                                    <input type="number" step="0.5" min="0" max="9999" :value="cells[sel].ent ?? ''" :placeholder="fmt(types[tid(sel)].d)" @input="setEnt($event.target.value)"
+                                    <input type="number" step="0.5" min="0" max="9999" :value="cells[sel].ent ?? ''" :placeholder="fmt(cells[sel].def)" @input="setEnt($event.target.value)"
                                            style="width:100%;height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:7px;font-size:13px;font-family:var(--font-mono);background:#fff;color:var(--ink);outline:none;" />
                                     <span style="display:block;font-size:11px;color:var(--muted);margin-top:4px;">
                                         <template x-if="! custom(sel)"><span x-text="$store.ui.lang==='en' ? 'Same as the default' : 'Sama dengan lalai'"></span></template>
-                                        <template x-if="custom(sel)"><span><span x-text="($store.ui.lang==='en' ? 'Default is ' : 'Lalai ialah ') + fmt(types[tid(sel)].d) + ' · '"></span><a href="#" @click.prevent="cells[sel].ent = null" style="color:var(--red);" x-text="$store.ui.lang==='en' ? 'Reset' : 'Set semula'"></a></span></template>
+                                        <template x-if="custom(sel)"><span><span x-text="($store.ui.lang==='en' ? 'Default is ' : 'Lalai ialah ') + fmt(cells[sel].def) + ' · '"></span><a href="#" @click.prevent="cells[sel].ent = null" style="color:var(--red);" x-text="$store.ui.lang==='en' ? 'Reset' : 'Set semula'"></a></span></template>
                                     </span>
                                 </label>
                                 <label style="display:block;">
@@ -494,7 +502,7 @@
                                 </div>
                             </div></div>
                             <p x-show="cells[sel].on && (cells[sel].bal === null || cells[sel].bal < 0 || (cells[sel].ent !== null && cells[sel].ent < 0))" style="margin:8px 0 0;font-size:12px;color:var(--red);" x-text="$store.ui.lang==='en' ? 'Enter a number of 0 or more.' : 'Masukkan nombor 0 atau lebih.'"></p>
-                            <p x-show="! cells[sel].on" style="margin:0;font-size:12.5px;color:var(--muted);" x-text="$store.ui.lang==='en' ? types[tid(sel)].n + ' is not offered to them. Tick Eligible to give them the default ' + fmt(types[tid(sel)].d) + ' days.' : types[tid(sel)].n + ' tidak ditawarkan kepadanya. Tandakan Layak untuk beri lalai ' + fmt(types[tid(sel)].d) + ' hari.'"></p>
+                            <p x-show="! cells[sel].on" style="margin:0;font-size:12.5px;color:var(--muted);" x-text="$store.ui.lang==='en' ? types[tid(sel)].n + ' is not offered to them. Tick Eligible to give them the default ' + fmt(cells[sel].def) + ' days.' : types[tid(sel)].n + ' tidak ditawarkan kepadanya. Tandakan Layak untuk beri lalai ' + fmt(cells[sel].def) + ' hari.'"></p>
                         </div>
                     </template>
                 </div>

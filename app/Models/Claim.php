@@ -9,7 +9,11 @@ use Illuminate\Support\Carbon;
 
 /**
  * @property Carbon $date
+ * @property string $status submitted, verified, approved, paid, rejected or cancelled
  * @property int|null $filed_by_id
+ * @property Carbon|null $verified_at
+ * @property Carbon|null $approved_at
+ * @property Carbon|null $paid_at
  */
 class Claim extends Model
 {

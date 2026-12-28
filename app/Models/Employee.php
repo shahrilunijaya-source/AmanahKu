@@ -418,8 +418,28 @@ class Employee extends Model
         return $this->hasMany(AttendanceRecord::class);
     }
 
-    /** @return HasMany<LeaveBalance, $this> */
+    /**
+     * This year's balances, plus HR-granted quota (Replacement), which has no year. Earlier
+     * and later years live in their own rows (see App\Services\LeaveLedger). A type that
+     * spends another type's balance (Emergency off Annual) holds none of its own, so a
+     * stray row of one is never shown or counted.
+     *
+     * @return HasMany<LeaveBalance, $this>
+     */
     public function leaveBalances(): HasMany
+    {
+        return $this->hasMany(LeaveBalance::class)
+            ->where(fn ($q) => $q->where('leave_balances.year', now()->year)->orWhereNull('leave_balances.year'))
+            ->where('leave_balances.opted_out', false)
+            ->whereHas('leaveType', fn ($t) => $t->whereNull('deducts_from_leave_type_id'));
+    }
+
+    /**
+     * Every balance row of every year and type, for the ledger's own bookkeeping.
+     *
+     * @return HasMany<LeaveBalance, $this>
+     */
+    public function allLeaveBalances(): HasMany
     {
         return $this->hasMany(LeaveBalance::class);
     }
@@ -440,14 +460,31 @@ class Employee extends Model
      * "Annual". An exact-name match missed tenants whose type is called "Annual Leave",
      * so their profile card always read 0.
      */
-    public function annualLeaveRow(): ?LeaveBalance
+    /** @param  Collection<int, LeaveBalance>|null  $rows  another year's rows (a payslip's); this year's by default */
+    public function annualLeaveRow(?Collection $rows = null): ?LeaveBalance
     {
+        $rows ??= $this->leaveBalances;
         $drawnDown = LeaveType::whereNotNull('deducts_from_leave_type_id')
             ->pluck('deducts_from_leave_type_id');
 
-        return $this->leaveBalances->first(fn (LeaveBalance $b) => $drawnDown->contains($b->leave_type_id))
-            ?? $this->leaveBalances->first(fn (LeaveBalance $b) => $b->leaveType
+        return $rows->first(fn (LeaveBalance $b) => $drawnDown->contains($b->leave_type_id))
+            ?? $rows->first(fn (LeaveBalance $b) => $b->leaveType
                 && str_starts_with(mb_strtolower($b->leaveType->name), 'annual'));
+    }
+
+    /**
+     * The balances as kept for $year (and the yearless granted quota), the same rows
+     * leaveBalances() gives for this year. A payslip reads the year of its own period.
+     *
+     * @return Collection<int, LeaveBalance>
+     */
+    public function leaveBalancesFor(int $year): Collection
+    {
+        return $this->hasMany(LeaveBalance::class)->with('leaveType')
+            ->where(fn ($q) => $q->where('leave_balances.year', $year)->orWhereNull('leave_balances.year'))
+            ->where('leave_balances.opted_out', false)
+            ->whereHas('leaveType', fn ($t) => $t->whereNull('deducts_from_leave_type_id'))
+            ->get();
     }
 
     /** @return HasMany<LeaveRequest, $this> */

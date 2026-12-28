@@ -57,6 +57,11 @@
         'grid' => $showWhere
             ? 'minmax(100px, 1.2fr) minmax(80px, 1fr) 44px minmax(90px, 2fr) minmax(100px, 1.3fr) '.($mode ? '244px' : '72px')
             : 'minmax(150px, 1.3fr) minmax(110px, 1fr) 56px minmax(140px, 2fr) '.($mode ? '244px' : '72px'),
-        'total' => fn ($group) => $num($group->sum('days')).' '.((float) $group->sum('days') == 1 ? 'day' : 'days'),
+        // Whole requests (split parts included), with the unit in the screen's language.
+        'total' => function ($group) use ($num) {
+            $days = (float) $group->sum(fn ($r) => $r->wholeDays());
+
+            return new \Illuminate\Support\HtmlString(e($num($days)).' <span x-text="$store.ui.lang===\'en\' ? \''.($days == 1 ? 'day' : 'days').'\' : \'hari\'">'.($days == 1 ? 'day' : 'days').'</span>');
+        },
     ])
 </div>
