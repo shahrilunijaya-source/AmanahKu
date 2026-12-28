@@ -1,0 +1,237 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Models\AuditLog;
+use App\Models\Employee;
+use DateTimeImmutable;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use UnexpectedValueException;
+
+/**
+ * Bulk joined date update from the Excel template on Add & Import Staff. Rows match by the
+ * template's ID column, or by Staff ID when ID is blank, never by name or email, and only
+ * against current staff of the given tenant that the user may see ($visibleIds: the
+ * directory's own list, data scope applied). Each change goes through
+ * EmploymentRecordService::correctJoinedDate, the same rule and path as the profile edit.
+ */
+final class JoinedDateBulkUpdate
+{
+    /** @var list<string> */
+    public const HEADER = ['ID', 'Staff ID', 'Name', 'Current joined date', 'New joined date (dd/mm/yyyy)'];
+
+    public function __construct(private readonly EmploymentRecordService $records) {}
+
+    /**
+     * Template rows: every current staff member with today's joined date and a blank column to paste into.
+     *
+     * @return list<list<string|int|null>>
+     */
+    /** @param  list<int>  $visibleIds */
+    public function templateRows(int $tenantId, array $visibleIds): array
+    {
+        return $this->staff($tenantId, $visibleIds)->sortBy([['staff_id', 'asc'], ['name', 'asc']])
+            ->map(fn (Employee $e) => [$e->id, (string) $e->staff_id, $e->name, $e->joined_at?->format('d/m/Y') ?? '', null])
+            ->values()->all();
+    }
+
+    /**
+     * What the uploaded sheet would do, row by row. Nothing is written.
+     *
+     * @param  array<int, array<int, string|float|DateTimeImmutable>>  $sheet  Xlsx::read() output
+     * @param  list<int>  $visibleIds
+     * @return array{rows: list<array{row: int, staff_id: string, name: string, current: ?string, new: ?string, outcome: string, reason: ?string}>, changes: list<array{id: int, from: ?string, to: string}>}
+     *
+     * @throws UnexpectedValueException when the sheet is not the template
+     */
+    public function preview(array $sheet, int $tenantId, array $visibleIds): array
+    {
+        $headerRow = array_key_first(array_filter($sheet));
+        $columns = [];
+        foreach ($headerRow === null ? [] : $sheet[$headerRow] as $index => $cell) {
+            $columns[(string) preg_replace('/[^a-z]/', '', strtolower(is_string($cell) ? $cell : ''))] ??= $index;
+        }
+        $newColumn = collect($columns)->first(fn (int $index, string $key) => str_starts_with($key, 'newjoineddate'));
+        $idColumn = $columns['id'] ?? null;
+        $staffColumn = $columns['staffid'] ?? null;
+        if ($newColumn === null || ($idColumn === null && $staffColumn === null)) {
+            throw new UnexpectedValueException('This is not the joined date template. Download the template and paste the dates into its "New joined date" column.');
+        }
+
+        $staff = $this->staff($tenantId, $visibleIds);
+        $byId = $staff->keyBy('id');
+        $byStaffId = $staff->filter(fn (Employee $e) => filled($e->staff_id))->keyBy(fn (Employee $e) => mb_strtolower((string) $e->staff_id));
+
+        $rows = [];
+        $matched = [];
+        $rowEmployee = [];
+        foreach ($sheet as $number => $cells) {
+            if ($number <= $headerRow || $cells === []) {
+                continue;
+            }
+            $idCell = self::plain($cells[$idColumn] ?? null);
+            $staffCell = self::plain($cells[$staffColumn] ?? null);
+            $row = ['row' => $number, 'staff_id' => $staffCell, 'name' => self::plain($cells[$columns['name'] ?? -1] ?? null), 'current' => null, 'new' => null, 'outcome' => 'error', 'reason' => null];
+
+            $employee = null;
+            if ($idCell !== '') {
+                $employee = ctype_digit($idCell) ? $byId->get((int) $idCell) : null;
+                if ($employee === null) {
+                    $rows[] = ['reason' => "Unknown staff: ID {$idCell} is not a current staff member of this company."] + $row;
+
+                    continue;
+                }
+                if ($staffCell !== '' && mb_strtolower($staffCell) !== mb_strtolower((string) $employee->staff_id)) {
+                    $rows[] = ['reason' => "Staff ID {$staffCell} does not match ID {$idCell}, which is {$employee->staff_id}. Use a fresh template."] + $row;
+
+                    continue;
+                }
+            } elseif ($staffCell !== '') {
+                $employee = $byStaffId->get(mb_strtolower($staffCell));
+                if ($employee === null) {
+                    $rows[] = ['reason' => "Unknown staff: Staff ID {$staffCell} is not a current staff member of this company."] + $row;
+
+                    continue;
+                }
+            } else {
+                $rows[] = ['reason' => 'No ID or Staff ID on this row.'] + $row;
+
+                continue;
+            }
+
+            $rowEmployee[count($rows)] = $employee->id;
+            $matched[$employee->id][] = count($rows);
+            $row = ['staff_id' => (string) $employee->staff_id, 'name' => $employee->name, 'current' => $employee->joined_at?->toDateString()] + $row;
+            [$date, $error] = self::parseDate($cells[$newColumn] ?? null);
+            $row['new'] = $date;
+            $row = match (true) {
+                $error !== null => ['reason' => $error] + $row,
+                $date === null => ['outcome' => 'unchanged', 'reason' => 'No new date, kept as it is.'] + $row,
+                $date === $row['current'] => ['outcome' => 'unchanged', 'reason' => 'Same as the current date.'] + $row,
+                ($problem = $this->records->joinedDateProblem($employee, $date)) !== null => ['reason' => $problem] + $row,
+                default => ['outcome' => 'change'] + $row,
+            };
+            $rows[] = $row;
+        }
+
+        // The same person twice: neither row is applied, whatever each says.
+        foreach ($matched as $indexes) {
+            if (count($indexes) > 1) {
+                $numbers = implode(', ', array_map(fn (int $i) => $rows[$i]['row'], $indexes));
+                foreach ($indexes as $i) {
+                    $rows[$i] = ['outcome' => 'error', 'reason' => "This staff member appears more than once (rows {$numbers}). Keep one row."] + $rows[$i];
+                }
+            }
+        }
+
+        $changes = [];
+        foreach ($rows as $i => $row) {
+            if ($row['outcome'] === 'change') {
+                $changes[] = ['id' => $rowEmployee[$i], 'from' => $row['current'], 'to' => (string) $row['new']];
+            }
+        }
+
+        return ['rows' => $rows, 'changes' => $changes];
+    }
+
+    /**
+     * Apply a confirmed preview. Each change is re-checked against the live record: it must
+     * still be current staff of this tenant with the joined date the preview showed.
+     *
+     * @param  list<array{id: int, from: ?string, to: string}>  $changes
+     * @param  list<int>  $visibleIds
+     * @return array{0: int, 1: list<string>} [applied, why each skipped change was skipped]
+     */
+    public function apply(array $changes, int $tenantId, array $visibleIds): array
+    {
+        [$applied, $skipped] = DB::transaction(function () use ($changes, $tenantId, $visibleIds) {
+            $applied = 0;
+            $skipped = [];
+            $staff = $this->staff($tenantId, $visibleIds)->keyBy('id');
+            foreach ($changes as $change) {
+                $employee = $staff->get($change['id']);
+                if ($employee === null) {
+                    $skipped[] = "ID {$change['id']} is no longer a current staff member.";
+
+                    continue;
+                }
+                if ($employee->joined_at?->toDateString() !== $change['from']) {
+                    $skipped[] = "{$employee->name}: joined date changed since the preview.";
+
+                    continue;
+                }
+                try {
+                    $this->records->correctJoinedDate($employee, $change['to']);
+                    $applied++;
+                } catch (EmploymentTransitionException $ex) {
+                    $skipped[] = "{$employee->name}: {$ex->getMessage()}";
+                }
+            }
+
+            return [$applied, $skipped];
+        });
+
+        AuditLog::record('Bulk updated joined dates', $applied.' changed'.($skipped === [] ? '' : ', '.count($skipped).' skipped'));
+
+        return [$applied, $skipped];
+    }
+
+    /**
+     * A pasted date as Y-m-d: an Excel date cell, dd/mm/yyyy (day first; - or . also
+     * accepted) or yyyy-mm-dd. Anything else is refused rather than guessed. Which dates are
+     * allowed (future, before 1950, birth, resignation...) is EmploymentRecordService's rule.
+     *
+     * @return array{0: ?string, 1: ?string} [date or null when blank, error]
+     */
+    public static function parseDate(string|float|DateTimeImmutable|null $cell): array
+    {
+        if ($cell instanceof DateTimeImmutable) {
+            $date = $cell->format('Y-m-d');
+        } elseif ($cell === null || trim((string) $cell) === '') {
+            return [null, null];
+        } elseif (is_float($cell)) {
+            return [null, 'Not a date. Type it as dd/mm/yyyy, for example 15/11/2018.'];
+        } else {
+            $text = mb_substr(trim($cell), 0, 40);
+            if (preg_match('#^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$#', $text, $m)) {
+                [$d, $mo, $y] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+            } elseif (preg_match('#^(\d{4})-(\d{2})-(\d{2})$#', $text, $m)) {
+                [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+            } else {
+                return [null, "Unclear date \"{$text}\". Use dd/mm/yyyy, for example 15/11/2018."];
+            }
+            if (! checkdate($mo, $d, $y)) {
+                return [null, "\"{$text}\" is not a real date."];
+            }
+            $date = sprintf('%04d-%02d-%02d', $y, $mo, $d);
+        }
+
+        return [$date, null];
+    }
+
+    /**
+     * Current staff of the tenant (checked explicitly, not through the global scope) that
+     * the user may see.
+     *
+     * @param  list<int>  $visibleIds
+     * @return Collection<int, Employee>
+     */
+    private function staff(int $tenantId, array $visibleIds): Collection
+    {
+        return Employee::withoutGlobalScopes()->where('tenant_id', $tenantId)->whereNull('archived_at')->whereIn('id', $visibleIds)->get();
+    }
+
+    /** An ID, Staff ID or name cell as short text (Excel stores a typed 12 as 12.0), capped so a huge cell never reaches a message or the session. */
+    private static function plain(string|float|DateTimeImmutable|null $cell): string
+    {
+        return mb_substr(match (true) {
+            $cell === null => '',
+            is_float($cell) => floor($cell) === $cell && abs($cell) < PHP_INT_MAX ? (string) (int) $cell : (string) $cell,
+            $cell instanceof DateTimeImmutable => $cell->format('Y-m-d'),
+            default => trim($cell),
+        }, 0, 60);
+    }
+}

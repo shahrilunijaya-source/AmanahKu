@@ -12,21 +12,27 @@ use App\Models\EmploymentType;
 use App\Models\Position;
 use App\Models\SalaryStructure;
 use App\Models\User;
+use App\Services\DataScope;
 use App\Services\EmploymentRecordService;
 use App\Services\EmploymentTransitionException;
+use App\Services\JoinedDateBulkUpdate;
 use App\Services\Payroll\BackPay;
 use App\Services\StaffArchiver;
 use App\Support\CsvImport;
 use App\Support\StatutoryOptions;
+use App\Support\Xlsx;
 use App\Tenancy\CurrentTenant;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\Rules\Unique;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use UnexpectedValueException;
 
 class EmployeeController extends Controller
 {
@@ -398,6 +404,66 @@ class EmployeeController extends Controller
             'Content-Type' => 'text/csv',
             'Content-Disposition' => 'attachment; filename="amanahku-staff-import-template.csv"',
         ]);
+    }
+
+    /** Excel template for the bulk joined date update: every current staff member and their joined date today. */
+    public function joinedDatesTemplate(JoinedDateBulkUpdate $bulk): BinaryFileResponse
+    {
+        $this->authorizePermission('staff.update');
+        $path = Xlsx::write('Joined dates', JoinedDateBulkUpdate::HEADER, $bulk->templateRows(app(CurrentTenant::class)->id(), $this->joinedDateStaffIds(request())));
+
+        return response()->download($path, 'amanahku-joined-dates.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
+    }
+
+    /** Read an uploaded joined date template and show what it would change. Writes nothing. */
+    public function joinedDatesPreview(Request $request, JoinedDateBulkUpdate $bulk): RedirectResponse
+    {
+        $this->authorizePermission('staff.update');
+        $tenantId = app(CurrentTenant::class)->id();
+        $request->validate(['file' => ['required', 'file', 'extensions:xlsx', 'max:2048']], ['file.extensions' => 'Upload the Excel template (.xlsx).']);
+
+        try {
+            // +1 for the header row.
+            $preview = $bulk->preview(Xlsx::read((string) $request->file('file')->getRealPath(), CsvImport::ROW_CAP + 1), $tenantId, $this->joinedDateStaffIds($request));
+        } catch (UnexpectedValueException $ex) {
+            return back()->with('error', $ex->getMessage());
+        }
+
+        $token = Str::random(40);
+        $request->session()->put('joined_dates_plan', ['token' => $token, 'tenant_id' => $tenantId, 'changes' => $preview['changes']]);
+
+        return back()->with('joined_dates_preview', ['token' => $token, 'rows' => $preview['rows']]);
+    }
+
+    /** Apply the previewed joined date changes (the plan is kept server-side, keyed by a one-time token). */
+    public function joinedDatesApply(Request $request, JoinedDateBulkUpdate $bulk): RedirectResponse
+    {
+        $this->authorizePermission('staff.update');
+        $tenantId = app(CurrentTenant::class)->id();
+        $plan = $request->session()->pull('joined_dates_plan');
+        if (! is_array($plan) || $plan['tenant_id'] !== $tenantId || ! hash_equals((string) $plan['token'], (string) $request->input('token'))) {
+            return back()->with('error', 'That preview has expired. Upload the file again.');
+        }
+
+        [$applied, $skipped] = $bulk->apply($plan['changes'], $tenantId, $this->joinedDateStaffIds($request));
+        $msg = $applied.' joined '.($applied === 1 ? 'date' : 'dates').' updated.';
+
+        return $skipped === []
+            ? back()->with('ok', $msg)
+            : back()->with('error', $msg.' Not applied: '.implode(' ', $skipped));
+    }
+
+    /**
+     * Who the bulk joined date update may list and change: the same people the directory
+     * shows this user (data scope, and payroll-only staff for director/hr only).
+     *
+     * @return list<int>
+     */
+    private function joinedDateStaffIds(Request $request): array
+    {
+        $listed = Employee::active()->listedFor($this->hasTenantRole($request, ['director', 'hr']));
+
+        return app(DataScope::class)->applyToEmployees($listed, $request->attributes->get('tenantScope', 'company'), $request->attributes->get('employee'))->pluck('id')->all();
     }
 
     /**
