@@ -17,6 +17,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
@@ -216,15 +217,20 @@ class ClaimController extends Controller
         $this->assertSameTenant($claim->tenant_id);
         $actor = $request->attributes->get('employee');
         abort_unless($actor && $actor->id === $claim->employee_id, 403);
-        // A draft run's payslip already reimburses it; cancelling would still pay it out.
-        abort_if(Payslip::whereJsonContains('claim_ids', $claim->id)->exists(), 422, 'This claim is already in a payroll run. Ask HR to take it out first.');
+        DB::transaction(function () use ($claim) {
+            // Lock the claim first: a run being created holds this same row lock until its
+            // payslips are written, so the check below sees them.
+            Claim::whereKey($claim->id)->lockForUpdate()->first();
+            // A draft run's payslip already reimburses it; cancelling would still pay it out.
+            abort_if(Payslip::whereJsonContains('claim_ids', $claim->id)->lockForUpdate()->exists(), 422, 'This claim is already in a payroll run. Ask HR to take it out first.');
 
-        // Compare-and-set so a cancel can never overtake payroll finalising the claim.
-        $flipped = Claim::whereKey($claim->id)
-            ->whereIn('status', ['submitted', 'verified', 'approved'])
-            ->whereNull('paid_at')
-            ->update(['status' => 'cancelled']);
-        abort_if($flipped === 0, 422, 'A claim already paid cannot be cancelled.');
+            // Compare-and-set so a cancel can never overtake payroll finalising the claim.
+            $flipped = Claim::whereKey($claim->id)
+                ->whereIn('status', ['submitted', 'verified', 'approved'])
+                ->whereNull('paid_at')
+                ->update(['status' => 'cancelled']);
+            abort_if($flipped === 0, 422, 'A claim already paid cannot be cancelled.');
+        });
 
         AuditLog::record('Cancelled claim', $actor->name.' · RM '.number_format($claim->amount, 2));
 
