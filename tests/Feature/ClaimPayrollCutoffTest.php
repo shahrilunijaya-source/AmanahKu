@@ -237,7 +237,9 @@ class ClaimPayrollCutoffTest extends TestCase
         $december = $this->createRun('2026-12');
 
         $this->actingAs($this->staffUser)->withSession(['current_tenant' => $this->tenant->id])
-            ->post(route('claims.cancel', $claim))->assertStatus(422);
+            ->post(route('claims.cancel', $claim))
+            ->assertStatus(422)
+            ->assertSee('This claim is already in the December 2026 payroll, so it can no longer be cancelled.');
         $this->assertSame('approved', $claim->fresh()->status);
 
         // Once HR takes the draft away, the claim is the claimant's to cancel again.
@@ -245,6 +247,18 @@ class ClaimPayrollCutoffTest extends TestCase
         $this->actingAs($this->staffUser)->withSession(['current_tenant' => $this->tenant->id])
             ->post(route('claims.cancel', $claim))->assertRedirect();
         $this->assertSame('cancelled', $claim->fresh()->status);
+    }
+
+    public function test_a_claim_in_a_finalized_run_cannot_be_cancelled_and_says_why(): void
+    {
+        $claim = $this->claim('2026-12-05 09:00:00');
+        $this->finalize($this->createRun('2026-12'));
+
+        $this->actingAs($this->staffUser)->withSession(['current_tenant' => $this->tenant->id])
+            ->post(route('claims.cancel', $claim))
+            ->assertStatus(422)
+            ->assertSee('This claim is already in the December 2026 payroll, so it can no longer be cancelled.');
+        $this->assertSame('paid', $claim->fresh()->status);
     }
 
     public function test_rejected_and_cancelled_claims_get_no_payroll_month(): void
@@ -257,6 +271,6 @@ class ClaimPayrollCutoffTest extends TestCase
 
         $this->assertArrayNotHasKey($rejected->id, $map);
         $this->assertArrayNotHasKey($cancelled->id, $map);
-        $this->assertSame(['period' => '2026-12', 'run' => null], $map[$pending->id]);
+        $this->assertSame(['period' => '2026-12', 'due' => '2026-12', 'run' => null], $map[$pending->id]);
     }
 }

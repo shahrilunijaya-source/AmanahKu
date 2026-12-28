@@ -70,10 +70,12 @@ final class ClaimPayroll
 
     /**
      * Each claim's payroll, keyed by claim id: the run whose payslip holds it, or else the
-     * month it is expected to go into. Rejected and cancelled claims have neither.
+     * month it is expected to go into, plus `due`, the month its submission date gave it.
+     * `period` later than `due` means the claim moved to a later payroll (approved after
+     * its month was run). Rejected and cancelled claims have no entry.
      *
      * @param  Collection<int, Claim>  $claims
-     * @return array<int, array{period: string, run: PayrollRun|null}>
+     * @return array<int, array{period: string, due: string, run: PayrollRun|null}>
      */
     public static function forClaims(Collection $claims): array
     {
@@ -98,11 +100,11 @@ final class ClaimPayroll
         $out = [];
         foreach ($claims as $claim) {
             $run = $runByClaim[$claim->id] ?? null;
+            $due = self::periodFor($claim->created_at ?? $claim->date, $cutoffDay);
             if ($run !== null) {
-                $out[$claim->id] = ['period' => $run->period, 'run' => $run];
+                $out[$claim->id] = ['period' => $run->period, 'due' => $due, 'run' => $run];
             } elseif (in_array($claim->status, ['submitted', 'verified', 'approved'], true)) {
-                $submitted = $claim->created_at ?? $claim->date;
-                $out[$claim->id] = ['period' => self::nextOpen(self::periodFor($submitted, $cutoffDay), $taken), 'run' => null];
+                $out[$claim->id] = ['period' => self::nextOpen($due, $taken), 'due' => $due, 'run' => null];
             }
         }
 

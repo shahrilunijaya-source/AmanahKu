@@ -20,6 +20,10 @@
     $payMs = $month ? 'gaji '.($run && $run->label !== $month->format('F Y') ? $run->label : $month->locale('ms')->translatedFormat('F Y')) : null;
     $paidOn = $run?->payment_date ?? $c->paid_at;
     $inRun = $run !== null && $c->status !== 'paid';
+    // Moved: its own month's payroll was already run when it was approved, so it went to a later one.
+    $dueMonth = $pay && $pay['due'] < $pay['period'] ? \Illuminate\Support\Carbon::createFromFormat('!Y-m', $pay['due']) : null;
+    $movedEn = $dueMonth ? ' Moved from the '.$dueMonth->format('F Y').' payroll, which had already been run.' : '';
+    $movedMs = $dueMonth ? ' Dipindahkan daripada gaji '.$dueMonth->locale('ms')->translatedFormat('F Y').' yang sudah dijalankan.' : '';
 
     $steps = [['state' => 'done', 'en' => 'Submitted', 'ms' => 'Dihantar', 'who' => null, 'at' => $c->created_at]];
     $verified = ['state' => 'done', 'en' => 'Verified by superior', 'ms' => 'Disahkan oleh penyelia', 'who' => $actor('verifiedBy'), 'at' => $c->verified_at];
@@ -48,6 +52,7 @@
             $steps[] = match (true) {
                 $c->status === 'paid' => ['state' => 'done', 'en' => $payEn ? 'Paid in the '.$payEn : 'Paid', 'ms' => $payMs ? 'Dibayar dalam '.$payMs : 'Dibayar', 'who' => null, 'at' => null, 'on' => $paidOn],
                 $inRun => ['state' => 'current', 'en' => 'In the '.$payEn, 'ms' => 'Dalam '.$payMs, 'who' => null, 'at' => null],
+                $payEn !== null && $dueMonth => ['state' => 'pending', 'en' => 'Moved to the '.$payEn, 'ms' => 'Dipindahkan ke '.$payMs, 'who' => null, 'at' => null],
                 $payEn !== null => ['state' => 'pending', 'en' => 'Goes into the '.$payEn, 'ms' => 'Masuk '.$payMs, 'who' => null, 'at' => null],
                 default => ['state' => 'pending', 'en' => 'Pays next payroll run', 'ms' => 'Dibayar dalam gaji berikutnya', 'who' => null, 'at' => null],
             };
@@ -57,14 +62,14 @@
     // Only the claimant can cancel, so "You cancelled this" is true for them alone. Anyone
     // else reading the trail (manager, HR, a super-admin) is told who did it.
     $cancelledBy = request()->attributes->get('employee')?->id === $c->employee_id ? null : $c->employee?->display_name;
-    $thenEn = $payEn && $payrollAllowed ? ' Goes into the '.$payEn.' once approved.' : '';
-    $thenMs = $payMs && $payrollAllowed ? ' Masuk '.$payMs.' selepas diluluskan.' : '';
+    $thenEn = $payEn && $payrollAllowed ? ' Goes into the '.$payEn.' once approved.'.$movedEn : '';
+    $thenMs = $payMs && $payrollAllowed ? ' Masuk '.$payMs.' selepas diluluskan.'.$movedMs : '';
     $nextEn = match (true) {
         $c->status === 'submitted' => 'Waiting for your manager to verify.'.$thenEn,
         $c->status === 'verified' => 'Waiting for management’s final approval.'.$thenEn,
-        $c->status === 'approved' && $inRun => 'In the '.$payEn.'. Paid once HR finalizes that payroll.',
-        $c->status === 'approved' => 'Approved.'.($payrollAllowed ? ($payEn ? ' Goes into the '.$payEn.'.' : ' Pays in the next payroll run.') : ''),
-        $c->status === 'paid' => 'Paid'.($payEn ? ' in the '.$payEn : '').($paidOn ? ' on '.$paidOn->format('j M Y') : '').'.',
+        $c->status === 'approved' && $inRun => 'In the '.$payEn.'. Paid once HR finalizes that payroll.'.$movedEn,
+        $c->status === 'approved' => 'Approved.'.($payrollAllowed ? ($payEn ? ' Goes into the '.$payEn.'.'.$movedEn : ' Pays in the next payroll run.') : ''),
+        $c->status === 'paid' => 'Paid'.($payEn ? ' in the '.$payEn : '').($paidOn ? ' on '.$paidOn->format('j M Y') : '').'.'.$movedEn,
         $c->status === 'rejected' => 'Declined.',
         $c->status === 'cancelled' => $cancelledBy ? "Cancelled by {$cancelledBy}." : 'You cancelled this.',
         default => '',
@@ -72,9 +77,9 @@
     $nextMs = match (true) {
         $c->status === 'submitted' => 'Menunggu pengurus anda mengesahkan.'.$thenMs,
         $c->status === 'verified' => 'Menunggu kelulusan akhir pengurusan.'.$thenMs,
-        $c->status === 'approved' && $inRun => 'Dalam '.$payMs.'. Dibayar selepas HR memuktamadkan gaji itu.',
-        $c->status === 'approved' => 'Diluluskan.'.($payrollAllowed ? ($payMs ? ' Masuk '.$payMs.'.' : ' Dibayar dalam gaji berikutnya.') : ''),
-        $c->status === 'paid' => 'Dibayar'.($payMs ? ' dalam '.$payMs : '').($paidOn ? ' pada '.$paidOn->format('j M Y') : '').'.',
+        $c->status === 'approved' && $inRun => 'Dalam '.$payMs.'. Dibayar selepas HR memuktamadkan gaji itu.'.$movedMs,
+        $c->status === 'approved' => 'Diluluskan.'.($payrollAllowed ? ($payMs ? ' Masuk '.$payMs.'.'.$movedMs : ' Dibayar dalam gaji berikutnya.') : ''),
+        $c->status === 'paid' => 'Dibayar'.($payMs ? ' dalam '.$payMs : '').($paidOn ? ' pada '.$paidOn->format('j M Y') : '').'.'.$movedMs,
         $c->status === 'rejected' => 'Ditolak.',
         $c->status === 'cancelled' => $cancelledBy ? "Dibatalkan oleh {$cancelledBy}." : 'Anda batalkan ini.',
         default => '',

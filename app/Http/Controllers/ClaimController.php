@@ -222,7 +222,8 @@ class ClaimController extends Controller
             // payslips are written, so the check below sees them.
             Claim::whereKey($claim->id)->lockForUpdate()->first();
             // A draft run's payslip already reimburses it; cancelling would still pay it out.
-            abort_if(Payslip::whereJsonContains('claim_ids', $claim->id)->lockForUpdate()->exists(), 422, 'This claim is already in a payroll run. Ask HR to take it out first.');
+            $holding = Payslip::with('payrollRun:id,label')->whereJsonContains('claim_ids', $claim->id)->lockForUpdate()->first();
+            abort_if($holding !== null, 422, 'This claim is already in the '.($holding->payrollRun->label ?? 'current').' payroll, so it can no longer be cancelled. Ask HR if it needs to come out.');
 
             // Compare-and-set so a cancel can never overtake payroll finalising the claim.
             $flipped = Claim::whereKey($claim->id)

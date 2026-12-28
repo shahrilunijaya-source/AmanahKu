@@ -130,6 +130,19 @@ class ClaimStatusTimelineTest extends TestCase
             ->assertSee('Paid in the December 2026 payroll on 31 Dec 2026.');
     }
 
+    public function test_a_claim_approved_after_its_month_was_run_says_which_month_it_moved_to(): void
+    {
+        $claim = Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->staff->id, 'type' => 'expense',
+            'title' => 'Late taxi', 'amount' => 40, 'status' => 'verified', 'date' => '2026-12-10', 'created_at' => '2026-12-10 09:00:00']);
+        $this->at('2026-12-20 10:00:00');
+        $this->as($this->hr)->post('/app/payroll/runs', ['period' => '2026-12', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        $this->as($this->director)->post("/app/claims/{$claim->id}/approve")->assertRedirect();
+
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee('Moved to the January 2027 payroll')
+            ->assertSee('Approved. Goes into the January 2027 payroll. Moved from the December 2026 payroll, which had already been run.');
+    }
+
     public function test_a_declined_claim_names_who_declined_it_and_when(): void
     {
         $claim = Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->staff->id, 'type' => 'expense',
