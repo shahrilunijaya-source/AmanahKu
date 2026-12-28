@@ -21,7 +21,13 @@ use UnexpectedValueException;
 final class JoinedDateBulkUpdate
 {
     /** @var list<string> */
-    public const HEADER = ['ID', 'Staff ID', 'Name', 'Current joined date', 'New joined date (dd/mm/yyyy)'];
+    public const HEADER = ['ID', 'Staff ID', 'Name', 'Current joined date', 'New joined date (day first: 05/11/2018 is 5 November 2018)'];
+
+    /** The pasted-date column, formatted as Text in the template. */
+    public const NEW_DATE_COLUMN = 4;
+
+    /** Text-formatted empty rows below the staff, for people added to the sheet by hand. */
+    public const BLANK_ROWS = 100;
 
     public function __construct(private readonly EmploymentRecordService $records) {}
 

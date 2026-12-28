@@ -83,9 +83,11 @@ class JoinedDateBulkUpdateTest extends TestCase
             ->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         $rows = array_values(Xlsx::read($response->getFile()->getPathname(), 100));
 
-        $this->assertSame(['ID', 'Staff ID', 'Name', 'Current joined date', 'New joined date (dd/mm/yyyy)'], $rows[0]);
+        $this->assertSame(JoinedDateBulkUpdate::HEADER, $rows[0]);
+        $this->assertStringContainsString('05/11/2018 is 5 November 2018', $rows[0][4]);
         $this->assertSame([(float) $ali->id, 'AC00002', 'Ali Ahmad', '01/04/2019'], $rows[1]);
-        $this->assertCount(3, $rows); // header, Ali, the HR user; no leaver, no other company
+        $this->assertCount(3, array_filter($rows)); // header, Ali, the HR user; no leaver, no other company
+        $this->assertCount(3 + JoinedDateBulkUpdate::BLANK_ROWS, $rows); // plus the text-formatted empty rows
     }
 
     public function test_round_trip_previews_then_updates_exactly_the_changed_staff(): void
@@ -281,7 +283,7 @@ class JoinedDateBulkUpdateTest extends TestCase
         $outside = $this->staff('Other Branch', 'AC00003', '2019-04-01', ['branch_id' => $theirs->id]);
 
         $rows = array_values(Xlsx::read($this->get(route('employees.joined-dates.template'))->assertOk()->getFile()->getPathname(), 100));
-        $this->assertSame(['AC00002', 'AC09999'], collect($rows)->skip(1)->pluck(1)->sort()->values()->all());
+        $this->assertSame(['AC00002', 'AC09999'], collect(array_filter($rows))->skip(1)->pluck(1)->sort()->values()->all());
 
         $preview = $this->preview($this->upload([
             [(string) $inBranch->id, 'AC00002', '', '', '01/01/2019'],
@@ -292,5 +294,45 @@ class JoinedDateBulkUpdateTest extends TestCase
         $this->confirm($preview['token']);
         $this->assertSame('2019-01-01', $inBranch->refresh()->joined_at->toDateString());
         $this->assertSame('2019-04-01', $outside->refresh()->joined_at->toDateString());
+    }
+
+    public function test_a_date_typed_into_the_downloaded_template_round_trips_day_first(): void
+    {
+        $this->login('hr');
+        $ali = $this->staff('Ali Ahmad', 'AC00002', '2019-04-01');
+        $template = $this->get(route('employees.joined-dates.template'))->assertOk()->getFile()->getPathname();
+        $path = (string) tempnam(sys_get_temp_dir(), 'jd');
+        copy($template, $path);
+
+        // Excel keeps what is typed into a Text cell as text: 05/11/2018 stays "05/11/2018".
+        $zip = new \ZipArchive;
+        $zip->open($path);
+        $sheet = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+        $this->assertStringContainsString('<col min="5" max="5" width="', $sheet);
+        $this->assertMatchesRegularExpression('/<col min="5" max="5"[^>]* style="4"/', $sheet);
+        $this->assertStringContainsString('numFmtId="49"', (string) $zip->getFromName('xl/styles.xml'));
+        $aliRow = array_search((float) $ali->id, array_column(array_values(Xlsx::read($path, 2000)), 0), true) + 1;
+        $this->assertStringContainsString('<c r="E'.$aliRow.'" s="4"/>', $sheet);
+        $this->assertStringContainsString('<c r="E'.($aliRow + 20).'" s="4"/>', $sheet); // empty rows below are text too
+        $zip->addFromString('xl/worksheets/sheet1.xml', str_replace('<c r="E'.$aliRow.'" s="4"/>', '<c r="E'.$aliRow.'" s="4" t="inlineStr"><is><t>05/11/2018</t></is></c>', $sheet));
+        $zip->close();
+
+        $preview = $this->preview(new UploadedFile($path, 'joined.xlsx', null, null, true));
+
+        $this->assertSame([['change', '2018-11-05']], collect($preview['rows'])->map(fn ($r) => [$r['outcome'], $r['new']])->filter(fn ($r) => $r[0] === 'change')->values()->all());
+        // The preview spells the month out, in both languages, so a swap shows before confirming.
+        $this->get('/app/staff-load')->assertSee('5 Nov 2018')->assertSee('1 Apr 2019')->assertSee('Day first: 05/11/2018 is 5 November 2018.');
+
+        $this->confirm($preview['token']);
+        $this->assertSame('2018-11-05', $ali->refresh()->joined_at->toDateString());
+    }
+
+    public function test_preview_months_are_in_words_in_malay_too(): void
+    {
+        $this->login('hr');
+        $ali = $this->staff('Ali Ahmad', 'AC00002', '2019-08-01');
+        $this->preview($this->upload([[(string) $ali->id, 'AC00002', '', '', '05/08/2018']]));
+
+        $this->get('/app/staff-load')->assertSee('5 Ogs 2018')->assertSee('1 Ogs 2019')->assertSee('5 Aug 2018');
     }
 }

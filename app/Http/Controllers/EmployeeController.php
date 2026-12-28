@@ -410,7 +410,8 @@ class EmployeeController extends Controller
     public function joinedDatesTemplate(JoinedDateBulkUpdate $bulk): BinaryFileResponse
     {
         $this->authorizePermission('staff.update');
-        $path = Xlsx::write('Joined dates', JoinedDateBulkUpdate::HEADER, $bulk->templateRows(app(CurrentTenant::class)->id(), $this->joinedDateStaffIds(request())));
+        $path = Xlsx::write('Joined dates', JoinedDateBulkUpdate::HEADER, $bulk->templateRows(app(CurrentTenant::class)->id(), $this->joinedDateStaffIds(request())),
+            textColumns: [JoinedDateBulkUpdate::NEW_DATE_COLUMN], blankRows: JoinedDateBulkUpdate::BLANK_ROWS);
 
         return response()->download($path, 'amanahku-joined-dates.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
     }

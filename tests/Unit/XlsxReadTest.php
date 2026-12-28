@@ -147,4 +147,22 @@ class XlsxReadTest extends TestCase
         $this->expectExceptionMessage('not a valid Excel workbook');
         Xlsx::read($path, 10);
     }
+
+    public function test_text_columns_and_blank_rows_round_trip_without_counting_against_the_cap(): void
+    {
+        $path = Xlsx::write('Sheet', ['ID', 'New'], [[7, null], [8, '05/11/2018']], textColumns: [1], blankRows: 5);
+
+        $zip = new ZipArchive;
+        $zip->open($path);
+        $sheet = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+        $zip->close();
+        $this->assertStringContainsString('<c r="B2" s="4"/>', $sheet);
+        $this->assertStringContainsString('<c r="B7" s="4"/>', $sheet);
+        $this->assertStringContainsString('<c r="B3" t="inlineStr" s="4">', $sheet);
+
+        // 8 rows in the sheet, 3 with a value: within a cap of 3.
+        $rows = Xlsx::read($path, 3);
+        $this->assertSame([1 => ['ID', 'New'], 2 => [7.0], 3 => [8.0, '05/11/2018']], array_filter($rows));
+        $this->assertCount(8, $rows);
+    }
 }

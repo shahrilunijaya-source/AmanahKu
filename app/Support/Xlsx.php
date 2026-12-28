@@ -37,8 +37,10 @@ final class Xlsx
      * @param  list<string>  $header
      * @param  list<list<string|int|float|null>>  $rows
      * @param  list<int>  $boldRows  Indexes into $rows (e.g. a totals row) to set in bold.
+     * @param  list<int>  $textColumns  Column indexes formatted as Text (@), so a date typed there stays
+     *                                  as typed whatever the computer's region; also $blankRows rows below.
      */
-    public static function write(string $sheetName, array $header, array $rows, array $boldRows = []): string
+    public static function write(string $sheetName, array $header, array $rows, array $boldRows = [], array $textColumns = [], int $blankRows = 0): string
     {
         if (! self::available()) {
             throw new RuntimeException('The PHP zip extension is needed for Excel downloads.');
@@ -53,11 +55,16 @@ final class Xlsx
                 $widths[$i] = max($widths[$i] ?? 0, mb_strlen($shown));
             }
         }
-        $cols = implode('', array_map(fn (int $w, int $i) => '<col min="'.($i + 1).'" max="'.($i + 1).'" width="'.min($w + 3, 60).'" customWidth="1"/>', $widths, array_keys($widths)));
+        $cols = implode('', array_map(fn (int $w, int $i) => '<col min="'.($i + 1).'" max="'.($i + 1).'" width="'.min($w + 3, 60).'"'
+            .(in_array($i, $textColumns, true) ? ' style="4"' : '').' customWidth="1"/>', $widths, array_keys($widths)));
 
         $xmlRows = [self::row(1, $header, true)];
         foreach ($rows as $i => $row) {
-            $xmlRows[] = self::row($i + 2, $row, in_array($i, $boldRows, true));
+            $xmlRows[] = self::row($i + 2, $row + array_fill_keys($textColumns, null), in_array($i, $boldRows, true), $textColumns);
+        }
+        // Text-formatted empty cells below the data too, for apps that ignore the column style.
+        for ($i = 0; $i < $blankRows; $i++) {
+            $xmlRows[] = self::row(count($rows) + $i + 2, array_fill_keys($textColumns, null), false, $textColumns);
         }
 
         $path = (string) tempnam(sys_get_temp_dir(), 'xlsx');
@@ -85,17 +92,18 @@ final class Xlsx
         $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
             .'<sheets><sheet name="'.$name.'" sheetId="1" r:id="rId1"/></sheets></workbook>');
-        // Styles: 0 default, 1 bold text, 2 #,##0.00, 3 bold #,##0.00.
+        // Styles: 0 default, 1 bold text, 2 #,##0.00, 3 bold #,##0.00, 4 Text (@).
         $zip->addFromString('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
             .'<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
             .'<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
             .'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
             .'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            .'<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            .'<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
             .'<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
             .'<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
-            .'<xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs>'
+            .'<xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
+            .'<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
             .'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             .'</styleSheet>');
         $zip->addFromString('xl/worksheets/sheet1.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -176,10 +184,8 @@ final class Xlsx
         }
 
         $rows = [];
+        $filled = 0;
         foreach ($sheet->sheetData->row ?? [] as $row) {
-            if (count($rows) >= $maxRows) {
-                throw new UnexpectedValueException('The sheet has more than '.number_format($maxRows).' rows. Split it into smaller files.');
-            }
             $number = (int) self::attr($row, 'r') ?: (int) (array_key_last($rows) ?? 0) + 1;
             $cells = [];
             $next = 0;
@@ -190,6 +196,10 @@ final class Xlsx
                 if ($value !== null && $value !== '') {
                     $cells[$col] = $value;
                 }
+            }
+            // Rows holding a value count against the cap; formatted empty rows (the template's) do not.
+            if ($cells !== [] && ++$filled > $maxRows) {
+                throw new UnexpectedValueException('The sheet has more than '.number_format($maxRows).' rows. Split it into smaller files.');
             }
             $rows[$number] = $cells;
         }
@@ -296,13 +306,25 @@ final class Xlsx
         return $n - 1;
     }
 
-    /** @param  list<string|int|float|null>  $cells */
-    private static function row(int $number, array $cells, bool $bold): string
+    /**
+     * @param  array<int, string|int|float|null>  $cells
+     * @param  list<int>  $textColumns
+     */
+    private static function row(int $number, array $cells, bool $bold, array $textColumns = []): string
     {
+        ksort($cells);
         $xml = '';
         foreach ($cells as $i => $value) {
             $ref = self::column($i).$number;
+            $text = ! $bold && in_array($i, $textColumns, true);
             if ($value === null || $value === '') {
+                $xml .= $text ? '<c r="'.$ref.'" s="4"/>' : '';
+
+                continue;
+            }
+            if ($text) {
+                $xml .= '<c r="'.$ref.'" t="inlineStr" s="4"><is><t xml:space="preserve">'.self::escape((string) $value).'</t></is></c>';
+
                 continue;
             }
             // Floats are money (#,##0.00); ints stay plain, like a row number.
