@@ -23,7 +23,7 @@
     $typeLabels = [
         'expense' => ['Expense', 'Perbelanjaan', 'A receipted work expense — supplies, meals, parking.', 'Perbelanjaan kerja yang ada resit — bekalan, makan, letak kereta.'],
         'mileage' => ['Mileage', 'Mileage', 'Driving your own car or motorcycle for work. Enter the distance.', 'Memandu kereta atau motosikal sendiri untuk kerja. Masukkan jarak.'],
-        'medical' => ['Medical', 'Perubatan', 'Clinic or pharmacy, against your yearly cap.', 'Klinik atau farmasi, ditolak daripada had tahunan.'],
+        'medical' => ['Medical', 'Perubatan', 'Clinic or pharmacy, against your yearly cap.', 'Klinik atau farmasi, dikira daripada had tahunan.'],
         'travel'  => ['Travel', 'Perjalanan', 'Flights, hotels and fares for a work trip.', 'Tiket, hotel dan tambang untuk perjalanan kerja.'],
         'other'   => ['Other', 'Lain-lain', 'Anything else. Add a note so finance can code it.', 'Apa-apa lagi. Tambah nota supaya finance boleh kod.'],
     ];
@@ -57,6 +57,8 @@
         parking: @js((string) old('parking', $again?->parking ?? '')),
         title: @js(old('title', $again?->title ?? '')),
         fileName: '',
+        {{-- The receipt box turns red only once a send was refused for it; before that it just says what is needed. --}}
+        receiptRefused: @js($errors->has('receipt')),
 
         t() { return this.sel ? this.meta[this.sel] : null; },
         open(n) { if (this.reachable(n)) this.step = n; },
@@ -320,10 +322,15 @@
                         <input type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png" required
                                @change="fileName = $event.target.files.length ? $event.target.files[0].name : ''">
                     </div>
-                    <div class="uj-lv-note" data-tone="bad" x-show="!fileName" x-cloak
+                    <div class="uj-lv-note" data-tone="bad" data-receipt-note="refused" x-show="!fileName && receiptRefused" x-cloak
                          x-text="$store.ui.lang==='en'
                             ? 'A receipt is required — you cannot submit this claim without one.'
                             : 'Resit diperlukan — tuntutan ini tidak boleh dihantar tanpanya.'"></div>
+                    <div class="uj-lv-note" data-receipt-note="needed" x-show="!fileName && !receiptRefused" x-cloak
+                         style="background:var(--canvas);border-color:var(--hairline-soft);color:var(--body);"
+                         x-text="$store.ui.lang==='en'
+                            ? 'Attach the receipt or supporting document for this claim.'
+                            : 'Lampirkan resit atau dokumen sokongan untuk tuntutan ini.'"></div>
                     <div class="uj-lv-note" data-tone="info" x-show="fileName" x-cloak
                          x-text="$store.ui.lang==='en'
                             ? 'Only you, your manager and finance can open it.'

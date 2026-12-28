@@ -90,7 +90,10 @@ class ClaimController extends Controller
         $request->validate([
             'receipt' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:8192'],
         ], [
-            'receipt.required' => 'Every claim needs a receipt or supporting document. Attach it in step 3, then submit again.',
+            // SetLocale has already followed the EN|BM switch, so the toast reads in the screen's language.
+            'receipt.required' => app()->isLocale('ms')
+                ? 'Setiap tuntutan perlu ada resit atau dokumen sokongan. Lampirkan di langkah 3, kemudian hantar semula.'
+                : 'Every claim needs a receipt or supporting document. Attach it in step 3, then submit again.',
         ]);
 
         $receiptPath = null;

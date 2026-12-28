@@ -26,6 +26,9 @@
         'other' => ['tint' => 'var(--muted)', 'bg' => 'var(--shelf)', 'icon' => 'M5 12h.01M12 12h.01M19 12h.01'],
     ];
 
+    // Category names for display only; the stored type stays the English slug.
+    $typeName = ['expense' => ['Expense', 'Perbelanjaan'], 'mileage' => ['Mileage', 'Mileage'], 'medical' => ['Medical', 'Perubatan'], 'travel' => ['Travel', 'Perjalanan'], 'other' => ['Other', 'Lain-lain']];
+
     $medicalCap = (float) ($medicalCap ?? 0);
     $medicalRemaining = max(0, $medicalCap - (float) ($medicalUsedYtd ?? 0));
 
@@ -62,7 +65,7 @@
 
     $sc = ['cancelled' => 'muted', 'submitted' => 'amber', 'verified' => 'info', 'approved' => 'success', 'in_payroll' => 'info', 'paid' => 'success', 'rejected' => 'error'];
     $statusEn = ['cancelled' => 'Cancelled', 'submitted' => 'With your manager', 'verified' => 'With management', 'approved' => 'Approved', 'in_payroll' => 'In payroll', 'paid' => 'Paid', 'rejected' => 'Declined'];
-    $statusMs = ['cancelled' => 'Dibatalkan', 'submitted' => 'Dengan pengurus', 'verified' => 'Dengan pengurusan', 'approved' => 'Diluluskan', 'in_payroll' => 'Dalam gaji', 'paid' => 'Dibayar', 'rejected' => 'Ditolak'];
+    $statusMs = ['cancelled' => 'Dibatalkan', 'submitted' => 'Dengan pengurus anda', 'verified' => 'Dengan pihak pengurusan', 'approved' => 'Diluluskan', 'in_payroll' => 'Dalam gaji', 'paid' => 'Dibayar', 'rejected' => 'Ditolak'];
 
     // The progress line on each claim: submitted, verified, approved, paid. `now` marks the
     // step it is waiting on, `bad` where it stopped.
@@ -102,6 +105,8 @@
 @section('screen')
 <style>
     /* Claims-only widgets. Everything else reuses the Leave (.uj-lv-*) vocabulary. */
+    /* The Send bar sits over the form as it scrolls: solid, so the fields under it never show through. */
+    .uj-cl .uj-lv-commit { background:var(--card,#fff); backdrop-filter:none; -webkit-backdrop-filter:none; box-shadow:0 -6px 18px rgba(20,20,20,.06); }
     .uj-cl-amount { display:flex; align-items:center; gap:8px; border:1px solid var(--hairline); border-radius:12px; padding:2px 16px; background:var(--canvas); transition:border-color .15s, box-shadow .15s; }
     .uj-cl-amount:focus-within { border-color:var(--info); box-shadow:0 0 0 3px rgba(58,110,165,.13); }
     .uj-cl-amount .cur { font-family:var(--font-mono); font-size:20px; font-weight:600; color:var(--muted-soft); }
@@ -280,7 +285,7 @@
                             <span class="uj-lv-rw-t">
                                 <span class="uj-lv-rw-1">{{ $c->title }}</span>
                                 <span class="uj-lv-rw-2">
-                                    {{ ucfirst($c->type) }} · {{ $c->date->format('j M Y') }}
+                                    <span x-text="$store.ui.lang==='en' ? @js($typeName[$c->type][0] ?? ucfirst($c->type)) : @js($typeName[$c->type][1] ?? ucfirst($c->type))">{{ $typeName[$c->type][0] ?? ucfirst($c->type) }}</span> · {{ $c->date->format('j M Y') }}
                                     @if ($pm && $payrollAllowed)
                                         · <span class="uj-cl-pm" x-text="$store.ui.lang==='en' ? @js($pm->format('M Y').' payroll') : @js('Gaji '.$pm->locale('ms')->translatedFormat('M Y'))">{{ $pm->format('M Y') }} payroll</span>
                                     @endif
@@ -349,7 +354,7 @@
                     : 'Apa yang anda tuntut balik tahun ini, mengikut kategori. Perubatan dikira terhadap had tahunannya.'"></span>
             </p>
             <div class="uj-card">
-                @foreach (['expense' => ['Expense', 'Perbelanjaan'], 'mileage' => ['Mileage', 'Mileage'], 'medical' => ['Medical', 'Perubatan'], 'travel' => ['Travel', 'Perjalanan'], 'other' => ['Other', 'Lain-lain']] as $slug => $l)
+                @foreach ($typeName as $slug => $l)
                     @php
                         $tm = $typeMeta[$slug];
                         $isMed = $slug === 'medical';
@@ -364,7 +369,7 @@
                         <span class="uj-lv-led-ico" style="background:{{ $tm['bg'] }};color:{{ $tm['tint'] }};">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $tm['icon'] }}"/></svg>
                         </span>
-                        <span class="uj-lv-led-n">{{ $l[0] }}</span>
+                        <span class="uj-lv-led-n" x-text="$store.ui.lang==='en' ? @js($l[0]) : @js($l[1])">{{ $l[0] }}</span>
                         <span class="uj-lv-led-bar"><i data-k="used" style="width:{{ $barW }}%;{{ $val > 0 || $isMed ? "background:{$tm['tint']}" : '' }}"></i></span>
                         <span class="uj-lv-led-v">
                             <b>{{ $money($isMed ? ($medicalCap - $medicalRemaining) : $val) }}</b>
@@ -486,6 +491,9 @@
                 money(v) { return 'RM ' + v.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); },
                 fmtDate(d) { return d ? new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; },
                 cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); },
+                typeNames: @js($typeName),
+                /** A category in the screen's language; the stored value stays the slug. */
+                typeLabel(s) { const n = this.typeNames[s]; return n ? n[this.$store.ui.lang === 'en' ? 0 : 1] : this.cap(s); },
                 exportCsv() {
                     const head = ['Date', 'Employee', 'Type', 'Amount', 'Status'];
                     const Q = String.fromCharCode(34);
@@ -520,11 +528,9 @@
                 </select>
                 <select x-model="ftype" class="uj-tr-sel" style="height:38px;">
                     <option value="all" x-text="$store.ui.lang==='en' ? 'All types' : 'Semua jenis'">All types</option>
-                    <option value="expense">Expense</option>
-                    <option value="mileage">Mileage</option>
-                    <option value="medical">Medical</option>
-                    <option value="travel">Travel</option>
-                    <option value="other">Other</option>
+                    @foreach ($typeName as $slug => [$en, $ms])
+                        <option value="{{ $slug }}" x-text="$store.ui.lang==='en' ? @js($en) : @js($ms)">{{ $en }}</option>
+                    @endforeach
                 </select>
                 <button type="button" @click="exportCsv()" class="uj-btn-ghost" style="height:38px;padding:0 14px;font-size:12.5px;display:inline-flex;align-items:center;gap:7px;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
@@ -550,7 +556,7 @@
                             <h4 x-text="$store.ui.lang==='en' ? @js($en) : @js($ms)">{{ $en }}</h4>
                             <template x-for="t in byKey(@js($key)).slice(0, 8)" :key="t.key">
                                 <div class="uj-ct-bar">
-                                    <span class="k" x-text="@js($key) === 'type' ? cap(t.key) : t.key"></span>
+                                    <span class="k" x-text="@js($key) === 'type' ? typeLabel(t.key) : t.key"></span>
                                     <span class="v" x-text="money(t.v)"></span>
                                     <span class="trk"><i :style="'width:' + (t.v / byKey(@js($key))[0].v * 100) + '%'"></i></span>
                                 </div>
@@ -587,11 +593,11 @@
                            :aria-label="$store.ui.lang==='en' ? 'Claim form for this month' : 'Borang tuntutan bulan ini'">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
                         </a>
-                        <div class="uj-cl-all-type c-type" style="width:84px;font-size:12px;color:var(--muted);" x-text="cap(r.type)"></div>
+                        <div class="uj-cl-all-type c-type" style="width:84px;font-size:12px;color:var(--muted);" x-text="typeLabel(r.type)"></div>
                         <div class="c-amt" style="width:96px;text-align:right;font-size:13px;font-weight:600;color:var(--ink);font-family:var(--font-mono);" x-text="r.currency + ' ' + r.amount.toFixed(2)"></div>
                         <div class="uj-cl-all-st c-st" style="width:180px;font-size:11.5px;line-height:1.35;display:flex;flex-direction:column;">
                             <template x-if="r.status === 'submitted'"><span><span style="font-weight:500;" :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--ink)'" x-text="$store.ui.lang==='en' ? 'With manager' : 'Dengan pengurus'"></span><span :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--muted)'" x-text="($store.ui.lang==='en' ? ' · to verify · ' : ' · sahkan · ') + daysAgo(r.changed) + ($store.ui.lang==='en' ? 'd' : 'h') + (isStuck(r) ? ' ⚠' : '')"></span></span></template>
-                            <template x-if="r.status === 'verified'"><span><span style="font-weight:500;" :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--ink)'" x-text="$store.ui.lang==='en' ? 'With management' : 'Dengan pengurusan'"></span><span :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--muted)'" x-text="($store.ui.lang==='en' ? ' · to approve · ' : ' · lulus · ') + daysAgo(r.changed) + ($store.ui.lang==='en' ? 'd' : 'h') + (isStuck(r) ? ' ⚠' : '')"></span></span></template>
+                            <template x-if="r.status === 'verified'"><span><span style="font-weight:500;" :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--ink)'" x-text="$store.ui.lang==='en' ? 'With management' : 'Dengan pihak pengurusan'"></span><span :style="isStuck(r) ? 'color:var(--red-active,#b01b22)' : 'color:var(--muted)'" x-text="($store.ui.lang==='en' ? ' · to approve · ' : ' · lulus · ') + daysAgo(r.changed) + ($store.ui.lang==='en' ? 'd' : 'h') + (isStuck(r) ? ' ⚠' : '')"></span></span></template>
                             <template x-if="r.status === 'approved' && !r.inRun"><span><span style="font-weight:500;color:var(--success-ink,#14614a);" x-text="$store.ui.lang==='en' ? 'Approved' : 'Diluluskan'"></span>@if($payrollAllowed)<span style="color:var(--muted);" x-text="r.payroll ? ($store.ui.lang==='en' ? ' · ' + r.payroll + ' payroll' : ' · gaji ' + r.payroll) : ($store.ui.lang==='en' ? ' · pays next run' : ' · gaji berikutnya')"></span>@endif</span></template>
                             <template x-if="r.status === 'approved' && r.inRun"><span><span style="font-weight:500;color:#1b4a72;" x-text="$store.ui.lang==='en' ? 'In payroll' : 'Dalam gaji'"></span><span style="color:var(--muted);" x-text="' · ' + r.payroll"></span></span></template>
                             <template x-if="r.status === 'paid'"><span style="color:var(--muted);" x-text="($store.ui.lang==='en' ? 'Paid' : 'Dibayar') + (r.payroll ? ' · ' + r.payroll : '')"></span></template>

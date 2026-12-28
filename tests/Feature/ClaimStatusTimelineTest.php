@@ -304,4 +304,48 @@ class ClaimStatusTimelineTest extends TestCase
         $this->as($this->staff)->post(route('claims.store'), ['type' => 'expense', 'title' => 'Courier', 'amount' => 45, 'date' => '2026-12-20'])
             ->assertSessionHasErrors(['receipt' => 'Every claim needs a receipt or supporting document. Attach it in step 3, then submit again.']);
     }
+
+    public function test_the_receipt_message_follows_the_malay_screen(): void
+    {
+        // An encrypted cookie, as SetLocale reads it today.
+        $this->as($this->staff)->withCookie('amanahku-lang', 'ms')
+            ->post(route('claims.store'), ['type' => 'expense', 'title' => 'Courier', 'amount' => 45, 'date' => '2026-12-20'])
+            ->assertSessionHasErrors(['receipt' => 'Setiap tuntutan perlu ada resit atau dokumen sokongan. Lampirkan di langkah 3, kemudian hantar semula.']);
+    }
+
+    public function test_the_receipt_box_stays_neutral_on_claim_again_and_turns_red_once_refused(): void
+    {
+        $mine = Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->staff->id, 'type' => 'travel',
+            'title' => 'Hotel upgrade Penang', 'amount' => 350, 'status' => 'rejected', 'date' => '2026-12-05']);
+
+        $this->as($this->staff)->get('/app/claims?again='.$mine->id)->assertOk()
+            ->assertSee('receiptRefused: false', false)
+            ->assertSee('Lampirkan resit atau dokumen sokongan untuk tuntutan ini.');
+
+        $this->as($this->staff)->from('/app/claims')->followingRedirects()
+            ->post(route('claims.store'), ['type' => 'expense', 'title' => 'Courier', 'amount' => 45, 'date' => '2026-12-20'])->assertOk()
+            ->assertSee('receiptRefused: true', false)
+            ->assertSee('Resit diperlukan — tuntutan ini tidak boleh dihantar tanpanya.');
+    }
+
+    public function test_categories_and_stage_chips_read_in_malay_on_a_malay_screen(): void
+    {
+        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->staff->id, 'type' => 'expense',
+            'title' => 'Printer toner', 'amount' => 60, 'status' => 'submitted', 'date' => '2026-12-05']);
+        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->staff->id, 'type' => 'medical',
+            'title' => 'Clinic', 'amount' => 40, 'status' => 'verified', 'date' => '2026-12-06']);
+
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee("'Expense' : 'Perbelanjaan'", false)
+            ->assertSee("'Medical' : 'Perubatan'", false)
+            ->assertSee('Dengan pengurus anda')
+            ->assertSee('Dengan pihak pengurusan')
+            ->assertSee('Klinik atau farmasi, dikira daripada had tahunan.')
+            ->assertDontSee('ditolak daripada had tahunan');
+
+        // The manager's queue names the category in both languages too; the stored value is unchanged.
+        $this->as($this->manager)->get('/app/claims?tab=approvals')->assertOk()
+            ->assertSee("'Expense' : 'Perbelanjaan'", false);
+        $this->assertDatabaseHas('claims', ['title' => 'Printer toner', 'type' => 'expense']);
+    }
 }

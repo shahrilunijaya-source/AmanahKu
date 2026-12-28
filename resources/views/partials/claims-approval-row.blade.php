@@ -14,7 +14,8 @@
             <span class="uj-ap-name cl-ap-name">{{ $c->employee?->display_name }}@if ($c->employee?->staff_id)<small>{{ $c->employee->staff_id }}</small>@endif</span>
         @endif
         <span class="cl-ap-date">{{ $c->date?->format('d/m/Y') }}</span>
-        <span class="cl-ap-type">{{ ucfirst($c->type) }}</span>
+        @php $typeNames = $typeName[$c->type] ?? [ucfirst($c->type), ucfirst($c->type)]; @endphp
+        <span class="cl-ap-type" x-text="$store.ui.lang==='en' ? @js($typeNames[0]) : @js($typeNames[1])">{{ $typeNames[0] }}</span>
         <span class="uj-ap-rem cl-ap-rem">
             {{ $c->title }}
             @if ($c->status === 'paid')<span class="uj-stamp" x-text="$store.ui.lang==='en' ? 'paid' : 'dibayar'">paid</span>
