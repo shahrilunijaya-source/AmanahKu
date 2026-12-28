@@ -18,6 +18,7 @@ use App\Services\EmploymentRecordService;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /** Editing a staff member's joined date from the profile Edit modal (employees.update). */
@@ -274,5 +275,52 @@ class JoinedDateEditTest extends TestCase
         $this->post(route('employees.update', $e), $this->modalPayload($e, ['salary' => '']))->assertSessionHasNoErrors();
 
         $this->assertSame(4500.0, (float) $e->refresh()->salary);
+    }
+
+    /** @return array<string, array{0: array<string, mixed>, 1: string, 2: string}> */
+    public static function refusedDates(): array
+    {
+        return [
+            'after resignation, no Hired row' => [['resigned_at' => '2026-12-01', 'last_working_day' => '2026-12-31'], '2026-12-15', 'after the resignation date'],
+            'before date of birth' => [['date_of_birth' => '1995-05-05'], '1990-01-01', 'before the date of birth'],
+            'year 0001' => [[], '0001-01-01', 'cannot be before 01 Jan 1950'],
+            'before 1950' => [[], '1949-12-31', 'cannot be before 01 Jan 1950'],
+        ];
+    }
+
+    #[DataProvider('refusedDates')]
+    public function test_impossible_joined_dates_are_refused_on_the_joined_date_field(array $attrs, string $date, string $message): void
+    {
+        $this->travelTo('2026-12-28');
+        $this->login('hr');
+        $e = Employee::create(array_merge(['tenant_id' => $this->tenant->id, 'name' => 'Ravi Kumar', 'status' => 'active', 'workload' => 'green', 'joined_at' => '2022-03-14'], $attrs));
+
+        $this->post(route('employees.update', $e), $this->form($e, $date))
+            ->assertSessionHasErrors('joined_at');
+        $this->assertStringContainsString($message, session('errors')->first('joined_at'));
+
+        $this->assertSame('2022-03-14', $e->refresh()->joined_at->toDateString());
+        $this->assertSame(0, AuditLog::where('field', 'joined_at')->count());
+    }
+
+    public function test_the_timeline_conflict_shows_on_the_joined_date_field(): void
+    {
+        $this->login('hr');
+        $e = $this->staff('2019-04-01', ['status' => 'probation']);
+        app(EmploymentRecordService::class)->confirm($e, '2019-10-01', [], null, null);
+
+        $this->post(route('employees.update', $e), $this->form($e->refresh(), '2019-12-01'))
+            ->assertSessionHasErrors('joined_at');
+        $this->assertStringContainsString('after a later Timeline record (01 Oct 2019)', session('errors')->first('joined_at'));
+    }
+
+    public function test_a_hire_notice_due_exactly_today_is_still_opened(): void
+    {
+        $this->login('hr');
+        $e = $this->staff(null);
+
+        $this->post(route('employees.update', $e), $this->form($e, now()->subDays(30)->toDateString()))->assertSessionHasNoErrors();
+
+        $this->assertSame(3, PayrollNotice::where('employee_id', $e->id)->whereDate('due_on', now()->toDateString())->count());
     }
 }

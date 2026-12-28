@@ -43,7 +43,7 @@ final class LifecycleNotices
 
     /**
      * A corrected joined date (profile edit, bulk update) opens the hire notices only for
-     * someone who has none yet and whose deadline is still ahead. A correction on
+     * someone who has none yet and whose deadline is today or later. A correction on
      * long-serving staff must not open overdue to-dos, and existing notices stay as they are.
      */
     public function onJoinedDateCorrected(Employee $employee): void
@@ -54,7 +54,7 @@ final class LifecycleNotices
         $due = CarbonImmutable::parse($employee->joined_at)->addDays(self::HIRE_WINDOW_DAYS);
         $hasAny = PayrollNotice::withoutGlobalScopes()->where('tenant_id', $employee->tenant_id)
             ->where('employee_id', $employee->id)->whereIn('type', ['cp22', 'socso_form2', 'kwsp_registration'])->exists();
-        if ($hasAny || ! $due->isFuture()) {
+        if ($hasAny || $due->toDateString() < now()->toDateString()) {
             return;
         }
         $this->onHired($employee);
