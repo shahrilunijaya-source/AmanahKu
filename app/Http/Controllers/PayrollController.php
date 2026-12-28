@@ -42,6 +42,7 @@ use App\Support\Permissions;
 use App\Support\StatutoryOptions;
 use App\Tenancy\CurrentTenant;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -1004,43 +1005,16 @@ class PayrollController extends Controller
             if ($leaver === null || $leaver->salaryStructure === null) {
                 return back()->withErrors(['employee_id' => 'Choose an employee who has a salary structure.'])->withInput();
             }
-            if ($leaver->final_pay_run_id !== null) {
-                return back()->withErrors(['employee_id' => $leaver->name.' has already been paid out in a final pay run.'])->withInput();
-            }
             $lastDay = $this->lastWorkingDayFor($leaver, $data['period']);
             if ($lastDay === null || ! $lastDay->betweenIncluded($this->periodStart($data['period']), $this->periodStart($data['period'])->endOfMonth())) {
                 return back()->withErrors(['employee_id' => $leaver->name.' has no last working day inside '.$data['period'].'. Record the leaving date first.'])->withInput();
             }
-            // One payout per leaver per month: if the monthly run already carries their
-            // (prorated) payslip, a final run on top would pay the same days twice.
-            $alreadyInMonthly = Payslip::where('employee_id', $leaver->id)
-                ->whereHas('payrollRun', fn ($r) => $r->where('period', $data['period'])->where('kind', 'monthly'))
-                ->exists();
-            if ($alreadyInMonthly) {
-                return back()->withErrors(['employee_id' => $leaver->name.' already has a payslip in the '.$data['period'].' monthly run. Delete that draft run and create it again after this final pay run, or pay them through the monthly run.'])->withInput();
-            }
         }
 
-        // Spec F10: still exactly one monthly run per tenant and period — but a bonus run
-        // may sit alongside it in the same month, and there may be more than one of those
-        // (two separate bonus payouts in December is an ordinary thing to do).
-        if ($kind === 'monthly' && PayrollRun::where('tenant_id', $tid)->where('period', $data['period'])->where('kind', 'monthly')->exists()) {
-            return back()->withErrors(['period' => 'A payroll run already exists for '.$data['period'].'.'])->withInput();
-        }
-
-        // Mid month is an advance the month-end run takes back, so it has to come first,
-        // there is one per period, and month end waits until it is no longer a draft.
-        $periodRuns = PayrollRun::where('tenant_id', $tid)->where('period', $data['period']);
-        if ($kind === 'mid_month') {
-            if ((clone $periodRuns)->where('kind', 'monthly')->exists()) {
-                return back()->withErrors(['period' => 'The '.$data['period'].' month-end run already exists. A mid-month run has to come before it.'])->withInput();
-            }
-            if ((clone $periodRuns)->where('kind', 'mid_month')->exists()) {
-                return back()->withErrors(['period' => 'A mid-month run already exists for '.$data['period'].'.'])->withInput();
-            }
-        }
-        if ($kind === 'monthly' && (clone $periodRuns)->where('kind', 'mid_month')->where('status', 'draft')->exists()) {
-            return back()->withErrors(['period' => 'The '.$data['period'].' mid-month run is still a draft. Approve or delete the mid-month run first.'])->withInput();
+        // Which runs may sit together. Checked here for a plain message, and again inside
+        // the company lock below, where a run created at the same moment is visible.
+        if (($conflict = $this->runConflict($tid, $kind, $data['period'], $leaver)) !== null) {
+            return back()->withErrors([$conflict[0] => $conflict[1]])->withInput();
         }
 
         $excluded = array_map('intval', $data['exclude_employee_ids'] ?? []);
@@ -1053,8 +1027,7 @@ class PayrollController extends Controller
             ->whereNull('final_pay_run_id')
             // A draft final run has not stamped final_pay_run_id yet, but it already holds
             // this month's payslip for that leaver.
-            ->when(in_array($kind, ['monthly', 'mid_month'], true), fn ($q) => $q->whereNotIn('id', Payslip::whereHas('payrollRun',
-                fn ($r) => $r->where('period', $data['period'])->where('kind', 'final'))->select('employee_id')))
+            ->when(in_array($kind, ['monthly', 'mid_month'], true), fn ($q) => $q->whereNotIn('id', $this->finalRunPayslips($data['period'])->select('employee_id')))
             ->when($kind === 'bonus', fn ($q) => $q->whereIn('id', IndividualTransaction::where('tenant_id', $tid)
                 ->forPeriod($data['period'])->forBonusRun(true)->select('employee_id')))
             ->orderBy('name')->get();
@@ -1122,8 +1095,17 @@ class PayrollController extends Controller
             // before either wrote a payslip, and pay the same claim twice. The company row
             // lock makes the second wait until the first has committed its payslips.
             ClaimPayroll::lockForTenant();
-            if ($kind === 'monthly' && PayrollRun::where('tenant_id', $tid)->where('period', $data['period'])->where('kind', 'monthly')->exists()) {
-                throw ValidationException::withMessages(['period' => 'A payroll run already exists for '.$data['period'].'.']);
+            // The same holds for which runs may exist together (one monthly run, mid month
+            // first, one final run per leaver and not on top of the monthly): checked again here.
+            if (($conflict = $this->runConflict($tid, $kind, $data['period'], $leaver)) !== null) {
+                throw ValidationException::withMessages([$conflict[0] => $conflict[1]]);
+            }
+            // A final run created at the same moment may already hold a leaver this run picked.
+            if (in_array($kind, ['monthly', 'mid_month'], true)) {
+                $employees = $employees->whereNotIn('id', $this->finalRunPayslips($data['period'])->pluck('employee_id')->all())->values();
+                if ($employees->isEmpty()) {
+                    throw ValidationException::withMessages(['period' => 'Everyone chosen is already in a final pay run for '.$data['period'].'.']);
+                }
             }
 
             $run = new PayrollRun([
@@ -1187,6 +1169,64 @@ class PayrollController extends Controller
      * @param  array<string, bool>  $pulls
      * @param  list<string>  $overtimeWarnings
      */
+    /**
+     * Why a $kind run for $period cannot be created next to the runs already there, as
+     * [field, message], or null. createRun() asks before and again inside the company lock.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function runConflict(int $tid, string $kind, string $period, ?Employee $leaver): ?array
+    {
+        if ($leaver !== null) {
+            // Spec F10: only ever one final pay run per person. A draft one has not stamped
+            // final_pay_run_id yet, so its payslip counts too.
+            $paidOut = Employee::whereKey($leaver->id)->whereNotNull('final_pay_run_id')->exists()
+                || Payslip::where('employee_id', $leaver->id)->whereHas('payrollRun', fn ($r) => $r->where('kind', 'final'))->exists();
+            if ($paidOut) {
+                return ['employee_id', $leaver->name.' has already been paid out in a final pay run.'];
+            }
+            // One payout per leaver per month: if the monthly run already carries their
+            // (prorated) payslip, a final run on top would pay the same days twice.
+            $inMonthly = Payslip::where('employee_id', $leaver->id)
+                ->whereHas('payrollRun', fn ($r) => $r->where('period', $period)->where('kind', 'monthly'))->exists();
+            if ($inMonthly) {
+                return ['employee_id', $leaver->name.' already has a payslip in the '.$period.' monthly run. Delete that draft run and create it again after this final pay run, or pay them through the monthly run.'];
+            }
+        }
+
+        // Spec F10: still exactly one monthly run per tenant and period — but a bonus run
+        // may sit alongside it in the same month, and there may be more than one of those
+        // (two separate bonus payouts in December is an ordinary thing to do).
+        $periodRuns = PayrollRun::where('tenant_id', $tid)->where('period', $period);
+        if ($kind === 'monthly' && (clone $periodRuns)->where('kind', 'monthly')->exists()) {
+            return ['period', 'A payroll run already exists for '.$period.'.'];
+        }
+        // Mid month is an advance the month-end run takes back, so it has to come first,
+        // there is one per period, and month end waits until it is no longer a draft.
+        if ($kind === 'mid_month' && (clone $periodRuns)->where('kind', 'monthly')->exists()) {
+            return ['period', 'The '.$period.' month-end run already exists. A mid-month run has to come before it.'];
+        }
+        if ($kind === 'mid_month' && (clone $periodRuns)->where('kind', 'mid_month')->exists()) {
+            return ['period', 'A mid-month run already exists for '.$period.'.'];
+        }
+        if ($kind === 'monthly' && (clone $periodRuns)->where('kind', 'mid_month')->where('status', 'draft')->exists()) {
+            return ['period', 'The '.$period.' mid-month run is still a draft. Approve or delete the mid-month run first.'];
+        }
+
+        return null;
+    }
+
+    /**
+     * Payslips in a final pay run for $period: a draft final run has not stamped
+     * final_pay_run_id yet, but it already holds that leaver's month.
+     *
+     * @return Builder<Payslip>
+     */
+    private function finalRunPayslips(string $period): Builder
+    {
+        return Payslip::whereHas('payrollRun', fn ($r) => $r->where('period', $period)->where('kind', 'final'));
+    }
+
     private function buildMonthlyPayslips(PayrollRun $run, Collection $employees, Carbon $periodEnd, Collection $catalog, array $pulls, float $hrdfRate, array &$overtimeWarnings): void
     {
         $period = $run->period;

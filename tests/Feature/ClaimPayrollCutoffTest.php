@@ -358,6 +358,74 @@ class ClaimPayrollCutoffTest extends TestCase
         $this->assertSame(['2027-01', '2026-12', true], [$entry['period'], $entry['due'], $entry['late']]);
     }
 
+    // ── A final run and a monthly run for the same month ─────────
+
+    /**
+     * Plays the other run committing at the moment this one takes the company lock: the
+     * checks made before the lock all passed, so only the checks inside it can catch it.
+     */
+    private function whenTheLockIsTaken(callable $otherRunCommits): void
+    {
+        $fired = false;
+        DB::listen(function ($query) use (&$fired, $otherRunCommits) {
+            if (! $fired && DB::transactionLevel() > 0 && str_contains($query->sql, 'from "tenants" where "id" = ?')) {
+                $fired = true;
+                $otherRunCommits();
+            }
+        });
+    }
+
+    private function payslipIn(string $kind, Employee $employee): PayrollRun
+    {
+        $run = PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-12', 'kind' => $kind, 'status' => 'draft',
+            'label' => 'December 2026'.($kind === 'final' ? ' final pay' : ''), 'employee_id' => $kind === 'final' ? $employee->id : null]);
+        Payslip::forceCreate(['tenant_id' => $this->tenant->id, 'payroll_run_id' => $run->id, 'employee_id' => $employee->id, 'basic' => 4000, 'gross' => 4000, 'net_pay' => 3500]);
+
+        return $run;
+    }
+
+    public function test_a_monthly_run_racing_a_final_run_leaves_the_leaver_to_the_final_run(): void
+    {
+        $leaver = $this->employee('Aida', null, ['last_working_day' => '2026-12-20']);
+        $this->whenTheLockIsTaken(fn () => $this->payslipIn('final', $leaver));
+
+        $monthly = $this->createRun('2026-12');
+
+        $this->assertSame([$this->staff->id], $monthly->payslips()->pluck('employee_id')->all());
+        $this->assertSame(1, Payslip::where('employee_id', $leaver->id)->count());
+    }
+
+    public function test_a_final_run_racing_a_monthly_run_is_refused_with_the_plain_message(): void
+    {
+        $leaver = $this->employee('Aida', null, ['last_working_day' => '2026-12-20']);
+        $this->whenTheLockIsTaken(fn () => $this->payslipIn('monthly', $leaver));
+
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])
+            ->assertSessionHasErrors(['employee_id' => 'Aida already has a payslip in the 2026-12 monthly run. Delete that draft run and create it again after this final pay run, or pay them through the monthly run.']);
+
+        // Nothing of the final run is kept (the stand-in monthly payslip rolls back with it here).
+        $this->assertSame(0, PayrollRun::where('kind', 'final')->count());
+    }
+
+    public function test_a_second_final_run_for_the_same_leaver_is_refused_while_the_first_is_a_draft(): void
+    {
+        $leaver = $this->employee('Aida', null, ['last_working_day' => '2026-12-20']);
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])->assertSessionHasNoErrors();
+
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])
+            ->assertSessionHasErrors(['employee_id' => 'Aida has already been paid out in a final pay run.']);
+        $this->assertSame(1, PayrollRun::where('kind', 'final')->count());
+    }
+
+    public function test_a_mid_month_run_racing_the_monthly_run_is_refused(): void
+    {
+        $this->whenTheLockIsTaken(fn () => PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-12', 'kind' => 'monthly', 'status' => 'draft', 'label' => 'December 2026']));
+
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'mid_month', 'mid_month_basis' => 'percentage', 'mid_month_value' => 50])
+            ->assertSessionHasErrors(['period' => 'The 2026-12 month-end run already exists. A mid-month run has to come before it.']);
+        $this->assertSame(0, PayrollRun::where('kind', 'mid_month')->count());
+    }
+
     // ── One payroll step at a time per company ───────────────────
 
     public function test_creating_a_run_and_cancelling_a_claim_both_take_the_company_row_lock(): void
