@@ -27,6 +27,7 @@ use App\Services\FeatureManager;
 use App\Services\GoogleCalendarClient;
 use App\Services\Payroll\PayrollReadiness;
 use App\Support\Calendar\CalendarSyncStatus;
+use App\Support\ClaimLedger;
 use App\Support\ClaimPayroll;
 use App\Support\Permissions;
 use App\Tenancy\CurrentTenant;
@@ -530,23 +531,25 @@ trait BuildsWorkData
             $data['claimsCancelled'] = $settled(['cancelled']);
         }
 
-        if ($privileged) {
-            // Company-wide claims view, management/hr only. One month at a time (this month
-            // unless ?claims_month= says otherwise), every claim in it, so its totals are real.
-            $month = (string) $request->query('claims_month');
-            $month = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) === 1 ? $month : now()->format('Y-m');
-            $start = Carbon::createFromFormat('Y-m-d', $month.'-01')->startOfDay();
-            $data['claimsMonth'] = $month;
-            $data['allClaims'] = Claim::with('employee')->whereBetween('date', [$start, $start->copy()->endOfMonth()])
-                ->latest('date')->get();
-        }
-
         // Each claim's payroll (the run holding it, or the month it is due in), for exactly
         // the claims this viewer was already allowed to load above.
         $data['claimPayroll'] = $payrollAllowed ? ClaimPayroll::forClaims($myClaims->concat(
-            collect(['claimsToVerify', 'claimsToApprove', 'claimsApproved', 'claimsRejected', 'claimsCancelled', 'allClaims'])
+            collect(['claimsToVerify', 'claimsToApprove', 'claimsApproved', 'claimsRejected', 'claimsCancelled'])
                 ->flatMap(fn (string $key) => $data[$key] ?? collect())
         )) : [];
+
+        if ($privileged) {
+            // Company-wide claims ledger, management/hr only: by payroll month, with the
+            // summary cards, filters and paging (ClaimLedger). Its rows read the same
+            // ClaimPayroll answer, added to the map the timeline partial reads.
+            $ledger = ClaimLedger::build($request);
+            $data['claimLedger'] = $ledger;
+            $data['allClaims'] = $ledger['list'];
+            $data['claimsMonth'] = $ledger['filters']['pm'];
+            if ($payrollAllowed) {
+                $data['claimPayroll'] += $ledger['payroll'];
+            }
+        }
 
         return $data;
     }

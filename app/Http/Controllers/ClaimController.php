@@ -12,6 +12,7 @@ use App\Models\Employee;
 use App\Models\Payslip;
 use App\Services\FeatureManager;
 use App\Support\AttachmentName;
+use App\Support\ClaimLedger;
 use App\Support\ClaimPayroll;
 use App\Tenancy\CurrentTenant;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -265,6 +266,59 @@ class ClaimController extends Controller
         );
 
         return back()->with('ok', 'Claim rejected for '.$claim->employee->name.'.');
+    }
+
+    /**
+     * The All claims ledger as a CSV: the same filters, rows and columns as the screen,
+     * every page of it, then the total (rejected and cancelled listed, never added in).
+     * Management and HR only, the same people who see the tab; this company's claims only.
+     */
+    public function export(Request $request): StreamedResponse
+    {
+        abort_unless($this->hasTenantRole($request, ['management', 'hr']), 403);
+        abort_unless(app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'claims'), 404);
+
+        $ledger = ClaimLedger::build($request);
+        $ms = app()->isLocale('ms');
+        $l = fn (array $pair) => $pair[$ms ? 1 : 0];
+        $monthName = fn (string $ym) => Carbon::createFromFormat('!Y-m', $ym)->locale($ms ? 'ms' : 'en')->translatedFormat('F Y');
+        $day = fn (?\DateTimeInterface $d) => $d ? Carbon::instance($d)->locale($ms ? 'ms' : 'en')->translatedFormat('j M Y') : '';
+        // A cell starting with = + - @ would run as a formula in Excel; quote it as text.
+        $cell = fn ($v) => is_string($v) && preg_match('/^[=+\-@\t\r]/', $v) === 1 ? "'".$v : $v;
+
+        $pm = $ledger['filters']['pm'];
+        AuditLog::record('Exported company claims', ($pm === 'all' ? 'All months' : $pm).' · '.$ledger['list']->count().' claims');
+
+        return response()->streamDownload(function () use ($ledger, $l, $monthName, $day, $cell, $ms) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF"); // UTF-8 mark, so Excel reads Malay names right.
+            fputcsv($out, $ms
+                ? ['Tarikh tuntutan', 'Pekerja', 'ID staf', 'Jabatan', 'Jenis', 'Tuntutan', 'Resit', 'Jumlah (RM)', 'Diluluskan oleh', 'Bulan gaji', 'Status', 'Dibayar pada']
+                : ['Claim date', 'Employee', 'Staff ID', 'Department', 'Type', 'Claim', 'Receipt', 'Amount (RM)', 'Approved by', 'Payroll month', 'Status', 'Paid on'], escape: '');
+            foreach ($ledger['list'] as $c) {
+                $m = $ledger['meta'][$c->id];
+                $who = ClaimLedger::approvedBy($c, $m);
+                $st = ClaimLedger::statusLine($c, $m);
+                fputcsv($out, array_map($cell, [
+                    $c->date->toDateString(),
+                    $c->employee->name,
+                    $c->employee->staff_id ?? '',
+                    $c->employee->department->name ?? '',
+                    $l(ClaimLedger::TYPE_NAMES[$c->type]),
+                    $c->title,
+                    $c->receipt_path ? ($ms ? 'Ya' : 'Yes') : ($ms ? 'Tiada' : 'No'),
+                    number_format((float) $c->amount, 2, '.', ''),
+                    implode(' · ', array_filter([$l($who['main']), $l($who['sub'])], fn (string $v) => $v !== '')),
+                    $m['hasPayroll'] && ! $m['unpaid'] && $m['month'] !== null ? $monthName($m['month']) : '',
+                    // The paid date has its own column, so the status just says Paid.
+                    $m['stage'] === 'paid' && ! $m['unpaid'] ? $l(ClaimLedger::STAGE_NAMES['paid'])
+                        : implode(' · ', array_filter([$l($st['chip']), $l($st['note'])], fn (string $v) => $v !== '')),
+                    $day($m['paidOn']),
+                ]), escape: '');
+            }
+            fputcsv($out, [$ms ? 'JUMLAH' : 'TOTAL', '', '', '', '', '', '', number_format($ledger['totals']['amount'], 2, '.', ''), '', '', $ms ? 'tidak termasuk yang ditolak, dibatalkan atau tiada dalam gaji' : 'excludes rejected, cancelled and not in any payroll', ''], escape: '');
+            fclose($out);
+        }, 'company-claims-'.$pm.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     /**

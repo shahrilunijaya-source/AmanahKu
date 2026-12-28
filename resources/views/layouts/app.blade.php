@@ -197,7 +197,10 @@
                 'roles', 'calendar', 'dash', 'attendance-admin', 'attendance-report', 'timesheet-reports',
                 'messages', 'orgchart', 'board', 'side-quests', 'progression', 'profile',
                 'payroll-my', 'payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form'];
-            $isWide = ! $embed && in_array($screen ?? null, $wideScreens, true);
+            // The claims screen's All claims tab is a wide table; its other tabs keep the
+            // focused measure (the screen toggles the class as tabs change).
+            $isWide = ! $embed && (in_array($screen ?? null, $wideScreens, true)
+                || (in_array($screen ?? null, ['claims', 'claim-approvals'], true) && request()->query('tab') === 'all'));
         @endphp
         <main class="uj-main {{ $embed ? '' : 'uj-measured' }} {{ $isWide ? 'uj-main--wide' : '' }} {{ $hasPins ? 'uj-main--pinned' : '' }}" style="{{ $embed ? 'padding:16px 18px 24px;' : 'flex:1;overflow-y:auto;padding:0 28px 48px;' }}">
             @unless ($embed)
@@ -242,7 +245,9 @@
                                  heading reading "Messages"), and the sidebar already marks where
                                  you are. --}}
                             @unless ($screen === 'dash')
-                                <div x-data="{ t: { en: @js($pageTitle), ms: @js($pageTitleMs) }, s: { en: @js($pageSub), ms: @js($pageSubMs) } }">
+                                <div x-data="{ t: { en: @js($pageTitle), ms: @js($pageTitleMs) }, s: { en: @js($pageSub), ms: @js($pageSubMs) }, s0: { en: @js($pageSub), ms: @js($pageSubMs) } }"
+                                     {{-- A screen may swap the intro line for one of its tabs (the claims screen's All claims). --}}
+                                     @uj-page-sub.window="s = $event.detail || s0">
                                     <h1 x-text="t[$store.ui.lang] ?? t.en">{{ $pageTitle }}</h1>
                                     <p x-text="s[$store.ui.lang] ?? s.en">{{ $pageSub }}</p>
                                 </div>
