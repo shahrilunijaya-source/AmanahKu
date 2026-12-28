@@ -164,15 +164,30 @@
     /* The company ledger, HR view (partials.claims-hr-ledger). */
     /* Room under the list so the floating Setup pill never sits on the pager. */
     .uj-ch { display:flex; flex-direction:column; gap:14px; min-width:0; padding-bottom:56px; }
-    .uj-ch-sum { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px; }
-    .uj-ch-card { display:flex; flex-direction:column; gap:3px; padding:14px 16px; text-decoration:none; color:inherit; transition:border-color .15s, box-shadow .15s; min-width:0; }
-    .uj-ch-card:hover { border-color:var(--muted-soft); }
-    .uj-ch-card[data-on] { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); }
-    .uj-ch-card .l { font-size:12.5px; font-weight:600; color:var(--ink); }
-    .uj-ch-card .v { font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:22px; font-weight:600; letter-spacing:-.02em; color:var(--ink); margin:2px 0; }
-    .uj-ch-card .s { font-size:12px; color:var(--muted); line-height:1.4; }
-    .uj-ch-stuck { color:var(--red-active,#b01b22) !important; font-weight:600; display:inline-flex; align-items:center; gap:6px; }
-    .uj-ch-stuck i { width:6px; height:6px; border-radius:50%; background:var(--red); flex:none; }
+    /* 1. The payroll month, with previous and next. */
+    .uj-ch-month { display:flex; flex-direction:column; gap:4px; }
+    .uj-ch-month-nav { display:flex; align-items:center; gap:8px; }
+    .uj-ch-month-t { font-size:22px; font-weight:600; letter-spacing:-.015em; color:var(--ink); margin:0; }
+    .uj-ch-arrow { display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; border-radius:9px; border:1px solid var(--hairline); color:var(--ink); background:var(--card,#fff); }
+    .uj-ch-arrow:hover { border-color:var(--muted-soft); }
+    .uj-ch-arrow:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
+    .uj-ch-arrow svg { width:16px; height:16px; }
+    .uj-ch-month-s { font-size:13px; color:var(--muted); margin:0; }
+    /* 2. Three steps joined by arrows. */
+    .uj-ch-flow { display:grid; grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr) 28px minmax(0,1fr); align-items:stretch; }
+    .uj-ch-flow-arrow { display:flex; align-items:center; justify-content:center; color:var(--muted-soft); }
+    .uj-ch-flow-arrow svg { width:18px; height:18px; }
+    .uj-ch-step { display:flex; flex-direction:column; gap:3px; padding:14px 16px; text-decoration:none; color:inherit; transition:border-color .15s, box-shadow .15s; min-width:0; position:relative; }
+    .uj-ch-step:hover { border-color:var(--muted-soft); }
+    .uj-ch-step:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
+    .uj-ch-step[data-on] { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); background:var(--shelf,#fbfbf9); }
+    .uj-ch-step .n { width:22px; height:22px; border-radius:50%; background:var(--ink); color:#fff; font-size:12px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; margin-bottom:4px; }
+    .uj-ch-step .l { font-size:13px; font-weight:600; color:var(--ink); }
+    .uj-ch-step .v { font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:22px; font-weight:600; letter-spacing:-.02em; color:var(--ink); margin:2px 0; }
+    .uj-ch-step .s { font-size:12.5px; color:var(--muted); line-height:1.4; }
+    .uj-ch-step .d { font-size:12.5px; color:var(--ink); line-height:1.4; margin-top:6px; padding-top:8px; border-top:1px solid var(--hairline-soft); }
+    .uj-ch-total { font-size:13px; color:var(--ink); font-weight:500; margin:-4px 0 0; }
+    .uj-ch-total a { color:var(--red); font-weight:600; text-decoration:none; }
     .uj-ch-filters { display:flex; gap:9px; align-items:center; flex-wrap:wrap; }
     .uj-ch-filters .uj-tr-sel { height:38px; max-width:100%; }
     .uj-ch-search { position:relative; flex:1 1 220px; min-width:0; }
@@ -181,42 +196,58 @@
     .uj-ch-btn { height:38px; padding:0 14px; font-size:12.5px; display:inline-flex; align-items:center; gap:7px; text-decoration:none; white-space:nowrap; }
     .uj-ch-btn[aria-disabled] { opacity:.45; pointer-events:none; }
     .uj-ch-list { overflow:hidden; }
-    .uj-ch-alert { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:11px 16px; border:1px solid color-mix(in srgb, var(--red) 30%, transparent); border-radius:12px; background:var(--red-tint); color:var(--red-active,#b01b22); font-size:13px; font-weight:500; }
-    .uj-ch-alert i { width:7px; height:7px; border-radius:50%; background:var(--red); flex:none; }
-    .uj-ch-alert span { flex:1 1 260px; min-width:0; }
-    .uj-ch-alert a { color:var(--red-active,#b01b22); font-weight:600; white-space:nowrap; }
+    /* 3. Needs attention: one calm box, one line per matter, each with its button. */
+    .uj-ch-att { border:1px solid var(--amber-line, #ecd9a8); background:var(--amber-tint, #fdf8ec); border-radius:12px; padding:12px 16px; }
+    .uj-ch-att h3 { margin:0 0 6px; font-size:13px; font-weight:600; color:var(--amber-ink); }
+    .uj-ch-att ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; }
+    .uj-ch-att li { display:flex; align-items:center; gap:12px; padding:6px 0; font-size:13px; color:var(--ink); }
+    .uj-ch-att li + li { border-top:1px solid var(--amber-line, #ecd9a8); }
+    .uj-ch-att li span { flex:1 1 auto; min-width:0; }
+    .uj-ch-att .uj-ch-btn { height:32px; background:var(--card,#fff); }
+    .uj-ch-count { display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--ink); color:#fff; font-size:11px; font-weight:600; }
+    .uj-ch-more-f { flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px 14px; padding:12px 14px; border:1px solid var(--hairline); border-radius:12px; background:var(--card,#fff); }
+    .uj-ch-more-f label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+    .uj-ch-more-f .uj-ch-check { flex-direction:row; align-items:center; gap:7px; height:38px; font-size:13px; color:var(--ink); }
+    .uj-ch-more-f .uj-ch-check input { width:16px; height:16px; accent-color:var(--ink); }
+    .uj-ch-clear { font-size:var(--t-sm); color:var(--red); text-decoration:none; white-space:nowrap; align-self:center; }
     .uj-lv-empty .uj-ch-link { display:inline-block; margin-top:10px; font-weight:600; }
     .uj-lv-empty .uj-ch-link span { display:inline; color:var(--red); max-width:none; margin:0; }
-    .uj-ch-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:14px 20px 12px; }
-    .uj-ch-head p { font-size:var(--t-sm); color:var(--muted); margin:3px 0 0; }
-    .uj-ch-clear { font-size:var(--t-sm); color:var(--red); text-decoration:none; white-space:nowrap; }
-    .uj-ch-grid { display:grid; grid-template-columns:92px minmax(140px,1.2fr) minmax(130px,1.1fr) 100px minmax(130px,1fr) minmax(96px,.8fr) minmax(172px,1.1fr) 10px; gap:14px; align-items:start; padding:11px 20px; }
-    .uj-ch-cols { border-top:1px solid var(--hairline); border-bottom:1px solid var(--hairline); padding-top:8px; padding-bottom:8px; font-size:11px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.03em; background:var(--shelf,#fbfbf9); }
+    /* 4. The list: who, what for, amount, now. */
+    .uj-ch-grid { display:grid; grid-template-columns:minmax(160px,1fr) minmax(180px,1.3fr) 110px minmax(240px,1.5fr) 10px; gap:16px; align-items:start; padding:12px 20px; }
+    .uj-ch-cols { border-bottom:1px solid var(--hairline); padding-top:9px; padding-bottom:9px; font-size:12px; font-weight:600; color:var(--muted); background:var(--shelf,#fbfbf9); }
     .uj-ch-cols .r { text-align:right; }
+    .uj-ch-grp { display:flex; align-items:baseline; gap:8px; margin:0; padding:14px 20px 8px; font-size:13px; font-weight:600; color:var(--ink); border-top:1px solid var(--hairline); }
+    .uj-ch-cols + .uj-ch-grp { border-top:0; }
+    .uj-ch-grp small { font-size:12px; font-weight:400; color:var(--muted); }
+    .uj-ch-grp-x > summary { cursor:pointer; list-style:revert; }
+    .uj-ch-grp-x > summary:focus-visible { outline:2px solid var(--red); outline-offset:-2px; }
     .uj-ch-rw { border-top:1px solid var(--hairline-soft); }
-    .uj-ch-cols + .uj-ch-rw { border-top:0; }
-    .uj-ch-row { cursor:pointer; font-size:13px; color:var(--ink); transition:background .14s; }
+    .uj-ch-grp + .uj-ch-rw { border-top:0; }
+    .uj-ch-row { cursor:pointer; font-size:13.5px; color:var(--ink); transition:background .14s; }
     .uj-ch-row:hover { background:#fbfbf9; }
     .uj-ch-row:focus-visible { outline:2px solid var(--red); outline-offset:-2px; }
-    .uj-ch-rw[data-stuck] .uj-ch-row { background:linear-gradient(90deg, rgba(214,35,43,.05), transparent 60%); }
     .uj-ch-row > span { min-width:0; overflow-wrap:anywhere; line-height:1.4; }
-    .uj-ch-row small { display:block; font-size:11.5px; color:var(--muted); margin-top:1px; }
-    .uj-ch-row .c-date { color:var(--muted); font-size:12.5px; white-space:nowrap; }
-    .uj-ch-row .c-emp b { font-weight:600; }
-    .uj-ch-row .c-type .t { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
-    .uj-ch-row .c-type .t i { width:7px; height:7px; border-radius:50%; flex:none; }
+    .uj-ch-row small { display:block; font-size:12px; color:var(--muted); margin-top:2px; }
+    .uj-ch-row b { font-weight:600; }
+    .uj-ch-row .c-what small { display:flex; align-items:center; gap:6px; }
+    .uj-ch-row .c-what small i { width:7px; height:7px; border-radius:50%; flex:none; }
     .uj-ch-row .c-amt { font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-weight:600; text-align:right; white-space:nowrap; }
-    .uj-ch-row .c-st .uj-stamp { white-space:normal; text-align:left; }
+    .uj-ch-row .c-now .t { font-weight:500; }
+    .uj-ch-row .c-now[data-tone="amber"] .t { color:var(--amber-ink); }
+    .uj-ch-row .c-now[data-tone="error"] .t { color:var(--red-active,#b01b22); font-weight:600; }
+    .uj-ch-row .c-now[data-tone="info"] .t { color:var(--info-ink); }
+    .uj-ch-row .c-now[data-tone="success"] .t { color:var(--success-ink); }
+    .uj-ch-row .c-now[data-tone="muted"] .t { color:var(--muted); }
+    .uj-ch-from { display:inline !important; margin-left:6px; padding:1px 6px; border-radius:6px; background:var(--shelf,#f4f4f1); color:var(--muted) !important; font-weight:400; font-size:11.5px !important; white-space:nowrap; }
     .uj-ch-row .uj-lv-chev { margin-top:5px; }
     .uj-ch-rw[data-open] .uj-lv-chev { transform:rotate(90deg); }
     .uj-ch-late { color:var(--red-active,#b01b22) !important; font-weight:600; }
     .uj-ch-dim { color:var(--muted-soft); }
-    .uj-ch-rc { display:inline-flex; color:var(--muted); padding:2px; border-radius:6px; }
-    .uj-ch-rc:hover { color:var(--red); background:var(--red-tint); }
-    .uj-ch-rc svg { width:14px; height:14px; }
-    .uj-ch-row .c-why { display:none; }
-    .uj-ch-norc { display:inline !important; font-size:11px !important; color:var(--muted) !important; }
-    .uj-ch-in { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:20px; padding:4px 20px 16px 128px; }
+    .uj-ch-in { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:20px; padding:4px 20px 16px; }
+    .uj-ch-facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:5px 16px; margin:0 0 14px; font-size:13px; }
+    .uj-ch-facts > div { display:contents; }
+    .uj-ch-facts dt { color:var(--muted); }
+    .uj-ch-facts dd { margin:0; color:var(--ink); overflow-wrap:anywhere; }
     .uj-ch-in-side { display:flex; flex-direction:column; gap:8px; align-items:flex-start; }
     .uj-ch-link { font-size:var(--t-sm); color:var(--red); text-decoration:none; overflow-wrap:anywhere; }
     .uj-ch-dl { display:inline-flex; align-items:center; gap:6px; font-size:var(--t-sm); color:var(--muted); text-decoration:none; }
@@ -229,42 +260,31 @@
     .uj-ch-split[open] summary { border-bottom:1px solid var(--hairline-soft); }
     .uj-ch-split .uj-ct-split { margin:0; padding:14px 20px 16px; }
     .uj-ch-more { font-size:12px; color:var(--muted); padding-top:6px; }
-    @media (max-width:1180px) {
-        .uj-ch-sum { grid-template-columns:repeat(2, minmax(0, 1fr)); }
-        .uj-ch-grid { grid-template-columns:84px minmax(120px,1.2fr) minmax(110px,1fr) 94px minmax(110px,1fr) minmax(86px,.8fr) minmax(156px,1.1fr) 10px; gap:10px; padding-left:16px; padding-right:16px; }
-        .uj-ch-in { padding-left:16px; }
-    }
-    /* Tablet and phone: each claim becomes a small card. Name and amount on top, type and
-       status under them, then who holds it, then the date and payroll month. */
+    /* Phone: the steps stack, with the arrows pointing down; each claim is a small card. */
     @media (max-width:900px) {
         .uj-ch-cols { display:none; }
-        /* The right column never takes more than half the card, so the name and type keep room;
-           the long "why" lines get their own full-width line at the bottom. */
-        .uj-ch-grid.uj-ch-row { grid-template-columns:minmax(0,1fr) fit-content(50%); grid-template-areas:"emp amt" "type st" "who who" "date pm" "why why"; gap:6px 12px; padding:13px 16px; }
-        .uj-ch-row .why-in { display:none !important; }
-        .uj-ch-row .c-why { display:block; grid-area:why; padding-top:6px; border-top:1px dashed var(--hairline); }
-        .uj-ch-row .c-why small + small { margin-top:3px; }
+        .uj-ch-grid.uj-ch-row { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"emp amt" "what what" "now now"; gap:6px 12px; padding:13px 16px; }
         .uj-ch-row .c-emp { grid-area:emp; }
         .uj-ch-row .c-amt { grid-area:amt; }
-        .uj-ch-row .c-type { grid-area:type; }
-        .uj-ch-row .c-st { grid-area:st; text-align:right; }
-        .uj-ch-row .c-who { grid-area:who; }
-        .uj-ch-row .c-date { grid-area:date; }
-        .uj-ch-row .c-pm { grid-area:pm; text-align:right; color:var(--muted); font-size:12.5px; }
+        .uj-ch-row .c-what { grid-area:what; }
+        .uj-ch-row .c-now { grid-area:now; }
         .uj-ch-row .uj-lv-chev { display:none; }
+        .uj-ch-grp { padding:14px 16px 8px; }
         .uj-ch-in { grid-template-columns:1fr; padding:2px 16px 16px; gap:12px; }
-        .uj-ch-head { padding:14px 16px 12px; }
         .uj-ch-foot { padding:12px 16px; }
     }
-    @media (max-width:640px) {
-        .uj-ch-sum { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
-        .uj-ch-card { padding:11px 12px; }
-        .uj-ch-card .l { font-size:12px; }
-        .uj-ch-card .v { font-size:17px; }
-        .uj-ch-card .s { font-size:11.5px; }
-        .uj-ch-filters .uj-tr-sel { flex:1 1 calc(50% - 5px); min-width:0; }
-        .uj-ch-search, .uj-ch-filters select[name=pm] { flex-basis:100%; }
+    @media (max-width:720px) {
+        .uj-ch-flow { grid-template-columns:1fr; grid-template-rows:auto 22px auto 22px auto; }
+        .uj-ch-flow-arrow svg { transform:rotate(90deg); }
+        .uj-ch-month-t { font-size:19px; }
         .uj-ch-btn { flex:1 1 calc(50% - 5px); justify-content:center; }
+        .uj-ch-search { flex-basis:100%; }
+        .uj-ch-filters [data-claims-export] { flex-basis:100%; white-space:normal; height:auto; min-height:38px; padding:8px 14px; text-align:center; }
+        .uj-ch-grp { flex-wrap:wrap; }
+        .uj-ch-more-f label { flex:1 1 calc(50% - 7px); }
+        .uj-ch-more-f .uj-tr-sel { width:100%; }
+        .uj-ch-att li { flex-wrap:wrap; }
+        .uj-ch-att li .uj-ch-btn { flex:0 0 auto; }
     }
 </style>
 
@@ -292,6 +312,30 @@
             'Ikuti di "Tuntutan saya", di mana setiap tuntutan menunjukkan siapa memegangnya.',
         ],
     ],
+    // The All claims tab speaks to HR; the screen switches the copy with the tab.
+    'alt' => $privileged ? [
+        'en' => [
+            'title' => 'All claims',
+            'body' => 'Each payroll month and the claims in it, from approval to payment.',
+            'who' => 'HR · Management',
+            'steps' => [
+                'Pick the payroll month at the top. It opens on the month to act on next.',
+                'Read the three steps: not approved yet, approved, paid in payroll. Click a step to see its claims.',
+                'Check anything under Needs attention.',
+            ],
+        ],
+        'ms' => [
+            'title' => 'Semua tuntutan',
+            'body' => 'Setiap bulan gaji dan tuntutan di dalamnya, dari kelulusan hingga bayaran.',
+            'who' => 'HR · Pengurusan',
+            'steps' => [
+                'Pilih bulan gaji di atas. Ia dibuka pada bulan yang perlu diuruskan dahulu.',
+                'Baca tiga langkah: belum lulus, sudah lulus, dibayar dalam gaji. Klik langkah untuk melihat tuntutannya.',
+                'Semak apa-apa di bawah Perlu perhatian.',
+            ],
+        ],
+    ] : null,
+    'altOn' => $initialTab === 'all',
 ])
 
 <div class="uj-lv uj-cl" x-data="{
@@ -300,9 +344,10 @@
         measure() {
             this.$root.closest('.uj-main')?.classList.toggle('uj-main--wide', this.tab === 'all');
             {{-- The page intro speaks to staff; on All claims it speaks to HR. --}}
-            window.dispatchEvent(new CustomEvent('uj-page-sub', { detail: this.tab === 'all' && @js((bool) config('amanahku.claims_hr_ledger'))
-                ? { en: 'See which payroll pays each claim, and what still waits for approval.', ms: 'Lihat gaji mana yang membayar setiap tuntutan, dan apa yang masih menunggu kelulusan.' }
+            window.dispatchEvent(new CustomEvent('uj-page-sub', { detail: this.tab === 'all'
+                ? { en: 'Each month\'s claims: who they wait for, what goes into the payroll and what is paid.', ms: 'Tuntutan setiap bulan: siapa yang ditunggu, apa yang masuk gaji dan apa yang sudah dibayar.' }
                 : null }));
+            window.dispatchEvent(new CustomEvent('uj-guide-alt', { detail: this.tab === 'all' }));
             {{-- On a phone the tab bar scrolls: keep the open tab in view. --}}
             this.$nextTick(() => {
                 const bar = this.$root.querySelector('.uj-lv-tabs');
@@ -558,14 +603,11 @@
         </div>
     @endif
 
-    {{-- ── All claims (management / hr): the HR view by payroll when switched on
-         (config amanahku.claims_hr_ledger), otherwise the company list production has. ── --}}
-    @if ($privileged && config('amanahku.claims_hr_ledger'))
+    {{-- ── All claims — the HR view (management / hr): each payroll month in three steps ── --}}
+    @if ($privileged)
         <div role="tabpanel" x-show="tab === 'all'" x-cloak class="uj-lv-panel">
             @include('partials.claims-hr-ledger')
         </div>
-    @elseif ($privileged)
-        @include('partials.claims-all-list')
     @endif
 </div>
 @endsection

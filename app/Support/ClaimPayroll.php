@@ -130,7 +130,7 @@ final class ClaimPayroll
         }
 
         $runByClaim = [];
-        Payslip::with('payrollRun:id,period,label,status,payment_date,finalized_at')
+        Payslip::with('payrollRun:id,period,kind,label,status,payment_date,finalized_at')
             ->whereIn('employee_id', $claims->pluck('employee_id')->unique()->values())
             ->whereNotNull('claim_ids')
             ->get(['id', 'employee_id', 'payroll_run_id', 'claim_ids'])
@@ -216,8 +216,8 @@ final class ClaimPayroll
             // claim paid by hand, so paying it separately could pay it twice.
             self::STATE_OUTSIDE => ['Not in any payroll: HR to check', 'Tiada dalam mana-mana gaji: HR perlu semak'],
             self::STATE_REBUILD => [
-                'Needs the '.$month->format('F Y').' payroll redone: HR to delete it and create it again',
-                'Gaji '.$month->locale('ms')->translatedFormat('F Y').' perlu dibuat semula: HR perlu padam dan cipta semula',
+                'HR to delete and recreate the '.$month->format('F Y').' payroll',
+                'HR perlu padam dan buat semula gaji '.$month->locale('ms')->translatedFormat('F Y'),
             ],
             default => null,
         };

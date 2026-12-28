@@ -500,7 +500,7 @@ class ClaimPayrollCutoffTest extends TestCase
             $entry = ClaimPayroll::forClaims(collect([$late]))[$late->id];
 
             $this->assertSame([ClaimPayroll::STATE_REBUILD, '2026-12'], [$entry['state'], $entry['period']], $case);
-            $this->assertSame(['Needs the December 2026 payroll redone: HR to delete it and create it again', 'Gaji Disember 2026 perlu dibuat semula: HR perlu padam dan cipta semula'],
+            $this->assertSame(['HR to delete and recreate the December 2026 payroll', 'HR perlu padam dan buat semula gaji Disember 2026'],
                 ClaimPayroll::stateText($entry), $case);
             $this->assertSame([], ClaimPayroll::outsidePayroll([$late->id => $entry]), $case);
 

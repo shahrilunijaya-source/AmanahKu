@@ -277,8 +277,6 @@ class ClaimController extends Controller
     {
         abort_unless($this->hasTenantRole($request, ['management', 'hr']), 403);
         abort_unless(app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'claims'), 404);
-        // Part of the HR view by payroll; while that is off the All claims list exports in the browser.
-        abort_unless(config('amanahku.claims_hr_ledger'), 404);
 
         $ledger = ClaimLedger::build($request);
         $ms = app()->isLocale('ms');
@@ -289,11 +287,11 @@ class ClaimController extends Controller
         $cell = fn ($v) => is_string($v) && preg_match('/^[=+\-@\t\r]/', $v) === 1 ? "'".$v : $v;
 
         $pm = $ledger['filters']['pm'];
-        // Say what the total really adds up, which follows ClaimLedger's totals: one payroll
-        // month leaves out claims no payroll takes; all months adds them in.
+        // Say what the total really adds up, which follows ClaimLedger's totals: the three
+        // steps only, so never rejected, cancelled or claims no payroll takes.
         $totalNote = match (true) {
             in_array($ledger['filters']['status'], ['rejected', 'cancelled'], true) => $ms ? 'tuntutan ditolak dan dibatalkan tidak dijumlahkan' : 'rejected and cancelled claims are not added up',
-            $pm === 'all' => $ms ? 'semua bulan; tidak termasuk yang ditolak dan dibatalkan' : 'all months; excludes rejected and cancelled',
+            $pm === 'all' => $ms ? 'semua bulan; tidak termasuk yang ditolak, dibatalkan dan yang tiada dalam mana-mana gaji' : 'all months; excludes rejected, cancelled and claims not in any payroll',
             default => $ms ? 'gaji '.$monthName($pm).'; tidak termasuk yang ditolak, dibatalkan dan yang tiada dalam mana-mana gaji'
                 : 'the '.$monthName($pm).' payroll; excludes rejected, cancelled and claims not in any payroll',
         };
@@ -303,8 +301,8 @@ class ClaimController extends Controller
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF"); // UTF-8 mark, so Excel reads Malay names right.
             fputcsv($out, $ms
-                ? ['Tarikh tuntutan', 'Pekerja', 'ID staf', 'Jabatan', 'Jenis', 'Tuntutan', 'Resit', 'Jumlah (RM)', 'Diluluskan oleh', 'Bulan gaji', 'Status', 'Dibayar pada']
-                : ['Claim date', 'Employee', 'Staff ID', 'Department', 'Type', 'Claim', 'Receipt', 'Amount (RM)', 'Approved by', 'Payroll month', 'Status', 'Paid on'], escape: '');
+                ? ['Tarikh tuntutan', 'Pekerja', 'ID staf', 'Jabatan', 'Jenis', 'Tuntutan', 'Resit', 'Jumlah (RM)', 'Diluluskan oleh', 'Bulan gaji', 'Langkah', 'Status', 'Dibayar pada']
+                : ['Claim date', 'Employee', 'Staff ID', 'Department', 'Type', 'Claim', 'Receipt', 'Amount (RM)', 'Approved by', 'Payroll month', 'Step', 'Status', 'Paid on'], escape: '');
             foreach ($ledger['list'] as $c) {
                 $m = $ledger['meta'][$c->id];
                 $who = ClaimLedger::approvedBy($c, $m);
@@ -320,13 +318,15 @@ class ClaimController extends Controller
                     number_format((float) $c->amount, 2, '.', ''),
                     implode(' · ', array_filter([$l($who['main']), $l($who['sub'])], fn (string $v) => $v !== '')),
                     $m['hasPayroll'] && ! $m['unpaid'] && $m['month'] !== null ? $monthName($m['month']) : '',
+                    // The same names as the screen's steps and groups.
+                    $l(ClaimLedger::GROUP_NAMES[$m['step']]),
                     // The paid date has its own column, so the status just says Paid.
                     $m['stage'] === 'paid' && ! $m['unpaid'] ? $l(ClaimLedger::STAGE_NAMES['paid'])
                         : implode(' · ', array_filter([$l($st['chip']), $l($st['note']), $l($st['reason'])], fn (string $v) => $v !== '')),
                     $day($m['paidOn']),
                 ]), escape: '');
             }
-            fputcsv($out, [$ms ? 'JUMLAH' : 'TOTAL', '', '', '', '', '', '', number_format($ledger['totals']['amount'], 2, '.', ''), '', '', $totalNote, ''], escape: '');
+            fputcsv($out, [$ms ? 'JUMLAH' : 'TOTAL', '', '', '', '', '', '', number_format($ledger['totals']['amount'], 2, '.', ''), '', '', '', $totalNote, ''], escape: '');
             fclose($out);
         }, 'company-claims-'.$pm.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
