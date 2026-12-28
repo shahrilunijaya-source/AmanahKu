@@ -310,7 +310,18 @@ class LeaveSetupController extends Controller
         }
 
         $before = $leaveType->replicate();
-        $leaveType->update($data);
+        $leaveType->fill($data);
+        // The same rows in a different key or row order (MySQL stores JSON keys sorted) are the
+        // same rule, not a change.
+        if ($leaveType->isDirty('service_tiers') && $before->serviceTiers() === $leaveType->serviceTiers()) {
+            $leaveType->service_tiers = $before->service_tiers;
+            $leaveType->syncOriginalAttribute('service_tiers');
+        }
+        // Saved without a change: nothing is written and nothing is added to the audit log.
+        if (! $leaveType->isDirty()) {
+            return back()->with('ok', app()->getLocale() === 'ms' ? 'Tiada perubahan untuk disimpan.' : 'Nothing changed, so nothing was saved.');
+        }
+        $leaveType->save();
         AuditLog::record('Updated leave type', $leaveType->name);
 
         $rebased = 0;
@@ -337,32 +348,49 @@ class LeaveSetupController extends Controller
         try {
             $data = $this->validateType($request, $leaveType->id);
         } catch (ValidationException) {
-            return response()->json(['year' => $year, 'staff' => null]);
+            return response()->json(['year' => $year, 'staff' => null, 'kept' => 0]);
         }
         if ($leaveType->is_unpaid) {
             $data['entitlement'] = 0;
         }
 
         $after = $leaveType->replicate()->fill($data);
-        if ($after->accrues() || $after->is_hr_granted_only || $after->deducts_from_leave_type_id !== null) {
-            return response()->json(['year' => $year, 'staff' => 0]);
+        if ($after->is_hr_granted_only || $after->deducts_from_leave_type_id !== null) {
+            return response()->json(['year' => $year, 'staff' => 0, 'kept' => 0]);
         }
 
-        $moves = fn (Employee $employee, int $atYear): bool => abs(LeaveLedger::ruleEntitlement($employee, $after, $atYear)
-            - LeaveLedger::ruleEntitlement($employee, $leaveType, $atYear)) > 0.001;
+        $differs = fn (float $was, float $now): bool => abs($now - $was) > 0.001;
+        $rows = LeaveBalance::where('leave_type_id', $leaveType->id)->where('year', '>=', $year)
+            ->whereNull('entitlement')->with('employee')->get()->filter(fn (LeaveBalance $row) => $row->employee !== null);
 
-        // Rows already open for that year or later move on save (rebaseOpenYears) unless HR
-        // typed the person's own total; people still to have theirs opened get the new rule.
-        $rows = LeaveBalance::where('leave_type_id', $leaveType->id)->where('year', '>=', $year)->with('employee')->get();
-        $affected = $rows->filter(fn (LeaveBalance $row) => $row->employee !== null && $row->entitlement === null && $moves($row->employee, (int) $row->year))
-            ->pluck('employee_id');
+        // Rows already open for that year or later move on save by the change in the rule
+        // (rebaseOpenYears), unless the type will earn monthly; a total HR typed by hand never moves.
+        $moved = $after->accrues() ? collect() : $rows->filter(fn (LeaveBalance $row) => $differs(
+            LeaveLedger::ruleEntitlement($row->employee, $leaveType, (int) $row->year),
+            LeaveLedger::ruleEntitlement($row->employee, $after, (int) $row->year),
+        ))->pluck('employee_id');
 
-        $opened = $rows->pluck('employee_id');
+        // Switching monthly earning on or off changes what a year opens at (0, or the rule),
+        // but rows already open keep their figure: those are told apart, not counted as moved.
+        $kept = $leaveType->accrues() === $after->accrues() ? collect() : $rows
+            ->filter(fn (LeaveBalance $row) => $differs(
+                LeaveLedger::openingBalance($row->employee, $leaveType, (int) $row->year),
+                LeaveLedger::openingBalance($row->employee, $after, (int) $row->year),
+            ))->pluck('employee_id')->diff($moved);
+
+        // People whose year is still to open get what the new rule opens at.
+        $opened = LeaveBalance::where('leave_type_id', $leaveType->id)->where('year', $year)->pluck('employee_id');
         $unopened = Employee::active()->whereNotIn('id', $opened)->get()
-            ->filter(fn (Employee $employee) => LeaveLedger::isEligible($employee, $leaveType) && $moves($employee, $year))
-            ->pluck('id');
+            ->filter(fn (Employee $employee) => LeaveLedger::isEligible($employee, $leaveType) && $differs(
+                LeaveLedger::openingBalance($employee, $leaveType, $year),
+                LeaveLedger::openingBalance($employee, $after, $year),
+            ))->pluck('id');
 
-        return response()->json(['year' => $year, 'staff' => $affected->merge($unopened)->unique()->count()]);
+        return response()->json([
+            'year' => $year,
+            'staff' => $moved->merge($unopened)->unique()->count(),
+            'kept' => $kept->unique()->count(),
+        ]);
     }
 
     /** The rule as one line for the audit log: "0y 15 · 5y 18" or "16 days flat". */
@@ -642,6 +670,36 @@ class LeaveSetupController extends Controller
             $added > 0 ? "$added public holidays added (verify the lunar-calendar dates)." : 'Those public holidays already exist.');
     }
 
+    /**
+     * The leave type form's errors in plain words, without field names: the form checks
+     * these first, so the server only says them when the browser was bypassed.
+     *
+     * @return array<string, string>
+     */
+    private static function typeMessages(bool $ms): array
+    {
+        $years = $ms ? 'Baris :position: guna tahun khidmat penuh dari 0 hingga 60.' : 'Row :position: use whole years of service from 0 to 60.';
+        $days = $ms ? 'Baris :position: guna 0 hingga 366 hari, dalam setengah hari.' : 'Row :position: use 0 to 366 days, in half days.';
+        $number = $ms ? 'Masukkan nombor 0 atau lebih.' : 'Enter a number of 0 or more.';
+
+        return [
+            'name.required' => $ms ? 'Beri nama jenis cuti ini.' : 'Give the leave type a name.',
+            'name.max' => $ms ? 'Nama paling panjang 80 aksara.' : 'The name can be at most 80 characters.',
+            'name.unique' => $ms ? 'Jenis cuti dengan nama ini sudah ada.' : 'A leave type with this name already exists.',
+            'entitlement.*' => $number,
+            'max_carry_forward.*' => $number,
+            'monthly_accrual_days.*' => $ms ? 'Guna 0 hingga 31 hari sebulan.' : 'Use 0 to 31 days a month.',
+            'min_notice_days.*' => $ms ? 'Guna hari penuh dari 0 hingga 365.' : 'Use whole days from 0 to 365.',
+            'deducts_from_leave_type_id.*' => $ms ? 'Pilih jenis cuti daripada senarai.' : 'Pick a leave type from the list.',
+            'service_tiers.max' => $ms ? 'Paling banyak 6 baris.' : 'At most 6 rows.',
+            'service_tiers.*.years.distinct' => $ms ? 'Baris :position: tahun khidmat itu sudah ada di baris lain.' : 'Row :position: that year of service is already in another row.',
+            'service_tiers.*.years.required_with' => $ms ? 'Baris :position: isi tahun khidmat.' : 'Row :position: enter the years of service.',
+            'service_tiers.*.years.*' => $years,
+            'service_tiers.*.days.required_with' => $ms ? 'Baris :position: isi bilangan hari.' : 'Row :position: enter the days.',
+            'service_tiers.*.days.*' => $days,
+        ];
+    }
+
     /** @return array<string,mixed> */
     private function validateType(Request $request, ?int $ignoreId = null): array
     {
@@ -655,6 +713,7 @@ class LeaveSetupController extends Controller
             }
         }
 
+        $ms = app()->getLocale() === 'ms';
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80', Rule::unique('leave_types', 'name')->where('tenant_id', $tid)->ignore($ignoreId)],
             'entitlement' => ['nullable', 'numeric', 'min:0', 'max:9999'],
@@ -672,14 +731,16 @@ class LeaveSetupController extends Controller
             'service_tiers' => ['nullable', 'array', 'max:6'],
             'service_tiers.*.years' => ['nullable', 'required_with:service_tiers.*.days', 'integer', 'min:0', 'max:60', 'distinct:strict'],
             'service_tiers.*.days' => ['nullable', 'required_with:service_tiers.*.years', 'numeric', 'min:0', 'max:366', 'multiple_of:0.5'],
-        ]);
+        ], self::typeMessages($ms));
 
         $tiers = collect($data['service_tiers'] ?? [])
             ->filter(fn ($t) => is_array($t) && ($t['years'] ?? null) !== null && ($t['days'] ?? null) !== null)
             ->map(fn (array $t) => ['years' => (int) $t['years'], 'days' => (float) $t['days']])
             ->sortBy('years')->values();
         if ($tiers->isNotEmpty() && $tiers->first()['years'] !== 0) {
-            throw ValidationException::withMessages(['service_tiers' => 'The first tier must start at 0 years, so new staff are covered too.']);
+            throw ValidationException::withMessages(['service_tiers' => $ms
+         ? 'Baris pertama mesti bermula dari 0 tahun, supaya staf baharu juga dapat cuti ini.'
+         : 'The first row must start at 0 years, so new staff get this leave too.']);
         }
         // A type that spends another type's balance, unpaid leave and granted quota carry no
         // yearly entitlement of their own, so no tiers either.
@@ -687,8 +748,10 @@ class LeaveSetupController extends Controller
             && ! LeaveType::whereKey($ignoreId)->where('is_unpaid', true)->exists();
         $data['service_tiers'] = $ownsEntitlement && $tiers->isNotEmpty() ? $tiers->all() : null;
         // Emergency-style types spend another type's balance and are never a quota themselves.
+        // Their figure is never used, so a new one starts at 0 and an existing one keeps what
+        // it holds (live Emergency holds 5): rewriting it would only add a false audit line.
         if (! empty($data['deducts_from_leave_type_id'])) {
-            $data['entitlement'] = 0;
+            $data['entitlement'] = $ignoreId !== null ? (float) LeaveType::whereKey($ignoreId)->value('entitlement') : 0;
         }
 
         $data['entitlement'] = $data['entitlement'] ?? 0;
