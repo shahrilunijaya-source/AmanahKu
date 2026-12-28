@@ -616,7 +616,7 @@ class ClaimPayrollCutoffTest extends TestCase
 
         $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])
             ->assertSessionHasErrors(['employee_id' => 'Aida already has a draft final pay run (December 2026 final pay). Review and finalise that draft, or delete it first to start again.']);
-        $this->actingHr()->withCookie('amanahku-lang', 'ms')->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])
+        $this->actingHr()->withUnencryptedCookie('amanahku-lang', 'ms')->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])
             ->assertSessionHasErrors(['employee_id' => 'Aida sudah ada draf gaji akhir (December 2026 final pay). Semak dan muktamadkan draf itu, atau padamkannya dahulu jika mahu bermula semula.']);
         $this->assertSame(1, PayrollRun::where('kind', 'final')->count());
 

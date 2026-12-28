@@ -308,7 +308,7 @@ class ClaimStatusTimelineTest extends TestCase
     public function test_the_receipt_message_follows_the_malay_screen(): void
     {
         // An encrypted cookie, as SetLocale reads it today.
-        $this->as($this->staff)->withCookie('amanahku-lang', 'ms')
+        $this->as($this->staff)->withUnencryptedCookie('amanahku-lang', 'ms')
             ->post(route('claims.store'), ['type' => 'expense', 'title' => 'Courier', 'amount' => 45, 'date' => '2026-12-20'])
             ->assertSessionHasErrors(['receipt' => 'Setiap tuntutan perlu ada resit atau dokumen sokongan. Lampirkan di langkah 3, kemudian hantar semula.']);
     }
