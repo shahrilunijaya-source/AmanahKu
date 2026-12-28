@@ -46,6 +46,8 @@ class ClaimHrLedgerTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // The HR view by payroll ships switched off; these tests are about it switched on.
+        config(['amanahku.claims_hr_ledger' => true]);
 
         $this->tenant = $this->company('acme', 'Acme');
         app(FeatureManager::class)->setTenant($this->tenant, 'module.payroll', true);

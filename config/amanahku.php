@@ -47,4 +47,10 @@ return [
     ],
     // How much page canvas is laid over the wallpaper, as a percentage.
     'wallpaper_dims' => ['none' => 0, 'soft' => 30, 'strong' => 55],
+
+    // The HR claims view by payroll (partials.claims-hr-ledger, ClaimLedger, the server CSV
+    // at claims.export). Off: the All claims tab keeps the company list production has had
+    // since 8ec5f9eb (partials.claims-all-list), and the export route is a 404. Being
+    // rebuilt on feature/claims-hr-flow, which switches it on here.
+    'claims_hr_ledger' => (bool) env('AMANAHKU_CLAIMS_HR_LEDGER', false),
 ];

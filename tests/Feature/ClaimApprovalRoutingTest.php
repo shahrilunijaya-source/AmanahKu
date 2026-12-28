@@ -441,6 +441,7 @@ class ClaimApprovalRoutingTest extends TestCase
 
     public function test_company_ledger_loads_one_whole_payroll_month_and_defaults_to_this_one(): void
     {
+        config(['amanahku.claims_hr_ledger' => true]);
         $this->travelTo('2026-06-25');
         $hr = $this->member('hr', 'HR Person');
         $someone = $this->member('employee', 'Someone');
