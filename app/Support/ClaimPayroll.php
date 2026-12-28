@@ -85,9 +85,9 @@ final class ClaimPayroll
      * month it is expected to go into, plus `due`, the month its submission date gives it
      * under today's cut-off day. A waiting claim is taken by the next monthly run HR makes,
      * so the expected month is never one already behind us: at least the month after the
-     * latest monthly run and never more than one month back (HR may still run last month in
-     * the first days of this one), or this month while the company has no run yet. Malaysian
-     * time throughout. `late` is true only when the claim missed its own
+     * latest monthly run, and at least this month. Last month is still allowed up to this
+     * month's cut-off day, while HR may yet run it late; after that a month without a run
+     * is skipped for good. With no run at all yet, this month. Malaysian time throughout. `late` is true only when the claim missed its own
      * month because HR ran that payroll before the claim was approved; a claim that moved
      * for another reason (the cut-off day changed, its month was never run) carries none.
      * Rejected and cancelled claims have no entry.
@@ -115,9 +115,11 @@ final class ClaimPayroll
 
         $taken = self::monthlyRuns();
         $cutoffDay = self::cutoffDay();
-        $thisMonth = now()->setTimezone(self::TIMEZONE)->startOfMonth();
-        $floor = $taken === [] ? $thisMonth->format('Y-m') : max(
-            $thisMonth->subMonthNoOverflow()->format('Y-m'),
+        $today = now()->setTimezone(self::TIMEZONE);
+        $thisMonth = $today->copy()->startOfMonth();
+        $earliest = ($taken !== [] && $today->day <= $cutoffDay ? $thisMonth->copy()->subMonthNoOverflow() : $thisMonth)->format('Y-m');
+        $floor = $taken === [] ? $earliest : max(
+            $earliest,
             CarbonImmutable::createFromFormat('!Y-m', max(array_keys($taken)))->addMonthNoOverflow()->format('Y-m'),
         );
         $out = [];

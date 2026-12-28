@@ -291,14 +291,36 @@ class ClaimPayrollCutoffTest extends TestCase
         $this->assertSame([$old->id], $this->claimIdsIn($this->createRun('2026-12')));
     }
 
-    public function test_an_old_waiting_claim_follows_the_latest_run_and_is_never_more_than_a_month_back(): void
+    public function test_last_month_without_a_run_is_named_only_until_this_months_cut_off(): void
     {
+        // Runs up to August, September skipped.
+        PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-08', 'kind' => 'monthly', 'label' => 'August 2026', 'status' => 'finalized']);
+        $dueAugust = $this->claim('2026-08-10 09:00:00');
+        $dueSeptember = $this->claim('2026-09-14 09:00:00');
+        $period = fn (Claim $c) => ClaimPayroll::forClaims(collect([$c]))[$c->id]['period'];
+
+        // Up to 25 Oct HR may still run September late, so September is still the month.
+        $this->travelTo(Carbon::parse('2026-10-25 23:59:00', 'Asia/Kuala_Lumpur'));
+        $this->assertSame('2026-09', $period($dueAugust));
+        $this->assertSame('2026-09', $period($dueSeptember));
+
+        // From the 26th, September is skipped for good: both read October.
+        $this->travelTo(Carbon::parse('2026-10-28 10:00:00', 'Asia/Kuala_Lumpur'));
+        $this->assertSame('2026-10', $period($dueAugust));
+        $this->assertSame('2026-10', $period($dueSeptember));
+
+        // Once October has been run, November.
+        PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-10', 'kind' => 'monthly', 'label' => 'October 2026', 'status' => 'draft']);
+        $this->assertSame('2026-11', $period($dueSeptember));
+    }
+
+    public function test_an_old_waiting_claim_after_a_long_gap_reads_this_month_or_the_next_one_run(): void
+    {
+        // Only run is May; a claim from 14 Sep on 28 Dec reads December.
+        PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-05', 'kind' => 'monthly', 'label' => 'May 2026', 'status' => 'finalized']);
         $old = $this->claim('2026-09-14 09:00:00');
         $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
-
-        // The company last ran August: November is the furthest back it can still be.
-        PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-08', 'kind' => 'monthly', 'label' => 'August 2026', 'status' => 'finalized']);
-        $this->assertSame('2026-11', ClaimPayroll::forClaims(collect([$old]))[$old->id]['period']);
+        $this->assertSame('2026-12', ClaimPayroll::forClaims(collect([$old]))[$old->id]['period']);
 
         // HR has already run December: January it is, the same month a new claim is told.
         PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-12', 'kind' => 'monthly', 'label' => 'December 2026', 'status' => 'draft']);
