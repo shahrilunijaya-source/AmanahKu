@@ -512,6 +512,27 @@ class ClaimPayrollCutoffTest extends TestCase
         }
     }
 
+    public function test_a_resigned_leaver_with_only_an_earlier_paid_month_waits_for_their_final_run_not_outside(): void
+    {
+        // November paid with Aida in it; she leaves 20 Dec, resigned, no December payslip.
+        $leaver = $this->employee('Aida');
+        $this->travelTo(Carbon::parse('2026-11-28 10:00:00', 'Asia/Kuala_Lumpur'));
+        $november = $this->createRun('2026-11');
+        $this->finalize($november);
+        $november->forceFill(['paid_at' => now()])->save();
+        $leaver->forceFill(['last_working_day' => '2026-12-20', 'status' => 'resigned'])->save();
+        $late = $this->claim('2026-12-26 09:00:00', 'approved', 80, $leaver);
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+
+        $entry = ClaimPayroll::forClaims(collect([$late]))[$late->id];
+        $this->assertSame([ClaimPayroll::STATE_WAITING, '2026-12'], [$entry['state'], $entry['period']]);
+        $this->assertNull(ClaimPayroll::stateText($entry));
+
+        // And the December final pay run does take it.
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])->assertSessionHasNoErrors();
+        $this->assertSame([$late->id], $this->claimIdsIn(PayrollRun::where('kind', 'final')->firstOrFail()));
+    }
+
     public function test_a_later_finalised_month_also_leaves_the_claim_outside_any_payroll(): void
     {
         $late = $this->leftOutOfLastPayroll(fn (PayrollRun $run) => $this->finalize($run));

@@ -165,10 +165,18 @@ final class ClaimPayroll
                     continue;
                 }
                 $holder = $lastPayroll[$claim->employee_id] ?? null;
-                if ($holder !== null) {
+                // Only a final run, or the monthly run of their leaving month (or later), is
+                // their last payroll. An earlier month's payslip is not: a final pay run for the
+                // leaving month can still be made, and it takes the claim.
+                $isLast = $holder !== null && ($holder->kind === 'final' || $holder->period >= $leaverMonth[$claim->employee_id]);
+                if ($isLast) {
                     // Their last payroll already holds their payslip, without this claim.
                     $period = $holder->period;
                     $state = self::canBeRedone($holder) ? self::STATE_REBUILD : self::STATE_OUTSIDE;
+                } elseif (in_array((int) $claim->employee_id, $gone, true)) {
+                    // Gone from the monthly payroll with no last payroll yet: their final pay run
+                    // for the leaving month will take it.
+                    $period = $leaverMonth[$claim->employee_id];
                 } else {
                     // Still on the monthly payroll, the next run takes all a leaver's claims.
                     $period = self::nextOpen(max($due, $floor), $taken);
