@@ -12,6 +12,7 @@ use App\Tenancy\CurrentTenant;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Which payroll a claim goes into. A claim submitted up to 23:59:59 on the cut-off day
@@ -26,6 +27,17 @@ final class ClaimPayroll
 {
     /** The cut-off is a wall-clock day in Malaysia, whatever APP_TIMEZONE is set to. */
     public const TIMEZONE = 'Asia/Kuala_Lumpur';
+
+    /**
+     * Takes the company's own row lock, so only one step at a time can hand claims to
+     * payroll or take one back: creating a run, and a staff member cancelling a claim.
+     * Call it first inside the transaction; on MySQL every read after it then sees the
+     * other step's committed payslips. One row lock, held for the length of the step.
+     */
+    public static function lockForTenant(): void
+    {
+        DB::table('tenants')->where('id', app(CurrentTenant::class)->id())->lockForUpdate()->first();
+    }
 
     public static function cutoffDay(): int
     {

@@ -12,6 +12,7 @@ use App\Models\Employee;
 use App\Models\Payslip;
 use App\Services\FeatureManager;
 use App\Support\AttachmentName;
+use App\Support\ClaimPayroll;
 use App\Tenancy\CurrentTenant;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
@@ -218,11 +219,11 @@ class ClaimController extends Controller
         $actor = $request->attributes->get('employee');
         abort_unless($actor && $actor->id === $claim->employee_id, 403);
         DB::transaction(function () use ($claim) {
-            // Lock the claim first: a run being created holds this same row lock until its
-            // payslips are written, so the check below sees them.
-            Claim::whereKey($claim->id)->lockForUpdate()->first();
+            // The same company lock a payroll run takes while it is being created, so the
+            // check below sees that run's payslips (or the run waits and skips this claim).
+            ClaimPayroll::lockForTenant();
             // A draft run's payslip already reimburses it; cancelling would still pay it out.
-            $holding = Payslip::with('payrollRun:id,label')->whereJsonContains('claim_ids', $claim->id)->lockForUpdate()->first();
+            $holding = Payslip::with('payrollRun:id,label')->whereJsonContains('claim_ids', $claim->id)->first();
             abort_if($holding !== null, 422, 'This claim is already in the '.($holding->payrollRun->label ?? 'current').' payroll, so it can no longer be cancelled. Ask HR if it needs to come out.');
 
             // Compare-and-set so a cancel can never overtake payroll finalising the claim.

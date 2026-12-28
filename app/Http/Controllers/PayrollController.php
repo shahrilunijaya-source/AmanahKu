@@ -1117,7 +1117,15 @@ class PayrollController extends Controller
         // pay date unless HR typed one in.
         $finalPayDate = $leaver === null ? null : $this->lastWorkingDayFor($leaver, $data['period'])?->toDateString();
 
-        $run = DB::transaction(function () use ($data, $kind, $leaver, $finalPayDate, $employees, $periodEnd, $catalog, $pulls, $excluded, $hrdfRate, &$overtimeWarnings) {
+        $run = DB::transaction(function () use ($tid, $data, $kind, $leaver, $finalPayDate, $employees, $periodEnd, $catalog, $pulls, $excluded, $hrdfRate, &$overtimeWarnings) {
+            // Two runs created at the same moment would both read the claims already taken
+            // before either wrote a payslip, and pay the same claim twice. The company row
+            // lock makes the second wait until the first has committed its payslips.
+            ClaimPayroll::lockForTenant();
+            if ($kind === 'monthly' && PayrollRun::where('tenant_id', $tid)->where('period', $data['period'])->where('kind', 'monthly')->exists()) {
+                throw ValidationException::withMessages(['period' => 'A payroll run already exists for '.$data['period'].'.']);
+            }
+
             $run = new PayrollRun([
                 'period' => $data['period'],
                 'kind' => $kind,

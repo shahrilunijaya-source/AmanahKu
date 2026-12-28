@@ -16,6 +16,7 @@ use App\Support\ClaimPayroll;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -333,5 +334,27 @@ class ClaimPayrollCutoffTest extends TestCase
 
         $entry = ClaimPayroll::forClaims(collect([$claim->fresh()]))[$claim->id];
         $this->assertSame(['2027-01', '2026-12', true], [$entry['period'], $entry['due'], $entry['late']]);
+    }
+
+    // ── One payroll step at a time per company ───────────────────
+
+    public function test_creating_a_run_and_cancelling_a_claim_both_take_the_company_row_lock(): void
+    {
+        $claim = $this->claim('2026-12-05 09:00:00');
+        $locksTenantRow = function (callable $step): bool {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $step();
+            $sql = collect(DB::getQueryLog())->pluck('query');
+            DB::disableQueryLog();
+
+            return $sql->contains(fn (string $q) => str_contains($q, 'from "tenants" where "id" = ?'));
+        };
+
+        $this->assertTrue($locksTenantRow(function () use ($claim) {
+            $this->actingAs($this->staffUser)->withSession(['current_tenant' => $this->tenant->id])
+                ->post(route('claims.cancel', $claim))->assertRedirect();
+        }));
+        $this->assertTrue($locksTenantRow(fn () => $this->createRun('2026-12')));
     }
 }
