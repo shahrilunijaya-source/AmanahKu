@@ -91,6 +91,8 @@ class LeaveReportController extends Controller
         $balanceType = $this->plannedBalanceType();
         $annualBalances = $balanceType
             ? LeaveBalance::where('leave_type_id', $balanceType->id)
+                // This year's headroom: balances are kept per year (see LeaveLedger).
+                ->where('year', now()->year)->where('opted_out', false)
                 ->when($visibleIds !== null, fn ($q) => $q->whereIn('employee_id', $visibleIds))
                 ->pluck('balance', 'employee_id')
             : collect();

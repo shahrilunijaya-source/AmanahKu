@@ -35,6 +35,27 @@ class LeaveLedger
     public const RULES_FROM = 2027;
 
     /**
+     * The year the release stamped on every balance row that existed before it. The old
+     * code kept one row per person and type, so whatever it charged came off this row.
+     */
+    public const LEGACY_YEAR = 2026;
+
+    /** Tries for a transaction MySQL ends with a deadlock before the error reaches the person. */
+    public const ATTEMPTS = 3;
+
+    /**
+     * Lock the person's employee row: the first statement of every transaction that reads
+     * or writes their balances. MySQL's REPEATABLE READ fixes a transaction's snapshot at
+     * its first plain read, so a lock taken later would still read the pending days as
+     * they were before a parallel request committed. Taken first, it queues parallel
+     * requests for the same person, and their first use of a new year row cannot deadlock.
+     */
+    public static function lockPerson(int $employeeId): void
+    {
+        Employee::withoutGlobalScopes()->whereKey($employeeId)->lockForUpdate()->value('id');
+    }
+
+    /**
      * Completed years of service on 31 December of $year, so a tier reached at any time in
      * the year counts for the whole year. No joined date counts as 0 (the lowest tier).
      */
@@ -84,26 +105,34 @@ class LeaveLedger
         $before = $employee->replicate();
         $before->joined_at = $previousJoinedAt;
 
-        // The audit line is tenant-owned; a write path with no active tenant (an import
-        // command) borrows the employee's for the duration.
+        $moved = 0;
+        self::inTenantOf($employee, fn () => DB::transaction(function () use ($employee, $before, &$moved): void {
+            self::lockPerson($employee->id);
+            self::followJoinedDateRows($employee, $before, $moved);
+        }, self::ATTEMPTS));
+
+        return $moved;
+    }
+
+    /**
+     * Audit lines are tenant-owned; a write path with no active tenant (an import or
+     * console command) borrows the employee's for the duration.
+     */
+    private static function inTenantOf(Employee $employee, callable $callback): void
+    {
         $context = app(CurrentTenant::class);
         $borrowed = ! $context->check();
         if ($borrowed) {
             $context->set($employee->tenant);
         }
 
-        $moved = 0;
         try {
-            DB::transaction(function () use ($employee, $before, &$moved): void {
-                self::followJoinedDateRows($employee, $before, $moved);
-            });
+            $callback();
         } finally {
             if ($borrowed) {
                 $context->set(null);
             }
         }
-
-        return $moved;
     }
 
     private static function followJoinedDateRows(Employee $employee, Employee $before, int &$moved): void
@@ -124,7 +153,9 @@ class LeaveLedger
                 continue;
             }
 
-            $row->update(['balance' => max(0, (float) $row->balance + $now - $was)]);
+            // The real figure, below zero included: days already taken over the new total
+            // are HR's to settle (leave:year-report lists them), not to write off here.
+            $row->update(['balance' => (float) $row->balance + $now - $was]);
             AuditLog::record('Leave entitlement followed joined date', $employee->name.' · '.$type->name.' '.$row->year
                 .' · '.rtrim(rtrim(number_format($was, 1), '0'), '.').' → '.rtrim(rtrim(number_format($now, 1), '0'), '.').' days');
             $moved++;
@@ -147,16 +178,27 @@ class LeaveLedger
         return $type->accrues() ? 0.0 : self::ruleEntitlement($employee, $type, $year);
     }
 
-    /** The type applies to this person: HR ticked it on Leave Setup, stored as a balance row in some year. */
+    /**
+     * The type applies to this person: HR ticked it on Leave Setup, stored as a balance row.
+     * This year's row decides (HR unticking keeps the row, marked opted_out); before this
+     * year is opened, any row of theirs that is not opted out does.
+     */
     public static function isEligible(Employee $employee, LeaveType $type): bool
     {
-        return LeaveBalance::where('employee_id', $employee->id)->where('leave_type_id', $type->id)->exists();
+        $rows = fn () => LeaveBalance::where('employee_id', $employee->id)->where('leave_type_id', $type->id);
+        $current = $rows()->where('year', now()->year)->value('opted_out');
+        if ($current !== null) {
+            return ! (bool) $current;
+        }
+
+        return $rows()->where('opted_out', false)->exists();
     }
 
     /**
      * The person's balance row for $type and $year, opened from the rules on first use, with
      * last year's carry-forward added once that year is over. Null when the type does not
-     * apply to them. With $create false a missing row comes back unsaved (for previews that
+     * apply to them, and for a past year they have no row for: the rules never open a year
+     * that is already over (its days were never granted). With $create false a missing row comes back unsaved (for previews that
      * must not write); with $lock the row is locked for the rest of the transaction.
      */
     public static function rowFor(Employee $employee, LeaveType $type, int $year, bool $lock = false, bool $create = true): ?LeaveBalance
@@ -167,7 +209,7 @@ class LeaveLedger
         $row = ($lock ? $query()->lockForUpdate() : $query())->first();
 
         if ($row === null) {
-            if ($type->is_hr_granted_only || ! self::isEligible($employee, $type)) {
+            if ($type->is_hr_granted_only || $year < now()->year || ! self::isEligible($employee, $type)) {
                 return null;
             }
 
@@ -190,14 +232,12 @@ class LeaveLedger
     /**
      * Add last year's unused days to this year's row, up to the type's max_carry_forward
      * (empty = nothing carries), once last year is over. Runs once per row: the
-     * carried_forward stamp is set in the same conditional update that adds the days.
-     *
-     * shortcut: a change to last year's balance after it was carried (a late cancel) does
-     * not move the carry; HR adjusts on Leave Setup. Upgrade if that becomes common.
+     * carried_forward stamp is set in the same conditional update that adds the days. A
+     * later change to last year's balance reworks the carry (see recarry()).
      */
     public static function rollIn(LeaveBalance $row, LeaveType $type): void
     {
-        if ($row->year === null || $row->carried_forward !== null || $row->year > now()->year) {
+        if ($row->year === null || $row->carried_forward !== null || $row->opted_out || $row->year > now()->year) {
             return;
         }
 
@@ -216,16 +256,151 @@ class LeaveLedger
     }
 
     /**
+     * Last year's balance moved after it was carried into this one (2026 leave approved
+     * in January, say): work the carry out again from the real balance, at the type's
+     * current cap, and move this year's balance by the difference. Days already used from
+     * a carry that no longer exists are not hidden: the balance may go below zero, which
+     * the audit log and leave:year-report show HR. Called from LeaveBalance's updated event.
+     */
+    public static function recarry(LeaveBalance $previous): void
+    {
+        // Nothing carries into a year that has not started yet.
+        if ($previous->year === null || $previous->year + 1 > now()->year) {
+            return;
+        }
+
+        $row = LeaveBalance::with('leaveType')->where('employee_id', $previous->employee_id)
+            ->where('leave_type_id', $previous->leave_type_id)->where('year', $previous->year + 1)
+            ->whereNotNull('carried_forward')->lockForUpdate()->first();
+        $type = $row?->leaveType;
+        if ($row === null || $type === null) {
+            return;
+        }
+
+        $carried = min(max(0.0, (float) $previous->balance), (float) ($type->max_carry_forward ?? 0));
+        $was = (float) $row->carried_forward;
+        if (abs($carried - $was) < 0.001) {
+            return;
+        }
+
+        $employee = $row->employee;
+        $row->update(['carried_forward' => $carried, 'balance' => (float) $row->balance + $carried - $was]);
+
+        if ($employee !== null) {
+            $num = fn (float $v): string => rtrim(rtrim(number_format($v, 1), '0'), '.');
+            self::inTenantOf($employee, fn () => AuditLog::record('Carry-forward reworked',
+                $employee->name.' · '.$type->name.' '.$row->year.' · carried '.$num($was).' → '.$num($carried)
+                .' days · '.$num((float) $row->balance).' left'));
+        }
+    }
+
+    /**
+     * Hand back what an approved request took. A request approved by this code records
+     * its charge, entry by entry. One approved before it took all its days from the
+     * person's single balance row, now their LEGACY_YEAR row, so that is where they go
+     * back, whatever year the dates are in.
+     */
+    public static function refund(LeaveRequest $request): void
+    {
+        $employee = $request->employee;
+        if ($employee === null) {
+            return;
+        }
+
+        if ($request->charged === null) {
+            $type = $request->leaveType ? self::balanceTypeOf($request->leaveType) : null;
+            $entries = $type ? [[$type->id, $type->is_hr_granted_only ? null : self::LEGACY_YEAR, (float) $request->days]] : [];
+        } else {
+            $entries = $request->charged;
+        }
+
+        foreach ($entries as [$typeId, $year, $days]) {
+            $type = LeaveType::find($typeId);
+            if ($type === null || $days <= 0) {
+                continue;
+            }
+
+            $row = LeaveBalance::where('employee_id', $employee->id)->where('leave_type_id', $type->id)
+                ->when($year === null, fn ($q) => $q->whereNull('year'), fn ($q) => $q->where('year', $year))
+                ->lockForUpdate()->first();
+            $row?->increment('balance', (float) $days);
+        }
+    }
+
+    /**
+     * The person's own pending or approved leave sharing a date with $from..$to, as the
+     * shared stretch of each. Two half days on the same date do not clash when one is the
+     * morning and the other the afternoon.
+     *
+     * @return list<array{from: Carbon, to: Carbon}>
+     */
+    public static function overlaps(Employee $employee, Carbon $from, Carbon $to, ?string $halfDayPeriod): array
+    {
+        return LeaveRequest::where('employee_id', $employee->id)
+            ->whereIn('status', [...self::PENDING, 'approved'])
+            ->whereDate('date_from', '<=', $to->toDateString())
+            ->whereDate('date_to', '>=', $from->toDateString())
+            ->orderBy('date_from')
+            ->get()
+            ->reject(fn (LeaveRequest $r) => $halfDayPeriod !== null && $r->isHalfDay() && $r->half_day_period !== $halfDayPeriod)
+            ->map(fn (LeaveRequest $r) => [
+                'from' => $r->date_from->max($from)->copy(),
+                'to' => $r->date_to->min($to)->copy(),
+            ])
+            ->values()->all();
+    }
+
+    /**
+     * Open $year for every active person who held a row last year and whose $year is not
+     * open yet (no row, or a row opened early, in December, that has not taken its carry),
+     * so Leave Setup, payslips, approval rows and the dashboard read the new year even when
+     * the 1 January job did not run. Cheap when there is nothing to open. Returns people opened.
+     */
+    public static function openYearForStaff(int $year): int
+    {
+        if ($year > now()->year) {
+            return 0;
+        }
+
+        $people = Employee::active()
+            ->whereHas('allLeaveBalances', fn ($q) => $q->where('year', $year - 1)
+                ->whereHas('leaveType', fn ($t) => $t->whereNull('deducts_from_leave_type_id')->where('is_hr_granted_only', false))
+                ->whereNotExists(fn ($n) => $n->from('leave_balances as opened')
+                    ->whereColumn('opened.employee_id', 'leave_balances.employee_id')
+                    ->whereColumn('opened.leave_type_id', 'leave_balances.leave_type_id')
+                    ->where('opened.year', $year)
+                    ->where(fn ($w) => $w->whereNotNull('opened.carried_forward')->orWhere('opened.opted_out', true))))
+            ->get();
+
+        foreach ($people as $employee) {
+            self::openYear($employee, $year);
+        }
+
+        return $people->count();
+    }
+
+    /**
      * Open this year's row of every yearly type the person holds, so screens read this
      * year's numbers even before the 1 January job has run. Idempotent.
      */
     public static function openYear(Employee $employee, int $year): void
     {
         $typeIds = LeaveBalance::where('employee_id', $employee->id)->whereNotNull('year')->distinct()->pluck('leave_type_id');
-
-        foreach (LeaveType::whereIn('id', $typeIds)->where('is_hr_granted_only', false)->whereNull('deducts_from_leave_type_id')->get() as $type) {
-            self::rowFor($employee, $type, $year);
+        $types = LeaveType::whereIn('id', $typeIds)->where('is_hr_granted_only', false)->whereNull('deducts_from_leave_type_id')->get();
+        $missing = $types->pluck('id')->diff(
+            LeaveBalance::where('employee_id', $employee->id)->where('year', $year)
+                ->where(fn ($q) => $q->whereNotNull('carried_forward')->orWhere('opted_out', true))->pluck('leave_type_id')
+        );
+        if ($missing->isEmpty() && $year <= now()->year) {
+            return;
         }
+
+        DB::transaction(function () use ($employee, $types, $year): void {
+            self::lockPerson($employee->id);
+            foreach ($types as $type) {
+                self::rowFor($employee, $type, $year);
+            }
+        }, self::ATTEMPTS);
     }
 
     /** The type whose balance a request of $type spends: its own, or the one it deducts from (Emergency → Annual). */
@@ -414,7 +589,7 @@ class LeaveLedger
         foreach ($types as $type) {
             for ($year = now()->year - 1; $year <= now()->year + 2; $year++) {
                 $row = self::rowFor($employee, $type, $year, create: false);
-                if ($row === null || ($year < now()->year && ! $row->exists)) {
+                if ($row === null || $row->opted_out || ($year < now()->year && ! $row->exists)) {
                     continue;
                 }
 

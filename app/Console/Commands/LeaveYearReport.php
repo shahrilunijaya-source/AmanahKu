@@ -55,6 +55,7 @@ class LeaveYearReport extends Command
                 $wrong = $this->wrongYear($legacyYear, $before);
                 $this->balances($legacyYear, $wrong);
                 $this->emergency($legacyYear);
+                $this->belowZero();
                 $this->setupGaps();
             }
         } finally {
@@ -165,12 +166,12 @@ class LeaveYearReport extends Command
                 $this->num($nextTotal),
                 $this->num($carry),
                 $this->num($nextUsed),
-                $this->num(max(0.0, $nextTotal + $carry - $nextUsed)),
+                $this->num($nextTotal + $carry - $nextUsed),
             ];
         }
 
         $this->newLine();
-        $this->line("Balances: {$legacyYear} as stored (it does not change), and {$nextYear} under the rules. Carry = the stored {$legacyYear} balance up to the type's max carry forward; a total typed for {$legacyYear} is not copied into {$nextYear}; {$nextYear} used = approved and pending days that fall in {$nextYear}:");
+        $this->line("Balances: {$legacyYear} as stored (it does not change), and {$nextYear} under the rules. Carry = the stored {$legacyYear} balance up to the type's max carry forward; a total typed for {$legacyYear} is not copied into {$nextYear}; {$nextYear} used = approved and pending days that fall in {$nextYear} and will come off it (days the old code already took from {$legacyYear} are not counted again; they are in the list above):");
         $rows === []
             ? $this->line('  none')
             : $this->table([
@@ -244,12 +245,36 @@ class LeaveYearReport extends Command
             : $this->table(['Person', 'Type', 'Own balance', "Taken {$legacyYear}", 'Annual if those days came off it'], $rows);
     }
 
+    /**
+     * Balances below zero: days already used from a carry that a late change to the year
+     * before took away again (see LeaveLedger::recarry). HR decides how to settle them.
+     */
+    private function belowZero(): void
+    {
+        $this->newLine();
+        $rows = LeaveBalance::with(['employee', 'leaveType'])->whereNotNull('year')->where('balance', '<', 0)
+            ->orderBy('year')->get()
+            ->filter(fn (LeaveBalance $b) => $b->employee !== null)
+            ->map(fn (LeaveBalance $b) => [
+                $b->employee->name, $b->leaveType?->name, $b->year, $this->num((float) $b->balance),
+                $b->carried_forward === null ? '-' : $this->num((float) $b->carried_forward),
+            ])->values()->all();
+
+        $this->line('Balances below zero (days used from a carry that a later change took away; HR to settle):');
+        $rows === []
+            ? $this->line('  none')
+            : $this->table(['Person', 'Type', 'Year', 'Left', 'Carried now'], $rows);
+    }
+
     private function approvedOrPendingIn(Employee $employee, LeaveType $type, int $year): float
     {
         return (float) LeaveRequest::with('leaveType')->where('employee_id', $employee->id)
             ->whereIn('status', ['approved', ...LeaveLedger::PENDING])
             ->whereHas('leaveType', fn ($t) => $t->where(fn ($w) => $w->whereKey($type->id)->orWhere('deducts_from_leave_type_id', $type->id)))
             ->whereDate('date_from', '<=', $year.'-12-31')->whereDate('date_to', '>=', $year.'-01-01')
+            // Approved by the old code (no charge recorded): those days came off the old
+            // single balance, now the 2026 row, so they are not spent from $year again.
+            ->where(fn ($q) => $q->where('status', '!=', 'approved')->orWhereNotNull('charged'))
             ->get()->sum(fn (LeaveRequest $r) => LeaveLedger::daysByYear($r)[$year] ?? 0.0);
     }
 

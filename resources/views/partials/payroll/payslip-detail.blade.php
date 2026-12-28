@@ -1,6 +1,10 @@
 {{-- One payslip in full, mirroring the PDF. Both read PayslipPdfData::build so the screen and the
      download can never disagree. $p is the payslip; $ackable shows the Acknowledge control (My Payroll only). --}}
 @php
+    // This year's balances, opened even if the 1 January job did not run.
+    if ($p->employee) {
+        \App\Services\LeaveLedger::openYear($p->employee, now()->year);
+    }
     $p->loadMissing(['employee.salaryStructure', 'employee.department', 'employee.employmentType', 'employee.leaveBalances.leaveType', 'employee.tenant', 'payrollRun', 'lines']);
     $d = app(\App\Services\Payroll\PayslipPdfData::class)->build($p);
     $statusColor = ['draft' => 'var(--amber)', 'approved' => 'var(--info)', 'finalized' => 'var(--success)'];
@@ -16,8 +20,10 @@
     $payDate = ($run?->payment_date ?? $run?->finalized_at)?->format('d/m/Y');
     $partial = $p->days_employed !== null && $p->days_in_month !== null && $p->days_employed < $p->days_in_month;
     $na = fn ($v) => ($v === null || $v === '') ? 'N/A' : $v;
-    $balances = $emp?->leaveBalances->reject(fn ($b) => $b->leaveType?->is_hr_granted_only)
-        ->sortBy(fn ($b) => match ($b->leaveType?->name) { 'Annual' => 0, 'Medical' => 1, default => 2 })->take(2) ?? collect();
+    // The balances of the payslip's own year: a December payslip keeps showing December's year.
+    $balanceYear = $run?->period ? (int) substr((string) $run->period, 0, 4) : now()->year;
+    $balances = ($emp?->leaveBalancesFor($balanceYear) ?? collect())->reject(fn ($b) => $b->leaveType?->is_hr_granted_only)
+        ->sortBy(fn ($b) => match ($b->leaveType?->name) { 'Annual' => 0, 'Medical' => 1, default => 2 })->take(2);
     $statRows = [['EPF', 'epf'], ['SOCSO', 'socso'], ['EIS', 'eis'], ['PCB', 'pcb'], ['HRDF', 'hrdf']];
     if ($s?->skbbk_opt_in) {
         $statRows[] = ['SKBBK', 'skbbk'];

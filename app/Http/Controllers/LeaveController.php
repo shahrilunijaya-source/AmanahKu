@@ -120,31 +120,6 @@ class LeaveController extends Controller
         // the only place the 0.5 originates.
         $days = $isHalfDay ? 0.5 : LeaveRequest::countDays(Carbon::parse($data['date_from']), Carbon::parse($data['date_to']), $type->counts_calendar_days);
 
-        // A granted quota is a hard ceiling. Every other type may overrun its balance and
-        // have the excess approved as unpaid (see applyApproval), but replacement days are
-        // days already worked: there is no such thing as taking more of them than were
-        // earned, so the application is refused here rather than half-approved later.
-        // Days already awaiting a decision are counted as spent, otherwise two pending
-        // applications could each pass this check and together overdraw the quota.
-        if ($type->is_hr_granted_only) {
-            $granted = (float) ($employee->leaveBalances()
-                ->where('leave_type_id', $type->id)->value('balance') ?? 0);
-            $awaiting = (float) $employee->leaveRequests()
-                ->where('leave_type_id', $type->id)
-                ->whereIn('status', ['submitted', 'verified'])
-                ->sum('days');
-            $left = $granted - $awaiting;
-
-            if ($days > $left) {
-                return back()->withInput()->withErrors([
-                    'leave_type_id' => 'You have '.rtrim(rtrim(number_format($left, 1), '0'), '.')
-                        .' day'.($left == 1 ? '' : 's').' of '.$type->name.' quota left'
-                        .($awaiting > 0 ? ' (days awaiting a decision are already counted)' : '')
-                        .'. Ask HR to grant more.',
-                ]);
-            }
-        }
-
         $attachmentPath = null;
         $attachmentName = null;
         if ($file = $request->file('attachment')) {
@@ -169,38 +144,85 @@ class LeaveController extends Controller
         $leave->setRelation('employee', $employee);
         $leave->setRelation('leaveType', $type);
 
-        // Each day is checked against its own year's balance, with the days of requests
-        // still awaiting a decision counted as spent. The year rows stay locked until the
-        // request is saved, so two applications sent at once are checked one after the
-        // other and the second sees the first. Planned leave over the balance is refused;
-        // unplanned leave (Emergency) goes in, its uncovered days shown as unpaid.
+        // Every check runs with the person's row locked until the request is saved, so two
+        // applications sent at once are checked one after the other and the second sees
+        // the first. Each day is checked against its own year's balance, with the days of
+        // requests still awaiting a decision counted as spent. Planned leave over the
+        // balance is refused; unplanned leave (Emergency) goes in, its uncovered days shown
+        // as unpaid.
         $summary = null;
-        $overBy = DB::transaction(function () use ($leave, $type, &$summary): array {
-            if (! $type->is_hr_granted_only) {
-                $plan = LeaveLedger::plan($leave, lock: true, countPending: true);
-                $summary = LeaveLedger::summary($plan['segments']);
+        $refusal = DB::transaction(function () use ($leave, $type, $employee, $days, $data, &$summary): ?array {
+            LeaveLedger::lockPerson($employee->id);
+            // A retry after a deadlock starts again from an unsaved request.
+            if ($leave->exists) {
+                $leave->exists = false;
+                unset($leave->id);
+            }
+            $num = fn (float $v): string => rtrim(rtrim(number_format($v, 1), '0'), '.');
 
-                if ($plan['hasQuota'] && ! $type->is_unplanned && $summary['unpaid'] > 0) {
-                    return $this->shortYears($plan['segments']);
+            // No day is charged twice: the person's own pending or approved leave on any of
+            // these dates refuses the request. A morning and an afternoon half day on the
+            // same date are the one overlap that is allowed.
+            $overlaps = LeaveLedger::overlaps($employee, $leave->date_from, $leave->date_to, $data['half_day_period'] ?? null);
+            if ($overlaps !== []) {
+                return ['date_from', ($this->filedOnBehalf($leave) ? $employee->name.' already has' : 'You already have').' leave on '
+                    .collect($overlaps)->map(fn (array $o) => $this->dayRange($o['from'], $o['to']))->unique()->implode(', ')
+                    .'. Change the dates, or cancel that leave first.'];
+            }
+
+            // A granted quota is a hard ceiling. Every other type may overrun its balance
+            // and have the excess approved as unpaid (see applyApproval), but replacement
+            // days are days already worked: there is no such thing as taking more of them
+            // than were earned, so the application is refused here rather than
+            // half-approved later. Days awaiting a decision are counted as spent.
+            if ($type->is_hr_granted_only) {
+                $granted = (float) (LeaveLedger::rowFor($employee, $type, $leave->date_from->year, lock: true)->balance ?? 0);
+                $awaiting = (float) $employee->leaveRequests()->where('leave_type_id', $type->id)
+                    ->whereIn('status', LeaveLedger::PENDING)->sum('days');
+                $left = $granted - $awaiting;
+
+                if ($days > $left) {
+                    return ['leave_type_id', 'You have '.$num($left).' day'.($left == 1 ? '' : 's').' of '.$type->name.' quota left'
+                        .($awaiting > 0 ? ' (days awaiting a decision are already counted)' : '').'. Ask HR to grant more.'];
                 }
+
+                $leave->save();
+
+                return null;
+            }
+
+            // A year that is already over is never opened from the rules: without a balance
+            // row for it there is nothing to charge those days to.
+            $balanceType = LeaveLedger::balanceTypeOf($type);
+            if ($balanceType && LeaveLedger::isEligible($employee, $balanceType)) {
+                foreach (array_keys(LeaveLedger::daysByYear($leave)) as $year) {
+                    if ($year < now()->year && LeaveLedger::rowFor($employee, $balanceType, $year, create: false) === null) {
+                        return ['date_from', 'There is no '.$balanceType->name.' balance for '.$year.', so leave in '.$year
+                            .' cannot be applied for here. Ask HR if a '.$year.' absence needs recording.'];
+                    }
+                }
+            }
+
+            $plan = LeaveLedger::plan($leave, lock: true, countPending: true);
+            $summary = LeaveLedger::summary($plan['segments']);
+
+            if ($plan['hasQuota'] && ! $type->is_unplanned && $summary['unpaid'] > 0) {
+                return ['date_from', 'That is more '.$type->name.' leave than you have left for '
+                    .collect($this->shortYears($plan['segments']))->map(fn (float $d, int $y) => $y.' ('.$num($d).' day'.($d == 1 ? '' : 's').' over)')->implode(' and ')
+                    .'. Days awaiting a decision are counted. Shorten the dates, or apply for Unpaid leave instead.'];
             }
 
             $leave->save();
 
-            return [];
-        });
+            return null;
+        }, LeaveLedger::ATTEMPTS);
 
-        if ($overBy !== []) {
+        if ($refusal !== null) {
             if ($attachmentPath) {
                 Storage::disk(self::ATTACHMENT_DISK)->delete($attachmentPath);
             }
-            $num = fn (float $v): string => rtrim(rtrim(number_format($v, 1), '0'), '.');
 
-            return back()->withInput()->withErrors([
-                'date_from' => 'That is more '.$type->name.' leave than you have left for '
-                    .collect($overBy)->map(fn (float $d, int $y) => $y.' ('.$num($d).' day'.($d == 1 ? '' : 's').' over)')->implode(' and ')
-                    .'. Days awaiting a decision are counted. Shorten the dates, or apply for Unpaid leave instead.',
-            ]);
+            return back()->withInput()->withErrors([$refusal[0] => $refusal[1]]);
         }
 
         $body = $employee->name.' · '.$days.' day'.($days == 1 ? '' : 's');
@@ -234,6 +256,22 @@ class LeaveController extends Controller
             : '';
 
         return back()->with('ok', "Leave application submitted{$for} ({$days} day".($days == 1 ? '' : 's').$unpaidNote.').');
+    }
+
+    /** "4 Jan", "4–5 Jan", "30 Dec – 2 Jan": a stretch of dates in a sentence. */
+    private function dayRange(Carbon $from, Carbon $to): string
+    {
+        return match (true) {
+            $from->isSameDay($to) => $from->format('j M'),
+            $from->isSameMonth($to, true) => $from->format('j').'–'.$to->format('j M'),
+            default => $from->format('j M').' – '.$to->format('j M'),
+        };
+    }
+
+    /** HR or a manager filed this request for someone else. */
+    private function filedOnBehalf(LeaveRequest $leave): bool
+    {
+        return $leave->filed_by_id !== null;
     }
 
     /**
@@ -296,6 +334,7 @@ class LeaveController extends Controller
         $actorId = $request->attributes->get('employee')?->id;
 
         $balanceAfter = DB::transaction(function () use ($employee, $type, $days, $data, $actorId): float {
+            LeaveLedger::lockPerson($employee->id);
             // tenant_id is auto-filled by the BelongsToTenant trait.
             $employee->leaveGrants()->create([
                 'leave_type_id' => $type->id,
@@ -369,6 +408,7 @@ class LeaveController extends Controller
         $num = fn (float $v): string => rtrim(rtrim(number_format($v, 1), '0'), '.');
 
         $balanceAfter = DB::transaction(function () use ($leaveGrant, $employee, $type, $days, $delta, $data): ?float {
+            LeaveLedger::lockPerson($employee->id);
             $balance = $employee->leaveBalances()
                 ->where('leave_type_id', $type->id)
                 ->lockForUpdate()
@@ -541,6 +581,8 @@ class LeaveController extends Controller
         $unpaidDays = 0.0;
 
         $flipped = DB::transaction(function () use ($leaveRequest, $actorId, &$reconciled, &$unpaidDays) {
+            // The person first: see LeaveLedger::lockPerson.
+            LeaveLedger::lockPerson($leaveRequest->employee_id);
             // Atomic compare-and-set: two concurrent approves can both pass the status
             // check, but only one flips verified→approved here. The loser matches zero
             // rows and must NOT decrement the balance again.
@@ -567,11 +609,15 @@ class LeaveController extends Controller
                 // already worked into unpaid leave is the wrong way to settle that. The
                 // balance simply floors at zero.
                 $balance = LeaveLedger::rowFor($leaveRequest->employee, $type, $leaveRequest->date_from->year, lock: true);
+                $taken = $balance ? min((float) $leaveRequest->days, max(0.0, (float) $balance->balance)) : 0.0;
                 $balance?->update(['balance' => max(0, $balance->balance - (float) $leaveRequest->days)]);
+                $leaveRequest->update(['charged' => $balance ? [[$type->id, null, $taken]] : []]);
             } elseif ($type) {
                 $plan = LeaveLedger::plan($leaveRequest, lock: true);
                 if ($plan['hasQuota']) {
                     ['unpaid' => $unpaidDays, 'overflow' => $overflow] = $this->settle($leaveRequest, $plan, $actorId);
+                } else {
+                    $leaveRequest->update(['charged' => []]);
                 }
             }
 
@@ -624,16 +670,25 @@ class LeaveController extends Controller
     private function settle(LeaveRequest $leaveRequest, array $plan, ?int $actorId): array
     {
         $segments = $plan['segments'];
-        $charge = function (array $byYear) use ($plan): void {
+        // Takes the days off each year's row and returns what was taken, entry by entry, so
+        // a cancel can hand back exactly that.
+        $charge = function (array $byYear) use ($plan): array {
+            $taken = [];
             foreach ($byYear as $year => $days) {
                 $row = $plan['rows'][$year] ?? null;
-                $row?->update(['balance' => max(0, (float) $row->balance - $days)]);
+                if ($row === null) {
+                    continue;
+                }
+                $taken[] = [$row->leave_type_id, $year, min((float) $days, max(0.0, (float) $row->balance))];
+                $row->update(['balance' => max(0, (float) $row->balance - $days)]);
             }
+
+            return $taken;
         };
 
         $unpaidDays = (float) collect($segments)->where('paid', false)->sum('days');
         if ($unpaidDays <= 0) {
-            $charge(LeaveLedger::daysByYear($leaveRequest));
+            $leaveRequest->update(['charged' => $charge(LeaveLedger::daysByYear($leaveRequest))]);
 
             return ['unpaid' => 0.0, 'overflow' => []];
         }
@@ -646,11 +701,13 @@ class LeaveController extends Controller
         if (! $unpaid) {
             AuditLog::record('Leave over balance', $leaveRequest->employee->name.' · '
                 .$unpaidDays.'d unconverted — no Unpaid leave type configured');
+            $taken = [];
             foreach ($segments as $segment) {
                 if ($segment['paid']) {
-                    $charge($segment['byYear']);
+                    $taken = [...$taken, ...$charge($segment['byYear'])];
                 }
             }
+            $leaveRequest->update(['charged' => $taken]);
 
             return ['unpaid' => 0.0, 'overflow' => []];
         }
@@ -666,13 +723,10 @@ class LeaveController extends Controller
             $from = $i === 0 ? $requestFrom->copy() : Carbon::parse($segments[$i - 1]['to'])->addDay();
             $to = $i === $last ? $requestTo->copy() : Carbon::parse($segment['to']);
             $segmentType = $segment['paid'] ? $originalType : $unpaid;
-
-            if ($segment['paid']) {
-                $charge($segment['byYear']);
-            }
+            $taken = $segment['paid'] ? $charge($segment['byYear']) : [];
 
             if ($i === 0) {
-                $leaveRequest->update(['leave_type_id' => $segmentType->id, 'date_from' => $from, 'date_to' => $to, 'days' => $segment['days']]);
+                $leaveRequest->update(['leave_type_id' => $segmentType->id, 'date_from' => $from, 'date_to' => $to, 'days' => $segment['days'], 'charged' => $taken]);
                 $leaveRequest->setRelation('leaveType', $segmentType);
 
                 continue;
@@ -681,10 +735,12 @@ class LeaveController extends Controller
             $overflow[] = LeaveRequest::create([
                 'tenant_id' => $leaveRequest->tenant_id,
                 'employee_id' => $leaveRequest->employee_id,
+                'part_of_id' => $leaveRequest->id,
                 'leave_type_id' => $segmentType->id,
                 'date_from' => $from,
                 'date_to' => $to,
                 'days' => $segment['days'],
+                'charged' => $taken,
                 'reason' => $leaveRequest->reason,
                 'status' => 'approved',
                 'verified_by_id' => $leaveRequest->verified_by_id,
@@ -711,9 +767,11 @@ class LeaveController extends Controller
         abort_unless($actor && $actor->id === $leaveRequest->employee_id, 403);
 
         $cancelled = DB::transaction(function () use ($leaveRequest) {
+            LeaveLedger::lockPerson($leaveRequest->employee_id);
             // Row lock so a cancel can never race past an approval that already decremented
             // the balance — the eligibility check and the flip happen against the same row.
-            $fresh = LeaveRequest::whereKey($leaveRequest->id)->lockForUpdate()->first();
+            // A stretch split off at approval is cancelled with the request it belongs to.
+            $fresh = LeaveRequest::whereKey($leaveRequest->part_of_id ?? $leaveRequest->id)->lockForUpdate()->first();
 
             $wasApproved = $fresh->status === 'approved';
             $eligible = in_array($fresh->status, ['submitted', 'verified'], true)
@@ -723,25 +781,22 @@ class LeaveController extends Controller
                 return false;
             }
 
+            $parts = $wasApproved ? $fresh->parts()->where('status', 'approved')->lockForUpdate()->get() : collect();
             $fresh->update(['status' => 'cancelled']);
 
             if ($wasApproved) {
                 // The approval spent the balance, so calling the leave off hands the days
                 // back — granted replacement quota included: those days were earned by
-                // working a rest day and are not forfeited by changing plans.
-                // Each day goes back to the year it was charged to.
-                $type = $fresh->leaveType;
-                $balanceType = $type ? LeaveLedger::balanceTypeOf($type) : null;
-                if ($balanceType?->is_hr_granted_only) {
-                    LeaveLedger::rowFor($fresh->employee, $balanceType, $fresh->date_from->year, lock: true)
-                        ?->increment('balance', (float) $fresh->days);
-                } elseif ($balanceType) {
-                    foreach (LeaveLedger::daysByYear($fresh) as $year => $days) {
-                        LeaveLedger::rowFor($fresh->employee, $balanceType, $year, lock: true)?->increment('balance', $days);
-                    }
-                }
-
+                // working a rest day and are not forfeited by changing plans. Each day goes
+                // back to the balance it was really taken from (see LeaveLedger::refund).
+                LeaveLedger::refund($fresh);
                 app(WeekReconciler::class)->reconcileForLeave($fresh);
+
+                foreach ($parts as $part) {
+                    $part->update(['status' => 'cancelled']);
+                    LeaveLedger::refund($part);
+                    app(WeekReconciler::class)->reconcileForLeave($part);
+                }
             }
 
             return true;

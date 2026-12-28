@@ -9,6 +9,7 @@ use App\Models\Tenant;
 use App\Services\LeaveLedger;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Year-boundary leave rollover (1 January).
@@ -33,6 +34,7 @@ class CarryForwardLeave extends Command
         $year = now()->year;
         $expiredTotal = 0.0;
         $opened = 0;
+        $failed = 0;
 
         foreach (Tenant::query()->orderBy('id')->get() as $tenant) {
             $context->set($tenant);
@@ -53,12 +55,31 @@ class CarryForwardLeave extends Command
 
                 foreach ($lastYear as $previous) {
                     $type = $types->get($previous->leave_type_id);
-                    $row = LeaveLedger::rowFor($previous->employee, $type, $year);
-                    if ($row === null) {
+
+                    // One person at a time, each in its own transaction with their lock
+                    // taken first (see LeaveLedger::lockPerson): a deadlock is retried,
+                    // and one person failing is reported without stopping the rest.
+                    try {
+                        $carried = DB::transaction(function () use ($previous, $type, $year): ?float {
+                            LeaveLedger::lockPerson($previous->employee_id);
+                            $done = LeaveBalance::where('employee_id', $previous->employee_id)->where('leave_type_id', $type->id)
+                                ->where('year', $year)->whereNotNull('carried_forward')->exists();
+                            $row = LeaveLedger::rowFor($previous->employee, $type, $year);
+
+                            return $done || $row === null ? null : (float) $row->carried_forward;
+                        }, LeaveLedger::ATTEMPTS);
+                    } catch (\Throwable $e) {
+                        report($e);
+                        $failed++;
+                        $this->error("Carry-forward failed for {$previous->employee->name} ({$type->name}): {$e->getMessage()}");
+
                         continue;
                     }
 
-                    $expiredTotal += max(0.0, (float) $previous->balance - (float) $row->carried_forward);
+                    if ($carried === null) {
+                        continue;
+                    }
+                    $expiredTotal += max(0.0, (float) $previous->balance - $carried);
                     $opened++;
                 }
             } catch (\Throwable $e) {
@@ -71,8 +92,9 @@ class CarryForwardLeave extends Command
 
         $context->set(null);
 
-        $this->info("Carry-forward complete: {$opened} balance(s) opened for {$year}, ".rtrim(rtrim(number_format($expiredTotal, 2), '0'), '.').' day(s) expired.');
+        $this->info("Carry-forward complete: {$opened} balance(s) opened for {$year}, ".rtrim(rtrim(number_format($expiredTotal, 2), '0'), '.').' day(s) expired.'
+            .($failed > 0 ? " {$failed} failed: run it again, it only opens what is still missing." : ''));
 
-        return self::SUCCESS;
+        return $failed > 0 ? self::FAILURE : self::SUCCESS;
     }
 }

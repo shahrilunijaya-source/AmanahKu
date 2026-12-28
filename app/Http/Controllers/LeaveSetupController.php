@@ -39,6 +39,8 @@ class LeaveSetupController extends Controller
     {
         $this->authorizeTenantRole($request, self::PRIVILEGED_ROLES);
 
+        // The grid edits this year: open it for everyone even if the 1 January job did not run.
+        LeaveLedger::openYearForStaff(now()->year);
         $types = LeaveType::orderBy('name')->get();
         $staff = Employee::active()->with('leaveBalances')->orderBy('name')->get();
 
@@ -106,7 +108,8 @@ class LeaveSetupController extends Controller
         $typeIds = $types->map(fn () => true);
 
         $updated = 0;
-        $removed = 0;
+        $removed = [];
+        $kept = [];
 
         // Which types each person is entitled to at all. A cleared tick box means the type
         // does not apply to them (an intern gets no annual leave), and that is stored as
@@ -115,20 +118,56 @@ class LeaveSetupController extends Controller
         // absent key means the cell was not on the page and nothing is touched.
         $applies = $validated['applies'] ?? [];
 
-        DB::transaction(function () use ($validated, $applies, $staffIds, $typeIds, $types, &$updated, &$removed) {
+        DB::transaction(function () use ($validated, $applies, $staffIds, $typeIds, $types, &$updated, &$removed, &$kept) {
+            // Every person posted, in id order, before anything is read (see LeaveLedger::lockPerson).
+            $posted = collect(array_keys($applies + ($validated['balances'] ?? []) + ($validated['entitlements'] ?? [])))
+                ->map(fn ($id) => (int) $id)->filter(fn (int $id) => $staffIds->has($id))->unique()->sort();
+            foreach ($posted as $employeeId) {
+                LeaveLedger::lockPerson($employeeId);
+            }
+            $people = Employee::whereIn('id', $posted)->get()->keyBy('id');
+            $year = now()->year;
+
+            // Unticking stops the type for this year on: this year's row is kept, marked
+            // opted_out, so it is not opened again from the rules; later years opened early
+            // are removed. Earlier years are history and stay. A year with leave booked
+            // against the type is left as it is, and HR is told.
             foreach ($applies as $employeeId => $byType) {
-                if (! is_array($byType) || ! $staffIds->has((int) $employeeId)) {
+                if (! is_array($byType) || ! $people->has((int) $employeeId)) {
                     continue;
                 }
+                $person = $people[(int) $employeeId];
 
                 foreach ($byType as $typeId => $on) {
                     if ((bool) $on || ! $typeIds->has((int) $typeId)) {
                         continue;
                     }
+                    $type = $types[(int) $typeId];
+                    $rows = LeaveBalance::where('employee_id', $person->id)->where('leave_type_id', $type->id)->where('year', '>=', $year)->get()->keyBy('year');
+                    $current = $rows->get($year);
+                    if ($current?->opted_out || ($current === null && ! LeaveLedger::isEligible($person, $type))) {
+                        continue;
+                    }
 
-                    $removed += LeaveBalance::where('employee_id', (int) $employeeId)
-                        ->where('leave_type_id', (int) $typeId)
-                        ->delete();
+                    if ($this->hasBookedLeave($person, $type, $year)) {
+                        $kept[] = $person->name.' · '.$type->name.' '.$year;
+
+                        continue;
+                    }
+                    $current === null
+                        ? LeaveBalance::create(['employee_id' => $person->id, 'leave_type_id' => $type->id, 'year' => $year, 'balance' => 0, 'carried_forward' => 0, 'opted_out' => true])
+                        : $current->update(['opted_out' => true]);
+                    $removed[] = $person->name.' · '.$type->name.' '.$year;
+
+                    foreach ($rows->filter(fn (LeaveBalance $r) => $r->year > $year) as $later) {
+                        if ($this->hasBookedLeave($person, $type, $later->year)) {
+                            $kept[] = $person->name.' · '.$type->name.' '.$later->year;
+
+                            continue;
+                        }
+                        $later->delete();
+                        $removed[] = $person->name.' · '.$type->name.' '.$later->year;
+                    }
                 }
             }
 
@@ -149,15 +188,27 @@ class LeaveSetupController extends Controller
                         continue;
                     }
 
-                    // Ticked but left blank: the person is entitled to the type and starts
-                    // at nothing, so a row still has to exist for the type to be offered.
-                    // An existing balance is left exactly as it was.
+                    $existing = LeaveBalance::where('employee_id', (int) $employeeId)
+                        ->where('leave_type_id', (int) $typeId)->where('year', now()->year)->first();
+
+                    // Ticked but left blank: an existing balance is left exactly as it was.
+                    // A new one (or one HR had unticked) opens from the rules, with last
+                    // year's carry, the same as the 1 January job would open it.
                     if ($value === null || $value === '') {
-                        if (LeaveBalance::where('employee_id', (int) $employeeId)
-                            ->where('leave_type_id', (int) $typeId)->where('year', now()->year)->exists()) {
+                        if ($existing !== null && ! $existing->opted_out) {
                             continue;
                         }
-                        $value = 0;
+                        $person = $people[(int) $employeeId] ?? null;
+                        if ($person === null) {
+                            continue;
+                        }
+                        $existing?->delete();
+                        LeaveBalance::create(['employee_id' => $person->id, 'leave_type_id' => (int) $typeId, 'year' => now()->year,
+                            'balance' => LeaveLedger::openingBalance($person, $types[(int) $typeId], now()->year)]);
+                        LeaveLedger::rowFor($person, $types[(int) $typeId], now()->year);
+                        $updated++;
+
+                        continue;
                     }
 
                     // Stamp the month: an opening balance imported from the old system
@@ -166,7 +217,7 @@ class LeaveSetupController extends Controller
                     // The grid edits this year's balance; other years keep their own rows.
                     LeaveBalance::updateOrCreate(
                         ['employee_id' => (int) $employeeId, 'leave_type_id' => (int) $typeId, 'year' => now()->year],
-                        ['balance' => (float) $value, 'last_accrued_on' => now()->startOfDay()],
+                        ['balance' => (float) $value, 'last_accrued_on' => now()->startOfDay(), 'opted_out' => false],
                     );
                     $updated++;
                 }
@@ -206,11 +257,26 @@ class LeaveSetupController extends Controller
             }
         });
 
-        AuditLog::record('Set opening leave balances', $updated.' balance(s) updated'
-            .($removed > 0 ? ', '.$removed.' type(s) marked not applicable' : ''));
+        AuditLog::record('Set opening leave balances', $updated.' balance(s) updated');
+        foreach ($removed as $what) {
+            AuditLog::record('Marked leave type not applicable', $what);
+        }
 
-        return back()->with('ok', "Leave balances saved ({$updated} updated"
-            .($removed > 0 ? ", {$removed} removed" : '').').');
+        $response = back()->with('ok', "Leave balances saved ({$updated} updated"
+            .($removed !== [] ? ', '.count($removed).' removed' : '').').');
+
+        return $kept === [] ? $response : $response->withErrors(['applies' => 'Not unticked, because leave is booked against it: '
+            .implode('; ', $kept).'. Cancel or reject that leave first.']);
+    }
+
+    /** Pending or approved leave that spends $type's balance on a day in $year. */
+    private function hasBookedLeave(Employee $employee, LeaveType $type, int $year): bool
+    {
+        return LeaveRequest::where('employee_id', $employee->id)
+            ->whereIn('status', [...LeaveLedger::PENDING, 'approved'])
+            ->whereHas('leaveType', fn ($t) => $t->where(fn ($w) => $w->whereKey($type->id)->orWhere('deducts_from_leave_type_id', $type->id)))
+            ->whereDate('date_from', '<=', $year.'-12-31')->whereDate('date_to', '>=', $year.'-01-01')
+            ->exists();
     }
 
     // ---- Leave types (the master list balances are set against) ------------
@@ -274,9 +340,13 @@ class LeaveSetupController extends Controller
 
         $moved = 0;
         DB::transaction(function () use ($before, $after, &$moved): void {
-            $rows = LeaveBalance::with('employee')->where('leave_type_id', $after->id)
-                ->whereNull('entitlement')->where('year', '>=', max(now()->year, LeaveLedger::RULES_FROM))
-                ->lockForUpdate()->get();
+            $open = LeaveBalance::where('leave_type_id', $after->id)->whereNull('entitlement')
+                ->where('year', '>=', max(now()->year, LeaveLedger::RULES_FROM));
+            // The people first, in id order (see LeaveLedger::lockPerson).
+            foreach ((clone $open)->distinct()->orderBy('employee_id')->pluck('employee_id') as $employeeId) {
+                LeaveLedger::lockPerson((int) $employeeId);
+            }
+            $rows = $open->with('employee')->lockForUpdate()->get();
 
             foreach ($rows as $row) {
                 if ($row->employee === null) {
@@ -285,11 +355,12 @@ class LeaveSetupController extends Controller
                 $delta = LeaveLedger::ruleEntitlement($row->employee, $after, $row->year)
                     - LeaveLedger::ruleEntitlement($row->employee, $before, $row->year);
                 if (abs($delta) > 0.001) {
-                    $row->update(['balance' => max(0, (float) $row->balance + $delta)]);
+                    // The real figure, below zero included: leave:year-report shows HR.
+                    $row->update(['balance' => (float) $row->balance + $delta]);
                     $moved++;
                 }
             }
-        });
+        }, LeaveLedger::ATTEMPTS);
 
         return $moved;
     }

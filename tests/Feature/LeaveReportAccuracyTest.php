@@ -202,4 +202,16 @@ class LeaveReportAccuracyTest extends TestCase
         $this->assertNull($byName['No Balance']['annualRemaining']);
         $this->assertSame(0.0, (float) $byName['Zero Balance']['annualRemaining']);
     }
+
+    /** Balances are kept per year: the headroom is this year's row, not whichever came last. */
+    public function test_the_planned_balance_is_this_years_row(): void
+    {
+        $staff = $this->member('Ops Person', $this->ops, 4);
+        LeaveBalance::create(['employee_id' => $staff->id, 'leave_type_id' => $this->annual->id, 'year' => 2027, 'balance' => 20]);
+        $this->leave($staff, '2026-03-02', '2026-03-02', 1);
+
+        $byName = collect($this->report(['period' => 'ytd'])['byStaff'])->keyBy('name');
+
+        $this->assertSame(4.0, (float) $byName['Ops Person']['annualRemaining']);
+    }
 }

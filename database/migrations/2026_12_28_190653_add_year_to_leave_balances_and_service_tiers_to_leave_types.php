@@ -46,15 +46,16 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::table('leave_types', function (Blueprint $table) {
-            $table->dropColumn('service_tiers');
-        });
-
         // Only the 2026 (or yearless) rows fit back under the old one-row-per-type index.
-        // Later years are real balances, so refuse rather than delete them.
+        // Later years are real balances, so refuse rather than delete them. Checked before
+        // any change: MySQL cannot undo DDL, so a refusal must leave everything in place.
         if (DB::table('leave_balances')->whereNotNull('year')->where('year', '!=', 2026)->exists()) {
             throw new RuntimeException('leave_balances holds years other than 2026; restore the pre-migration dump instead of rolling back.');
         }
+
+        Schema::table('leave_types', function (Blueprint $table) {
+            $table->dropColumn('service_tiers');
+        });
 
         Schema::table('leave_balances', function (Blueprint $table) {
             $table->unique(['employee_id', 'leave_type_id']);

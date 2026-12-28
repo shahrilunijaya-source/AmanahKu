@@ -532,6 +532,9 @@ trait BuildsWorkData
 
     private function leaveData(Request $request, ?Employee $employee): array
     {
+        // Balances are kept per year: this year's rows exist before anything reads them (the
+        // approval rows included), even if the 1 January job has not run yet.
+        LeaveLedger::openYearForStaff(now()->year);
         // Two-step gate (see RoutesApprovalsByReportingLine): the immediate superior sees
         // their reports' submitted requests to verify; management sees verified ones to approve.
         // Both queues eager-load the requester's balances: the review row states what the
@@ -553,8 +556,7 @@ trait BuildsWorkData
         $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', ...$actors]), $request))->latest()->get();
         $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', ...$actors]), $request))->latest()->get();
 
-        // Balances are kept per year: make sure this year's rows exist before reading them,
-        // even if the 1 January rollover has not run yet.
+        // Also for the person themselves and whoever HR is applying for, if not active staff.
         foreach (array_filter([$employee, $applyFor]) as $person) {
             LeaveLedger::openYear($person, now()->year);
         }

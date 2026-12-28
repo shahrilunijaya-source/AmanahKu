@@ -3,11 +3,15 @@
 namespace Tests\Feature;
 
 use App\Models\AuditLog;
+use App\Models\Employee;
+use App\Models\LeaveBalance;
 use App\Models\LeaveType;
 use App\Models\Tenant;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
+use RuntimeException;
 use Tests\TestCase;
 
 /**
@@ -98,5 +102,30 @@ class UnijayaLeaveRulesMigrationTest extends TestCase
         $this->migration()->up();
 
         $this->assertSame(0, LeaveType::withoutGlobalScopes()->whereNotNull('service_tiers')->count());
+    }
+
+    public function test_the_year_migration_refuses_to_roll_back_over_later_years_and_changes_nothing(): void
+    {
+        $tenant = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC']);
+        app(CurrentTenant::class)->set($tenant);
+        $annual = LeaveType::create(['name' => 'Annual', 'entitlement' => 15,
+            'service_tiers' => [['years' => 0, 'days' => 15], ['years' => 5, 'days' => 18]]]);
+        $employee = Employee::create(['name' => 'Aina', 'status' => 'active', 'workload' => 'green']);
+        LeaveBalance::create(['employee_id' => $employee->id, 'leave_type_id' => $annual->id, 'year' => 2027, 'balance' => 15]);
+        app(CurrentTenant::class)->set(null);
+
+        $yearMigration = require database_path('migrations/2026_12_28_190653_add_year_to_leave_balances_and_service_tiers_to_leave_types.php');
+
+        try {
+            $yearMigration->down();
+            $this->fail('Rolling back over a 2027 balance must be refused.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('years other than 2026', $e->getMessage());
+        }
+
+        // Refused before any change: the tiers HR set are still there.
+        $this->assertTrue(Schema::hasColumn('leave_types', 'service_tiers'));
+        $this->assertTrue(Schema::hasColumn('leave_balances', 'year'));
+        $this->assertSame([['years' => 0, 'days' => 15], ['years' => 5, 'days' => 18]], $annual->fresh()->service_tiers);
     }
 }

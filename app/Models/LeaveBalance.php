@@ -22,11 +22,19 @@ class LeaveBalance extends Model
                 $row->year = now()->year;
             }
         });
+
+        // A closed year's balance moved (2026 leave approved in January): the carry into
+        // the next year is worked out again from the real balance.
+        static::updated(function (LeaveBalance $row): void {
+            if ($row->year !== null && $row->wasChanged('balance')) {
+                LeaveLedger::recarry($row);
+            }
+        });
     }
 
     protected function casts(): array
     {
-        return ['balance' => 'float', 'entitlement' => 'float', 'carried_forward' => 'float', 'year' => 'integer', 'last_accrued_on' => 'date'];
+        return ['balance' => 'float', 'entitlement' => 'float', 'carried_forward' => 'float', 'opted_out' => 'boolean', 'year' => 'integer', 'last_accrued_on' => 'date'];
     }
 
     /** @return BelongsTo<Employee, $this> */

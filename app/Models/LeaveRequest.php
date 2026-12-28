@@ -6,6 +6,7 @@ use App\Models\Concerns\BelongsToTenant;
 use App\Support\WorkWeek;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
@@ -15,6 +16,8 @@ use Illuminate\Support\Carbon;
  * @property int|null $filed_by_id
  * @property Carbon|null $verified_at
  * @property Carbon|null $approved_at
+ * @property int|null $part_of_id
+ * @property list<array{0: int, 1: int|null, 2: float}>|null $charged
  */
 class LeaveRequest extends Model
 {
@@ -27,7 +30,7 @@ class LeaveRequest extends Model
         return [
             'date_from' => 'date', 'date_to' => 'date', 'days' => 'float',
             'verified_at' => 'datetime', 'approved_at' => 'datetime', 'rejected_at' => 'datetime',
-            'paid_at' => 'datetime',
+            'paid_at' => 'datetime', 'charged' => 'array',
         ];
     }
 
@@ -53,6 +56,26 @@ class LeaveRequest extends Model
     public function rejectedBy(): BelongsTo
     {
         return $this->belongsTo(Employee::class, 'rejected_by_id');
+    }
+
+    /**
+     * The request this row was split off at approval (a later paid or unpaid stretch of it).
+     *
+     * @return BelongsTo<LeaveRequest, $this>
+     */
+    public function partOf(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'part_of_id');
+    }
+
+    /**
+     * The later stretches an approval split off this request, in date order.
+     *
+     * @return HasMany<LeaveRequest, $this>
+     */
+    public function parts(): HasMany
+    {
+        return $this->hasMany(self::class, 'part_of_id')->orderBy('date_from');
     }
 
     /** @return BelongsTo<LeaveType, $this> */
