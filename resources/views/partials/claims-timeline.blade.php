@@ -112,7 +112,7 @@
                     @if (! empty($st['who']))
                         <span style="color:var(--ink);font-weight:500;">{{ $st['who'] }}</span>
                     @endif
-                    @if ($st['at'])<span>{{ $myt($st['at'])->format('j M Y, g:ia') }}</span>@endif
+                    @if ($st['at'])<span x-text="$store.ui.lang==='en' ? @js($myt($st['at'])->format('j M Y, g:ia')) : @js($myt($st['at'])->locale('ms')->translatedFormat('j M Y, g:i a'))">{{ $myt($st['at'])->format('j M Y, g:ia') }}</span>@endif
                     @if (! empty($st['on']))<span x-text="$store.ui.lang==='en' ? @js($st['on']->format('j M Y')) : @js($msDate($st['on']))">{{ $st['on']->format('j M Y') }}</span>@endif
                     @if (! empty($st['note']))<span data-pay-date x-text="$store.ui.lang==='en' ? @js($st['note'][0]) : @js($st['note'][1])">{{ $st['note'][0] }}</span>@endif
                 </div>

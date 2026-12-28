@@ -285,7 +285,7 @@
                             <span class="uj-lv-rw-t">
                                 <span class="uj-lv-rw-1">{{ $c->title }}</span>
                                 <span class="uj-lv-rw-2">
-                                    <span x-text="$store.ui.lang==='en' ? @js($typeName[$c->type][0] ?? ucfirst($c->type)) : @js($typeName[$c->type][1] ?? ucfirst($c->type))">{{ $typeName[$c->type][0] ?? ucfirst($c->type) }}</span> · {{ $c->date->format('j M Y') }}
+                                    <span x-text="$store.ui.lang==='en' ? @js($typeName[$c->type][0] ?? ucfirst($c->type)) : @js($typeName[$c->type][1] ?? ucfirst($c->type))">{{ $typeName[$c->type][0] ?? ucfirst($c->type) }}</span> · <span x-text="$store.ui.lang==='en' ? @js($c->date->format('j M Y')) : @js($c->date->locale('ms')->translatedFormat('j M Y'))">{{ $c->date->format('j M Y') }}</span>
                                     @if ($pm && $payrollAllowed)
                                         · <span class="uj-cl-pm" x-text="$store.ui.lang==='en' ? @js($pm->format('M Y').' payroll') : @js('Gaji '.$pm->locale('ms')->translatedFormat('M Y'))">{{ $pm->format('M Y') }} payroll</span>
                                     @endif
@@ -489,7 +489,15 @@
                 },
                 get stuckCount() { return this.rows.filter(r => this.isStuck(r)).length; },
                 money(v) { return 'RM ' + v.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); },
-                fmtDate(d) { return d ? new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; },
+                /** 27 Dec 2026, or 27 Dis 2026 on a Malay screen (the same month names the server uses). */
+                fmtDate(d) {
+                    if (!d) return '';
+                    const [y, m, day] = d.split('-').map(Number);
+                    const months = this.$store.ui.lang === 'en'
+                        ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+                        : ['Jan', 'Feb', 'Mac', 'Apr', 'Mei', 'Jun', 'Jul', 'Ogs', 'Sep', 'Okt', 'Nov', 'Dis'];
+                    return day + ' ' + months[m - 1] + ' ' + y;
+                },
                 cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); },
                 typeNames: @js($typeName),
                 /** A category in the screen's language; the stored value stays the slug. */

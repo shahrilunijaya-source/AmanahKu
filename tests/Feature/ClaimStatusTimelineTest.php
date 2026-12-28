@@ -348,4 +348,15 @@ class ClaimStatusTimelineTest extends TestCase
             ->assertSee("'Expense' : 'Perbelanjaan'", false);
         $this->assertDatabaseHas('claims', ['title' => 'Printer toner', 'type' => 'expense']);
     }
+
+    public function test_claim_dates_and_step_times_carry_malay_month_names_on_a_malay_screen(): void
+    {
+        $claim = $this->approvedClaim();
+        $this->at('2026-12-12 10:00:00');
+
+        $this->as($this->staff)->get('/app/claims')->assertOk()
+            ->assertSee("'10 Dec 2026, 9:15am' : '10 Dis 2026, 9:15 pagi'", false)
+            ->assertSee("'11 Dec 2026, 2:30pm' : '11 Dis 2026, 2:30 petang'", false)
+            ->assertSee("'3 Dec 2026' : '3 Dis 2026'", false);
+    }
 }
