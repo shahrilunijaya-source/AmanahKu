@@ -132,6 +132,17 @@ class ClaimAllListTest extends TestCase
             ->assertDontSee('pays next run');
     }
 
+    public function test_the_browser_csv_neutralises_cells_that_would_run_as_formulas(): void
+    {
+        $html = $this->as($this->hr)->get('/app/claims?tab=all')->assertOk()->getContent();
+
+        preg_match_all('/x-data="([^"]*)"/', $html, $attributes);
+        $script = collect($attributes[1])->first(fn (string $js) => str_contains($js, 'exportCsv()'));
+        $this->assertNotNull($script, 'The All claims script is whole.');
+        $this->assertStringContainsString('/^[=+\\-@\\t\\r]/.test(s)', html_entity_decode($script));
+        $this->assertStringContainsString('esc(r.name)', $script);
+    }
+
     public function test_staff_get_no_all_claims_and_its_url_opens_their_own_tab(): void
     {
         // HR's own claim: neither the staff member nor the manager has any reason to see it.

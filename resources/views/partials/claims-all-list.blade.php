@@ -66,8 +66,9 @@
             exportCsv() {
                 const head = ['Date', 'Employee', 'Type', 'Amount', 'Status'];
                 const Q = String.fromCharCode(34);
-                const esc = v => Q + String(v).split(Q).join(Q + Q) + Q;
-                const body = this.list.map(r => [r.date, esc(r.name), r.type, r.amount.toFixed(2), r.status].join(','));
+                {{-- A cell starting with = + - @ or a tab would run as a formula in Excel: lead it with an apostrophe, as App\Support\Csv does. --}}
+                const esc = v => { let s = String(v); if (/^[=+\-@\t\r]/.test(s)) s = String.fromCharCode(39) + s; return Q + s.split(Q).join(Q + Q) + Q; };
+                const body = this.list.map(r => [esc(r.date), esc(r.name), esc(r.type), r.amount.toFixed(2), esc(r.status)].join(','));
                 {{-- Declined and cancelled claims are listed but not added in, same as the Total on screen. --}}
                 const foot = ['TOTAL', '', '', this.total.toFixed(2), 'excludes rejected and cancelled'].join(',');
                 const blob = new Blob([[head.join(','), ...body, foot].join('\n')], { type: 'text/csv;charset=utf-8' });
