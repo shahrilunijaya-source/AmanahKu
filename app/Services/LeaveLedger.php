@@ -9,6 +9,7 @@ use App\Models\Employee;
 use App\Models\LeaveBalance;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Models\PublicHoliday;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -688,6 +689,139 @@ class LeaveLedger
 
         return collect($lines)->map(fn (array $line) => self::rangeText(Carbon::parse($line['from']), Carbon::parse($line['to']), $lang)
             .': '.($line['paid'] ? $name.' '.$line['year'] : ($ms ? 'Tanpa gaji' : 'Unpaid')))->implode('. ');
+    }
+
+    /**
+     * The picture partials.leave-day-tiles draws, for a request already sent: a tile per
+     * calendar day from the first day to the last, saying what pays for it, then each
+     * year's balance before and after. Built from what the ledger already says, never a
+     * second calculation: a pending request from plan() (what approving would do now), an
+     * approved one from what its rows were charged. sr and unpaidText are the same facts as
+     * words, in both languages, for screen readers and pages read without the tiles.
+     *
+     * @return array{tiles: list<array{d: string, k: string, y: string, f: float, h: ?string}>, name: array{en: string, ms: string, enFull: string, msFull: string}, bal: list<array{y: string, before: float, after: float}>, unpaid: float, sr: array{en: string, ms: string}, unpaidText: array{en: string, ms: string}}|null
+     */
+    public static function dayModel(LeaveRequest $request): ?array
+    {
+        $type = $request->leaveType;
+        if (! $type || ! $request->employee) {
+            return null;
+        }
+
+        $parts = $request->wholeRequest();
+        $from = $request->date_from->copy();
+        $to = $request->wholeDateTo()->copy();
+        $holidays = PublicHoliday::whereDate('date', '>=', $from->toDateString())->whereDate('date', '<=', $to->toDateString())
+            ->get(['date', 'name'])->mapWithKeys(fn (PublicHoliday $h) => [$h->date->toDateString() => $h->name])->all();
+
+        // Y-m-d => [kind, year shown, days]: kind a/b paid off a balance (b a later year's),
+        // u unpaid, p a type with no yearly balance.
+        $charged = [];
+        $bal = [];
+        $balanceName = self::balanceTypeOf($type)->name ?? $type->name;
+        $later = fn (int $year): string => $year > now()->year ? 'b' : 'a';
+
+        if ($request->status === 'approved') {
+            foreach ($parts as $part) {
+                $partType = $part->leaveType;
+                $entries = $part->charged;
+                if ($entries === null && $partType && ! $partType->is_hr_granted_only && ! $partType->is_unpaid) {
+                    // Approved before charges were recorded: it came off the 2026 balance.
+                    $entries = [[self::balanceTypeOf($partType)?->id, self::LEGACY_YEAR, (float) $part->days]];
+                }
+                $years = collect($entries ?? [])->pluck(1)->filter()->map(fn ($y) => (int) $y)->unique()->all();
+                if ($partType && ! $partType->is_unpaid) {
+                    $balanceName = self::balanceTypeOf($partType)->name ?? $partType->name;
+                }
+                foreach (self::fractionsOf($part) as $date => $fraction) {
+                    $year = (int) substr($date, 0, 4);
+                    $charged[$date] = match (true) {
+                        (bool) $partType?->is_unpaid => ['u', $year, $fraction],
+                        $years === [] => ['p', $year, $fraction],
+                        // A legacy row charged 2026 whatever the date.
+                        default => in_array($year, $years, true)
+                            ? [$later($year), $year, $fraction]
+                            : [$later(max($years)), max($years), $fraction],
+                    };
+                }
+            }
+        } else {
+            $plan = self::plan($request, create: false);
+            if ($plan['hasQuota']) {
+                $paidByYear = self::summary($plan['segments'])['paid'];
+                $fractions = self::fractionsOf($request);
+                foreach (self::dayLines($request, $plan['segments']) as $line) {
+                    foreach ($fractions as $date => $fraction) {
+                        if ($date >= $line['from'] && $date <= $line['to']) {
+                            $charged[$date] = [$line['paid'] ? $later($line['year']) : 'u', $line['year'], $fraction];
+                        }
+                    }
+                }
+                foreach ($plan['rows'] as $year => $row) {
+                    if ($row !== null && ! $row->opted_out) {
+                        $bal[] = ['y' => (string) $year, 'before' => (float) $row->balance, 'after' => (float) $row->balance - ($paidByYear[$year] ?? 0.0)];
+                    }
+                }
+            } else {
+                $kind = $type->is_unpaid ? 'u' : 'p';
+                foreach (self::fractionsOf($request) as $date => $fraction) {
+                    $charged[$date] = [$kind, (int) substr($date, 0, 4), $fraction];
+                }
+                // A granted quota (Replacement) has one balance, not one per year.
+                $row = $type->is_hr_granted_only ? self::rowFor($request->employee, $type, $request->date_from->year, create: false) : null;
+                if ($row) {
+                    $bal[] = ['y' => '', 'before' => (float) $row->balance, 'after' => (float) $row->balance - (float) $request->days];
+                }
+            }
+        }
+
+        $tiles = [];
+        $unpaid = 0.0;
+        for ($d = $from->copy(); $d->lte($to); $d->addDay()) {
+            $date = $d->toDateString();
+            if (! isset($charged[$date])) {
+                $tiles[] = ['d' => $date, 'k' => 'off', 'y' => (string) $d->year, 'f' => 0.0, 'h' => $holidays[$date] ?? null];
+
+                continue;
+            }
+            [$kind, $year, $fraction] = $charged[$date];
+            $unpaid += $kind === 'u' ? $fraction : 0.0;
+            $tiles[] = ['d' => $date, 'k' => $kind, 'y' => (string) $year, 'f' => (float) $fraction, 'h' => null];
+        }
+
+        $num = fn (float $v): string => rtrim(rtrim(number_format($v, 1), '0'), '.');
+        $lines = [];
+        foreach ($tiles as $tile) {
+            if ($tile['k'] === 'off') {
+                continue;
+            }
+            $paid = $tile['k'] !== 'u';
+            $last = array_key_last($lines);
+            if ($last !== null && $lines[$last]['paid'] === $paid && $lines[$last]['year'] === (int) $tile['y'] && $lines[$last]['p'] === ($tile['k'] === 'p')) {
+                $lines[$last]['to'] = $tile['d'];
+            } else {
+                $lines[] = ['from' => $tile['d'], 'to' => $tile['d'], 'year' => (int) $tile['y'], 'paid' => $paid, 'p' => $tile['k'] === 'p'];
+            }
+        }
+        $sr = [];
+        foreach (['en', 'ms'] as $lang) {
+            // A type with no yearly balance reads without a year ("4 Jan: Medical").
+            $sr[$lang] = collect($lines)->map(fn (array $line) => $line['p']
+                ? self::rangeText(Carbon::parse($line['from']), Carbon::parse($line['to']), $lang).': '.($lang === 'ms' ? LeaveType::malayName($balanceName) : LeaveType::bareName($balanceName))
+                : self::dayListText([$line], $balanceName, $lang))->implode('. ').'.';
+        }
+
+        return [
+            'tiles' => $tiles,
+            'name' => LeaveType::tileNames($balanceName),
+            'bal' => $request->status === 'approved' ? [] : $bal,
+            'unpaid' => $unpaid,
+            'sr' => $sr,
+            'unpaidText' => [
+                'en' => $unpaid > 0 ? $num($unpaid).' '.($unpaid == 1 ? 'day' : 'days').' unpaid: no pay for '.($unpaid == 1 ? 'that day' : 'those days').'.' : '',
+                'ms' => $unpaid > 0 ? $num($unpaid).' hari tanpa gaji: gaji tidak dibayar untuk hari itu.' : '',
+            ],
+        ];
     }
 
     /** "29 Dec", "30–31 Dec" or "29 Dec – 2 Jan", with Malay month names for 'ms'. */

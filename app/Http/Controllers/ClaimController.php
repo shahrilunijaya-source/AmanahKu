@@ -277,6 +277,8 @@ class ClaimController extends Controller
     {
         abort_unless($this->hasTenantRole($request, ['management', 'hr']), 403);
         abort_unless(app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'claims'), 404);
+        // Part of the HR view by payroll; while that is off the All claims list exports in the browser.
+        abort_unless(config('amanahku.claims_hr_ledger'), 404);
 
         $ledger = ClaimLedger::build($request);
         $ms = app()->isLocale('ms');

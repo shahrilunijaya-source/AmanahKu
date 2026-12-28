@@ -300,7 +300,7 @@
         measure() {
             this.$root.closest('.uj-main')?.classList.toggle('uj-main--wide', this.tab === 'all');
             {{-- The page intro speaks to staff; on All claims it speaks to HR. --}}
-            window.dispatchEvent(new CustomEvent('uj-page-sub', { detail: this.tab === 'all'
+            window.dispatchEvent(new CustomEvent('uj-page-sub', { detail: this.tab === 'all' && @js((bool) config('amanahku.claims_hr_ledger'))
                 ? { en: 'See which payroll pays each claim, and what still waits for approval.', ms: 'Lihat gaji mana yang membayar setiap tuntutan, dan apa yang masih menunggu kelulusan.' }
                 : null }));
             {{-- On a phone the tab bar scrolls: keep the open tab in view. --}}
@@ -558,11 +558,14 @@
         </div>
     @endif
 
-    {{-- ── All claims — the HR view (management / hr): by payroll, stuck claims, who approved ── --}}
-    @if ($privileged)
+    {{-- ── All claims (management / hr): the HR view by payroll when switched on
+         (config amanahku.claims_hr_ledger), otherwise the company list production has. ── --}}
+    @if ($privileged && config('amanahku.claims_hr_ledger'))
         <div role="tabpanel" x-show="tab === 'all'" x-cloak class="uj-lv-panel">
             @include('partials.claims-hr-ledger')
         </div>
+    @elseif ($privileged)
+        @include('partials.claims-all-list')
     @endif
 </div>
 @endsection
