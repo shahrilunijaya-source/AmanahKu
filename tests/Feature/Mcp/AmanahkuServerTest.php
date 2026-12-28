@@ -160,6 +160,43 @@ class AmanahkuServerTest extends TestCase
         ])->assertUnauthorized();
     }
 
+    // --- connecting ------------------------------------------------------------
+
+    /** Claude clients already connected open with `initialize` and send no protocol headers. */
+    public function test_a_client_using_the_older_handshake_can_connect_and_list_tools(): void
+    {
+        $headers = $this->bearer($this->hrA, $this->tenantA);
+
+        $this->postJson('/mcp/amanahku', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize',
+            'params' => ['protocolVersion' => '2025-06-18', 'capabilities' => (object) [], 'clientInfo' => ['name' => 'claude-code', 'version' => '2.0.0']],
+        ], $headers)->assertOk()
+            ->assertJsonPath('result.protocolVersion', '2025-06-18')
+            ->assertJsonPath('result.serverInfo.name', 'Amanahku Server');
+
+        $tools = $this->postJson('/mcp/amanahku', ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/list', 'params' => (object) []], $headers)
+            ->assertOk()->json('result.tools');
+
+        $this->assertContains('timesheet-week-tool', array_column($tools, 'name'));
+    }
+
+    /** The 2026-07-28 protocol has no handshake: every request names its version in `_meta` and in headers. */
+    public function test_a_client_using_the_new_protocol_can_call_a_tool(): void
+    {
+        $response = $this->postJson('/mcp/amanahku', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => [
+                'name' => 'timesheet-week-tool', 'arguments' => ['week_start' => self::WEEK],
+                '_meta' => ['io.modelcontextprotocol/protocolVersion' => '2026-07-28', 'io.modelcontextprotocol/clientCapabilities' => (object) []],
+            ],
+        ], $this->bearer($this->hrA, $this->tenantA) + [
+            'MCP-Protocol-Version' => '2026-07-28', 'Mcp-Method' => 'tools/call', 'Mcp-Name' => 'timesheet-week-tool',
+        ]);
+
+        $response->assertOk();
+        $this->assertFalse($this->toolIsError($response), $response->getContent());
+    }
+
     // --- scope enforcement -----------------------------------------------------
 
     public function test_tool_refuses_a_token_missing_its_scope(): void
