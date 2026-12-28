@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Models\Claim;
+use App\Models\Employee;
+use App\Models\OffboardingCase;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Services\FeatureManager;
@@ -90,7 +92,9 @@ final class ClaimPayroll
      * is skipped for good. With no run at all yet, this month. Malaysian time throughout. `late` is true only when the claim missed its own
      * month because HR ran that payroll before the claim was approved; a claim that moved
      * for another reason (the cut-off day changed, its month was never run) carries none.
-     * Rejected and cancelled claims have no entry.
+     * Rejected and cancelled claims have no entry. A leaver's claims belong to the month of
+     * their last working day at the latest, whatever the submission date: their last monthly
+     * run takes them all, as a final pay run does, since there is no next run for them.
      *
      * @param  Collection<int, Claim>  $claims
      * @return array<int, array{period: string, due: string, late: bool, run: PayrollRun|null}>
@@ -122,10 +126,14 @@ final class ClaimPayroll
             $earliest,
             CarbonImmutable::createFromFormat('!Y-m', max(array_keys($taken)))->addMonthNoOverflow()->format('Y-m'),
         );
+        $leaverMonth = self::leaverMonths($claims->pluck('employee_id')->unique()->values()->all());
         $out = [];
         foreach ($claims as $claim) {
             $run = $runByClaim[$claim->id] ?? null;
             $due = self::periodFor($claim->created_at ?? $claim->date, $cutoffDay);
+            if (isset($leaverMonth[$claim->employee_id]) && $leaverMonth[$claim->employee_id] < $due) {
+                $due = $leaverMonth[$claim->employee_id];
+            }
             $period = $run?->period;
             if ($period === null) {
                 if (! in_array($claim->status, ['submitted', 'verified', 'approved'], true)) {
@@ -142,6 +150,28 @@ final class ClaimPayroll
         }
 
         return $out;
+    }
+
+    /**
+     * The month (Y-m) of each leaver's last working day: the employee record's own, else an
+     * open or completed offboarding case's, as PayrollController::lastWorkingDayFor() reads it.
+     *
+     * @param  list<int>  $employeeIds
+     * @return array<int, string>
+     */
+    private static function leaverMonths(array $employeeIds): array
+    {
+        $months = Employee::whereIn('id', $employeeIds)->whereNotNull('last_working_day')->get(['id', 'last_working_day'])
+            ->mapWithKeys(fn (Employee $e) => [$e->id => $e->last_working_day->format('Y-m')])->all();
+        OffboardingCase::whereIn('employee_id', array_diff($employeeIds, array_keys($months)))
+            ->whereIn('status', ['in_progress', 'completed'])->whereNotNull('last_day')
+            // The raw Y-m-d column (toBase keeps the tenant scope): only its month is needed.
+            ->orderBy('last_day')->toBase()->get(['employee_id', 'last_day'])
+            ->each(function (object $case) use (&$months) {
+                $months[(int) $case->employee_id] = substr((string) $case->last_day, 0, 7);
+            });
+
+        return $months;
     }
 
     /** @return array<string, CarbonInterface|null> when each period's monthly run was created, keyed by period */

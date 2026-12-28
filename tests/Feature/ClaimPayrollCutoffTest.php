@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\Claim;
 use App\Models\Employee;
+use App\Models\OffboardingCase;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Models\SalaryStructure;
@@ -358,6 +359,100 @@ class ClaimPayrollCutoffTest extends TestCase
         $this->assertSame(['2027-01', '2026-12', true], [$entry['period'], $entry['due'], $entry['late']]);
     }
 
+    // ── Leavers paid through the monthly run ─────────────────────
+
+    public function test_a_leavers_monthly_run_takes_claims_submitted_after_the_cut_off_and_the_status_says_so(): void
+    {
+        $leaver = $this->employee('Aida', null, ['last_working_day' => '2026-12-20']);
+        $late = $this->claim('2026-12-26 09:00:00', 'approved', 80, $leaver);
+        $staysLate = $this->claim('2026-12-26 09:00:00');   // someone staying: January, as before
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+
+        $map = ClaimPayroll::forClaims(collect([$late, $staysLate]));
+        $this->assertSame('2026-12', $map[$late->id]['period']);
+        $this->assertSame('2027-01', $map[$staysLate->id]['period']);
+
+        $december = $this->createRun('2026-12');
+        $this->finalize($december);
+
+        $this->assertSame([$late->id], $this->claimIdsIn($december));
+        $this->assertSame('paid', $late->fresh()->status);
+        $this->assertSame('approved', $staysLate->fresh()->status);
+    }
+
+    public function test_a_leaver_known_only_from_an_offboarding_case_is_treated_the_same(): void
+    {
+        $leaver = $this->employee('Aida');
+        OffboardingCase::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $leaver->id, 'reason' => 'resignation',
+            'last_day' => '2026-12-20', 'status' => 'in_progress']);
+        $late = $this->claim('2026-12-26 09:00:00', 'approved', 80, $leaver);
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+
+        $this->assertSame('2026-12', ClaimPayroll::forClaims(collect([$late]))[$late->id]['period']);
+        $this->assertSame([$late->id], $this->claimIdsIn($this->createRun('2026-12')));
+    }
+
+    public function test_leaving_date_set_after_december_was_finalised_unlock_delete_and_create_again_pays_the_claim(): void
+    {
+        $leaver = $this->employee('Aida');
+        $late = $this->claim('2026-12-26 09:00:00', 'approved', 80, $leaver);
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+        $december = $this->createRun('2026-12');
+        $this->finalize($december);
+        $this->assertNotContains($late->id, $this->claimIdsIn($december));
+
+        // HR records the leaving date afterwards; Aida is still active until the nightly sweep.
+        $leaver->forceFill(['last_working_day' => '2026-12-20'])->save();
+
+        $this->actingHr()->post("/app/payroll/runs/{$december->id}/unlock", ['reason' => 'Leaver claim'])->assertSessionHasNoErrors();
+        $this->actingHr()->post("/app/payroll/runs/{$december->id}/delete")->assertSessionHasNoErrors();
+        $again = $this->createRun('2026-12');
+
+        $this->assertContains($late->id, $this->claimIdsIn($again));
+    }
+
+    public function test_once_the_leaver_is_resigned_the_steps_end_in_a_final_run_that_pays_the_claim(): void
+    {
+        $leaver = $this->employee('Aida');
+        $late = $this->claim('2026-12-26 09:00:00', 'approved', 80, $leaver);
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+        $december = $this->createRun('2026-12');
+        $this->finalize($december);
+        $leaver->forceFill(['last_working_day' => '2026-12-20', 'status' => 'resigned'])->save();
+
+        // A final run is refused while December holds a payslip for Aida.
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])
+            ->assertSessionHasErrors('employee_id');
+
+        $this->actingHr()->post("/app/payroll/runs/{$december->id}/unlock", ['reason' => 'Leaver claim'])->assertSessionHasNoErrors();
+        $this->actingHr()->post("/app/payroll/runs/{$december->id}/delete")->assertSessionHasNoErrors();
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])->assertSessionHasNoErrors();
+        $final = PayrollRun::where('kind', 'final')->firstOrFail();
+        $monthly = $this->createRun('2026-12');
+
+        $this->assertSame([$late->id], $this->claimIdsIn($final));
+        $this->assertNotContains($leaver->id, $monthly->payslips()->pluck('employee_id')->all());
+    }
+
+    public function test_once_december_is_marked_paid_there_is_no_way_left_to_pay_the_leavers_claim(): void
+    {
+        $leaver = $this->employee('Aida');
+        $late = $this->claim('2026-12-26 09:00:00', 'approved', 80, $leaver);
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+        $december = $this->createRun('2026-12');
+        $this->finalize($december);
+        $december->forceFill(['paid_at' => now()])->save();
+        $leaver->forceFill(['last_working_day' => '2026-12-20', 'status' => 'resigned'])->save();
+
+        $this->actingHr()->post("/app/payroll/runs/{$december->id}/unlock", ['reason' => 'Leaver claim'])->assertStatus(422);
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])->assertSessionHasErrors('employee_id');
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2027-01', 'kind' => 'final', 'employee_id' => $leaver->id])->assertSessionHasErrors('employee_id');
+        $january = $this->createRun('2027-01');
+
+        $this->assertNotContains($leaver->id, $january->payslips()->pluck('employee_id')->all());
+        $this->assertSame('approved', $late->fresh()->status);
+    }
+
     // ── A final run and a monthly run for the same month ─────────
 
     /**
@@ -413,8 +508,15 @@ class ClaimPayrollCutoffTest extends TestCase
         $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])->assertSessionHasNoErrors();
 
         $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])
-            ->assertSessionHasErrors(['employee_id' => 'Aida has already been paid out in a final pay run.']);
+            ->assertSessionHasErrors(['employee_id' => 'Aida already has a draft final pay run (December 2026 final pay). Review and finalise that draft, or delete it first to start again.']);
+        $this->actingHr()->withCookie('amanahku-lang', 'ms')->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])
+            ->assertSessionHasErrors(['employee_id' => 'Aida sudah ada draf gaji akhir (December 2026 final pay). Semak dan muktamadkan draf itu, atau padamkannya dahulu jika mahu bermula semula.']);
         $this->assertSame(1, PayrollRun::where('kind', 'final')->count());
+
+        // Once it is finalised, the leaver has been paid out.
+        $this->finalize(PayrollRun::where('kind', 'final')->firstOrFail());
+        $this->actingHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id])
+            ->assertSessionHasErrors(['employee_id' => 'Aida has already been paid out in a final pay run.']);
     }
 
     public function test_a_mid_month_run_racing_the_monthly_run_is_refused(): void

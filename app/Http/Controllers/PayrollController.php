@@ -1159,17 +1159,6 @@ class PayrollController extends Controller
     }
 
     /**
-     * One draft payslip per employee for an ordinary monthly run — everything the run
-     * pulls (Fixed and Individual Transactions, claims, overtime, unpaid leave) plus the
-     * statutory deductions. Moved out of createRun() unchanged when spec F10 split runs
-     * by kind; buildBonusPayslips() is the other half.
-     *
-     * @param  Collection<int, Employee>  $employees
-     * @param  Collection<string, PayrollItem>  $catalog
-     * @param  array<string, bool>  $pulls
-     * @param  list<string>  $overtimeWarnings
-     */
-    /**
      * Why a $kind run for $period cannot be created next to the runs already there, as
      * [field, message], or null. createRun() asks before and again inside the company lock.
      *
@@ -1180,9 +1169,14 @@ class PayrollController extends Controller
         if ($leaver !== null) {
             // Spec F10: only ever one final pay run per person. A draft one has not stamped
             // final_pay_run_id yet, so its payslip counts too.
-            $paidOut = Employee::whereKey($leaver->id)->whereNotNull('final_pay_run_id')->exists()
-                || Payslip::where('employee_id', $leaver->id)->whereHas('payrollRun', fn ($r) => $r->where('kind', 'final'))->exists();
-            if ($paidOut) {
+            $finalRun = PayrollRun::where('tenant_id', $tid)->where('kind', 'final')
+                ->whereHas('payslips', fn ($p) => $p->where('employee_id', $leaver->id))->first(['id', 'label', 'status']);
+            if ($finalRun !== null && $finalRun->status === 'draft') {
+                return ['employee_id', app()->isLocale('ms')
+                    ? $leaver->name.' sudah ada draf gaji akhir ('.$finalRun->label.'). Semak dan muktamadkan draf itu, atau padamkannya dahulu jika mahu bermula semula.'
+                    : $leaver->name.' already has a draft final pay run ('.$finalRun->label.'). Review and finalise that draft, or delete it first to start again.'];
+            }
+            if ($finalRun !== null || Employee::whereKey($leaver->id)->whereNotNull('final_pay_run_id')->exists()) {
                 return ['employee_id', $leaver->name.' has already been paid out in a final pay run.'];
             }
             // One payout per leaver per month: if the monthly run already carries their
@@ -1227,6 +1221,17 @@ class PayrollController extends Controller
         return Payslip::whereHas('payrollRun', fn ($r) => $r->where('period', $period)->where('kind', 'final'));
     }
 
+    /**
+     * One draft payslip per employee for an ordinary monthly run — everything the run
+     * pulls (Fixed and Individual Transactions, claims, overtime, unpaid leave) plus the
+     * statutory deductions. Moved out of createRun() unchanged when spec F10 split runs
+     * by kind; buildBonusPayslips() is the other half.
+     *
+     * @param  Collection<int, Employee>  $employees
+     * @param  Collection<string, PayrollItem>  $catalog
+     * @param  array<string, bool>  $pulls
+     * @param  list<string>  $overtimeWarnings
+     */
     private function buildMonthlyPayslips(PayrollRun $run, Collection $employees, Carbon $periodEnd, Collection $catalog, array $pulls, float $hrdfRate, array &$overtimeWarnings): void
     {
         $period = $run->period;
@@ -1239,16 +1244,19 @@ class PayrollController extends Controller
         $usedLeaveIds = $this->usedUnpaidLeaveIds(null);
 
         // Claims cut-off (ClaimPayroll): only claims submitted by this month's cut-off day,
-        // plus anything older still waiting. A final pay run takes them all, since a leaver
-        // has no next run to roll into.
+        // plus anything older still waiting. A leaver has no next run to roll into, so a
+        // final pay run takes all their claims, and so does the monthly run of the month
+        // they leave in (or any later one that still pays them).
         $claimsDueBefore = $run->isFinal() ? null : ClaimPayroll::firstMomentAfter($period);
 
         foreach ($employees as $employee) {
             $structure = $employee->salaryStructure;
+            $leavesByThisMonth = $this->lastWorkingDayFor($employee, $period)?->lte($periodEnd) ?? false;
+            $cutoffFor = $leavesByThisMonth ? null : $claimsDueBefore;
             $claims = ! $pulls['claims'] ? collect() : $employee->claims()
                 ->where('status', 'approved')->whereNull('paid_at')
                 ->whereNotIn('id', $usedClaimIds)
-                ->when($claimsDueBefore, fn ($q) => $q->where(fn ($w) => $w->whereNull('created_at')->orWhere('created_at', '<', $claimsDueBefore)))
+                ->when($cutoffFor, fn ($q) => $q->where(fn ($w) => $w->whereNull('created_at')->orWhere('created_at', '<', $cutoffFor)))
                 ->lockForUpdate()->get();
 
             $overtimeRequests = $pulls['overtime'] ? $this->pullableOvertimeFor($employee, $period, $usedOvertimeIds) : collect();
