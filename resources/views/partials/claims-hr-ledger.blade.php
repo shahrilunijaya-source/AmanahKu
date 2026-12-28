@@ -148,7 +148,11 @@
                         · {{ $tx($n($L['totals']['count'])[0].' · '.$rm($L['totals']['amount']), $n($L['totals']['count'])[1].' · '.$rm($L['totals']['amount'])) }}
                     @endif
                     @if ($L['totals']['excluded'] > 0 && ! in_array($f['status'], ['unpaid', 'rejected', 'cancelled'], true))
-                        · {{ $tx($L['totals']['excluded'].' not counted (rejected, cancelled or not in any payroll)', $L['totals']['excluded'].' tidak dikira (ditolak, dibatalkan atau tiada dalam gaji)') }}
+                        @if ($f['pm'] === 'all')
+                            · {{ $tx($L['totals']['excluded'].' rejected or cancelled not counted', $L['totals']['excluded'].' ditolak atau dibatalkan tidak dikira') }}
+                        @else
+                            · {{ $tx($L['totals']['excluded'].' not counted (rejected, cancelled or not in any payroll)', $L['totals']['excluded'].' tidak dikira (ditolak, dibatalkan atau tiada dalam gaji)') }}
+                        @endif
                     @endif
                 </p>
             </div>
@@ -215,8 +219,9 @@
                             <span class="uj-ch-dim">—</span>
                         @endif
                     </span>
-                    <span class="c-st"><span class="uj-stamp" data-tone="{{ $m['unpaid'] ? 'error' : ($stageTone[$stage] ?? 'muted') }}" @if ($m['unpaid']) data-pay-state="{{ $L['payroll'][$c->id]['state'] }}" @endif>{{ $tx($st['chip'][0], $st['chip'][1]) }}</span>
+                    <span class="c-st"><span class="uj-stamp" data-tone="{{ $m['unpaid'] && $st['reason'][0] === '' ? 'error' : ($stageTone[$stage] ?? 'muted') }}" @if ($m['unpaid']) data-pay-state="{{ $L['payroll'][$c->id]['state'] }}" @endif>{{ $tx($st['chip'][0], $st['chip'][1]) }}</span>
                         @if ($st['note'][0] !== '')<small @if ($m['stuck'] || $m['unpaid']) class="uj-ch-late" @endif>{{ $tx($st['note'][0], $st['note'][1]) }}</small>@endif
+                        @if ($st['reason'][0] !== '')<small class="uj-ch-late" data-unpaid-reason>{{ $tx($st['reason'][0], $st['reason'][1]) }}</small>@endif
                     </span>
                     <svg class="uj-lv-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
                 </div>
