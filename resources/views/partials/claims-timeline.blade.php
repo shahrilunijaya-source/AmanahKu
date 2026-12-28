@@ -31,6 +31,8 @@
     $payDate = $inRun ? $run->payment_date : null;
     $payNote = [$payDate ? 'Pay date '.$payDate->format('j M Y') : 'Pay date not set yet', $payDate ? 'Tarikh bayaran '.$payDate->locale('ms')->translatedFormat('j M Y') : 'Tarikh bayaran belum ditetapkan'];
     $msDate = fn ($d) => $d->locale('ms')->translatedFormat('j M Y');
+    // A leaver's claim their last payroll left out: ClaimPayroll words it, the same in every view.
+    $stateText = $pay ? \App\Support\ClaimPayroll::stateText($pay) : null;
 
     $steps = [['state' => 'done', 'en' => 'Submitted', 'ms' => 'Dihantar', 'who' => null, 'at' => $c->created_at]];
     $verified = ['state' => 'done', 'en' => 'Verified by manager', 'ms' => 'Disahkan oleh pengurus', 'who' => $actor('verifiedBy'), 'at' => $c->verified_at];
@@ -59,6 +61,7 @@
             $steps[] = match (true) {
                 $c->status === 'paid' => ['state' => 'done', 'en' => $payEn ? 'Paid in the '.$payEn : 'Paid', 'ms' => $payMs ? 'Dibayar dalam '.$payMs : 'Dibayar', 'who' => null, 'at' => null, 'on' => $paidOn],
                 $inRun => ['state' => 'current', 'en' => 'In the '.$payEn, 'ms' => 'Dalam '.$payMs, 'who' => null, 'at' => null, 'note' => $payNote],
+                $stateText !== null => ['state' => ($pay['state'] ?? null) === \App\Support\ClaimPayroll::STATE_OUTSIDE ? 'rejected' : 'pending', 'en' => $stateText[0], 'ms' => $stateText[1], 'who' => null, 'at' => null],
                 $payEn !== null && $dueMonth => ['state' => 'pending', 'en' => 'Moved to the '.$payEn, 'ms' => 'Dipindahkan ke '.$payMs, 'who' => null, 'at' => null, 'note' => $payNote],
                 $payEn !== null => ['state' => 'pending', 'en' => 'Goes into the '.$payEn, 'ms' => 'Akan masuk '.$payMs, 'who' => null, 'at' => null, 'note' => $payNote],
                 default => ['state' => 'pending', 'en' => 'Pays next payroll run', 'ms' => 'Dibayar dalam gaji berikutnya', 'who' => null, 'at' => null],
@@ -69,13 +72,14 @@
     // Only the claimant can cancel, so "You cancelled this" is true for them alone. Anyone
     // else reading the trail (manager, HR, a super-admin) is told who did it.
     $cancelledBy = request()->attributes->get('employee')?->id === $c->employee_id ? null : $c->employee?->display_name;
-    $thenEn = $payEn && $payrollAllowed ? ' Goes into the '.$payEn.' once approved.'.$movedEn : '';
-    $thenMs = $payMs && $payrollAllowed ? ' Akan masuk '.$payMs.' selepas diluluskan.'.$movedMs : '';
+    $thenEn = $payEn && $payrollAllowed ? ($stateText ? ' '.$stateText[0].'.' : ' Goes into the '.$payEn.' once approved.'.$movedEn) : '';
+    $thenMs = $payMs && $payrollAllowed ? ($stateText ? ' '.$stateText[1].'.' : ' Akan masuk '.$payMs.' selepas diluluskan.'.$movedMs) : '';
     $declinedBy = $actor('rejectedBy');
     $nextEn = match (true) {
         $c->status === 'submitted' => 'Waiting for your manager to verify.'.$thenEn,
         $c->status === 'verified' => 'Waiting for management’s final approval.'.$thenEn,
         $c->status === 'approved' && $inRun => 'In the '.$payEn.'. Paid when HR confirms that payroll.'.$movedEn,
+        $c->status === 'approved' && $stateText && $payrollAllowed => 'Approved. '.$stateText[0].'.',
         $c->status === 'approved' => 'Approved.'.($payrollAllowed ? ($payEn ? ' Goes into the '.$payEn.'.'.$movedEn : ' Pays in the next payroll run.') : ''),
         $c->status === 'paid' => 'Paid'.($payEn ? ' in the '.$payEn : '').($paidOn ? ' on '.$paidOn->format('j M Y') : '').'.'.$movedEn,
         // Declining records no reason (claims have no column for one), so say so plainly.
@@ -87,6 +91,7 @@
         $c->status === 'submitted' => 'Menunggu pengurus anda mengesahkan.'.$thenMs,
         $c->status === 'verified' => 'Menunggu kelulusan akhir pengurusan.'.$thenMs,
         $c->status === 'approved' && $inRun => 'Dalam '.$payMs.'. Dibayar apabila HR mengesahkan gaji itu.'.$movedMs,
+        $c->status === 'approved' && $stateText && $payrollAllowed => 'Diluluskan. '.$stateText[1].'.',
         $c->status === 'approved' => 'Diluluskan.'.($payrollAllowed ? ($payMs ? ' Akan masuk '.$payMs.'.'.$movedMs : ' Dibayar dalam gaji berikutnya.') : ''),
         $c->status === 'paid' => 'Dibayar'.($payMs ? ' dalam '.$payMs : '').($paidOn ? ' pada '.$msDate($paidOn) : '').'.'.$movedMs,
         $c->status === 'rejected' => ($declinedBy ? "Ditolak oleh {$declinedBy}." : 'Ditolak.').' Tiada sebab diberikan.',

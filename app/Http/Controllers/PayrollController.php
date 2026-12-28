@@ -1248,10 +1248,12 @@ class PayrollController extends Controller
         // final pay run takes all their claims, and so does the monthly run of the month
         // they leave in (or any later one that still pays them).
         $claimsDueBefore = $run->isFinal() ? null : ClaimPayroll::firstMomentAfter($period);
+        // The same last working day the claims status reads (ClaimPayroll::leaverMonths).
+        $leaverMonth = ClaimPayroll::leaverMonths($employees->pluck('id')->all());
 
         foreach ($employees as $employee) {
             $structure = $employee->salaryStructure;
-            $leavesByThisMonth = $this->lastWorkingDayFor($employee, $period)?->lte($periodEnd) ?? false;
+            $leavesByThisMonth = isset($leaverMonth[$employee->id]) && $leaverMonth[$employee->id] <= $period;
             $cutoffFor = $leavesByThisMonth ? null : $claimsDueBefore;
             $claims = ! $pulls['claims'] ? collect() : $employee->claims()
                 ->where('status', 'approved')->whereNull('paid_at')

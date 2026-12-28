@@ -8,6 +8,7 @@ use App\Models\Claim;
 use App\Models\Employee;
 use App\Models\OffboardingCase;
 use App\Models\PayrollRun;
+use App\Models\PayrollSubmission;
 use App\Models\Payslip;
 use App\Services\FeatureManager;
 use App\Tenancy\CurrentTenant;
@@ -27,6 +28,24 @@ use Illuminate\Support\Facades\DB;
  */
 final class ClaimPayroll
 {
+    /** Waiting for a run that will take it: `period` names that run's month. */
+    public const STATE_WAITING = 'waiting';
+
+    /** In a run's payslip, not paid yet. */
+    public const STATE_IN_PAYROLL = 'in_payroll';
+
+    public const STATE_PAID = 'paid';
+
+    /**
+     * A leaver's claim their last payroll left out, while that payroll can still be redone
+     * (a draft, or finalised but not yet paid, filed or followed by a finalised month): HR
+     * deletes it (unlocking it first if finalised) and creates it again, and it takes the claim.
+     */
+    public const STATE_REBUILD = 'rebuild';
+
+    /** A leaver's claim no payroll will ever take: their last payroll can no longer be redone. */
+    public const STATE_OUTSIDE = 'outside';
+
     /** The cut-off is a wall-clock day in Malaysia, whatever APP_TIMEZONE is set to. */
     public const TIMEZONE = 'Asia/Kuala_Lumpur';
 
@@ -94,10 +113,12 @@ final class ClaimPayroll
      * for another reason (the cut-off day changed, its month was never run) carries none.
      * Rejected and cancelled claims have no entry. A leaver's claims belong to the month of
      * their last working day at the latest, whatever the submission date: their last monthly
-     * run takes them all, as a final pay run does, since there is no next run for them.
+     * run takes them all, as a final pay run does, since there is no next run for them. If
+     * that last payroll already holds their payslip without the claim, `state` says whether
+     * it can still be redone (rebuild) or not (outside); stateText() words every state.
      *
      * @param  Collection<int, Claim>  $claims
-     * @return array<int, array{period: string, due: string, late: bool, run: PayrollRun|null}>
+     * @return array<int, array{period: string, due: string, late: bool, state: string, run: PayrollRun|null}>
      */
     public static function forClaims(Collection $claims): array
     {
@@ -127,6 +148,9 @@ final class ClaimPayroll
             CarbonImmutable::createFromFormat('!Y-m', max(array_keys($taken)))->addMonthNoOverflow()->format('Y-m'),
         );
         $leaverMonth = self::leaverMonths($claims->pluck('employee_id')->unique()->values()->all());
+        // Leavers no monthly run includes any more: their last payroll decides.
+        $gone = array_diff(array_keys($leaverMonth), self::stillOnMonthlyPayroll(array_keys($leaverMonth)));
+        $lastPayroll = self::lastPayrolls($gone);
         $out = [];
         foreach ($claims as $claim) {
             $run = $runByClaim[$claim->id] ?? null;
@@ -135,31 +159,136 @@ final class ClaimPayroll
                 $due = $leaverMonth[$claim->employee_id];
             }
             $period = $run?->period;
+            $state = $run === null ? self::STATE_WAITING : ($claim->status === 'paid' ? self::STATE_PAID : self::STATE_IN_PAYROLL);
             if ($period === null) {
                 if (! in_array($claim->status, ['submitted', 'verified', 'approved'], true)) {
                     continue;
                 }
-                $period = self::nextOpen(max($due, $floor), $taken);
+                $holder = $lastPayroll[$claim->employee_id] ?? null;
+                if ($holder !== null) {
+                    // Their last payroll already holds their payslip, without this claim.
+                    $period = $holder->period;
+                    $state = self::canBeRedone($holder) ? self::STATE_REBUILD : self::STATE_OUTSIDE;
+                } else {
+                    // Still on the monthly payroll, the next run takes all a leaver's claims.
+                    $period = self::nextOpen(max($due, $floor), $taken);
+                }
             }
             // Its own month's run exists and was created before the claim was approved (or
-            // while it still waits): that run could not take it.
+            // while it still waits): that run could not take it. A leaver has no later run to move to.
             $dueRunAt = $taken[$due] ?? null;
             $late = $period > $due && array_key_exists($due, $taken)
                 && ($claim->approved_at === null || $dueRunAt === null || $claim->approved_at->gte($dueRunAt));
-            $out[$claim->id] = ['period' => $period, 'due' => $due, 'late' => $late, 'run' => $run];
+            $out[$claim->id] = ['period' => $period, 'due' => $due, 'late' => $late, 'state' => $state, 'run' => $run];
         }
 
         return $out;
     }
 
     /**
-     * The month (Y-m) of each leaver's last working day: the employee record's own, else an
-     * open or completed offboarding case's, as PayrollController::lastWorkingDayFor() reads it.
+     * The line every claims view shows for a claim no payroll will simply take, as
+     * [English, Malay], or null when the payroll month says it all.
+     *
+     * @param  array{period: string, state: string}  $entry  one forClaims() entry
+     * @return array{0: string, 1: string}|null
+     */
+    public static function stateText(array $entry): ?array
+    {
+        $month = CarbonImmutable::createFromFormat('!Y-m', $entry['period']);
+
+        return match ($entry['state']) {
+            self::STATE_OUTSIDE => ['Not in any payroll: HR to pay separately', 'Tiada dalam mana-mana gaji: HR perlu bayar berasingan'],
+            self::STATE_REBUILD => [
+                'Needs the '.$month->format('F Y').' payroll redone: HR to delete it and create it again',
+                'Gaji '.$month->locale('ms')->translatedFormat('F Y').' perlu dibuat semula: HR perlu padam dan cipta semula',
+            ],
+            default => null,
+        };
+    }
+
+    /**
+     * Claim ids in $map that no payroll will pay (STATE_OUTSIDE), for a count on the HR view.
+     *
+     * @param  array<int, array{state: string}>  $map  forClaims() output
+     * @return list<int>
+     */
+    public static function outsidePayroll(array $map): array
+    {
+        return array_keys(array_filter($map, fn (array $entry) => $entry['state'] === self::STATE_OUTSIDE));
+    }
+
+    /**
+     * Of $employeeIds, those a new monthly run still includes: the same allowlist as
+     * PayrollController::createRun() (not archived or resigned, still employed, never paid
+     * out in a final run). Keep the two alike.
+     *
+     * @param  list<int>  $employeeIds
+     * @return list<int>
+     */
+    private static function stillOnMonthlyPayroll(array $employeeIds): array
+    {
+        return Employee::active()->whereIn('id', $employeeIds)
+            ->whereIn('status', ['active', 'probation', 'on_leave'])->whereNull('final_pay_run_id')
+            ->pluck('id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /**
+     * Each leaver's last payroll: the run holding their payslip, a final pay run first,
+     * else the latest monthly run.
+     *
+     * @param  array<int, int>  $employeeIds
+     * @return array<int, PayrollRun>
+     */
+    private static function lastPayrolls(array $employeeIds): array
+    {
+        if ($employeeIds === []) {
+            return [];
+        }
+        $last = [];
+        Payslip::with('payrollRun:id,period,kind,label,status,paid_at')
+            ->whereIn('employee_id', array_values($employeeIds))
+            ->whereHas('payrollRun', fn ($r) => $r->whereIn('kind', ['monthly', 'final']))
+            ->get(['id', 'employee_id', 'payroll_run_id'])
+            ->each(function (Payslip $payslip) use (&$last) {
+                $run = $payslip->payrollRun;
+                $current = $last[$payslip->employee_id] ?? null;
+                $better = $current === null
+                    || ($run->kind === 'final' && $current->kind !== 'final')
+                    || ($run->kind === $current->kind && $run->period > $current->period);
+                if ($better) {
+                    $last[$payslip->employee_id] = $run;
+                }
+            });
+
+        return $last;
+    }
+
+    /**
+     * Whether HR can still redo $run the ordinary way: a draft is deleted and created again,
+     * and a finalised run is first unlocked, which PayrollController::unlockRun() refuses once
+     * it is marked paid, filed with an agency, or a later month is finalised. Keep the two alike.
+     */
+    private static function canBeRedone(PayrollRun $run): bool
+    {
+        if ($run->status === 'draft') {
+            return true;
+        }
+
+        return $run->paid_at === null
+            && ! PayrollSubmission::where('payroll_run_id', $run->id)->whereNotNull('submitted_at')->exists()
+            && ! PayrollRun::where('period', '>', $run->period)->where('status', 'finalized')->exists();
+    }
+
+    /**
+     * The month (Y-m) of each leaver's last working day, for claims: the employee record's
+     * own, else the latest open or completed offboarding case's, in any month. The one
+     * source for both the status line and which claims a monthly run takes, so the two
+     * always agree. (Salary proration reads only cases inside the run month; that is apart.)
      *
      * @param  list<int>  $employeeIds
      * @return array<int, string>
      */
-    private static function leaverMonths(array $employeeIds): array
+    public static function leaverMonths(array $employeeIds): array
     {
         $months = Employee::whereIn('id', $employeeIds)->whereNotNull('last_working_day')->get(['id', 'last_working_day'])
             ->mapWithKeys(fn (Employee $e) => [$e->id => $e->last_working_day->format('Y-m')])->all();

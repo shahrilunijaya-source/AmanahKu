@@ -286,7 +286,9 @@
                                 <span class="uj-lv-rw-1">{{ $c->title }}</span>
                                 <span class="uj-lv-rw-2">
                                     <span x-text="$store.ui.lang==='en' ? @js($typeName[$c->type][0] ?? ucfirst($c->type)) : @js($typeName[$c->type][1] ?? ucfirst($c->type))">{{ $typeName[$c->type][0] ?? ucfirst($c->type) }}</span> · <span x-text="$store.ui.lang==='en' ? @js($c->date->format('j M Y')) : @js($c->date->locale('ms')->translatedFormat('j M Y'))">{{ $c->date->format('j M Y') }}</span>
-                                    @if ($pm && $payrollAllowed)
+                                    @if ($payrollAllowed && ($payState = isset($claimPayroll[$c->id]) ? \App\Support\ClaimPayroll::stateText($claimPayroll[$c->id]) : null))
+                                        · <span class="uj-cl-pm" data-pay-state="{{ $claimPayroll[$c->id]['state'] }}" x-text="$store.ui.lang==='en' ? @js($payState[0]) : @js($payState[1])">{{ $payState[0] }}</span>
+                                    @elseif ($pm && $payrollAllowed)
                                         · <span class="uj-cl-pm" x-text="$store.ui.lang==='en' ? @js($pm->format('M Y').' payroll') : @js('Gaji '.$pm->locale('ms')->translatedFormat('M Y'))">{{ $pm->format('M Y') }} payroll</span>
                                     @endif
                                 </span>

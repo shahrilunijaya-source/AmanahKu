@@ -275,7 +275,7 @@ class ClaimPayrollCutoffTest extends TestCase
         $this->assertArrayNotHasKey($cancelled->id, $map);
         $this->travelTo(Carbon::parse('2026-12-10 10:00:00', 'Asia/Kuala_Lumpur'));
         $map = ClaimPayroll::forClaims(collect([$rejected, $cancelled, $pending]));
-        $this->assertSame(['period' => '2026-12', 'due' => '2026-12', 'late' => false, 'run' => null], $map[$pending->id]);
+        $this->assertSame(['period' => '2026-12', 'due' => '2026-12', 'late' => false, 'state' => 'waiting', 'run' => null], $map[$pending->id]);
     }
 
     // ── Never a month already behind us ──────────────────────────
@@ -392,6 +392,26 @@ class ClaimPayrollCutoffTest extends TestCase
         $this->assertSame([$late->id], $this->claimIdsIn($this->createRun('2026-12')));
     }
 
+    public function test_an_offboarding_case_in_an_earlier_month_gives_the_run_and_the_status_the_same_month(): void
+    {
+        // Last day 15 Nov on the case, still active and in the December run.
+        $leaver = $this->employee('Aida');
+        OffboardingCase::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $leaver->id, 'reason' => 'resignation',
+            'last_day' => '2026-11-15', 'status' => 'in_progress']);
+        $late = $this->claim('2026-12-26 09:00:00', 'approved', 80, $leaver);
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+
+        // Before the run the status already names December, the run that will take it.
+        $before = ClaimPayroll::forClaims(collect([$late]))[$late->id];
+        $this->assertSame([ClaimPayroll::STATE_WAITING, '2026-12'], [$before['state'], $before['period']]);
+        $december = $this->createRun('2026-12');
+
+        $this->assertContains($leaver->id, $december->payslips()->pluck('employee_id')->all());
+        $this->assertContains($late->id, $this->claimIdsIn($december));
+        $entry = ClaimPayroll::forClaims(collect([$late->fresh()]))[$late->id];
+        $this->assertSame([ClaimPayroll::STATE_IN_PAYROLL, '2026-12'], [$entry['state'], $entry['period']]);
+    }
+
     public function test_leaving_date_set_after_december_was_finalised_unlock_delete_and_create_again_pays_the_claim(): void
     {
         $leaver = $this->employee('Aida');
@@ -451,6 +471,72 @@ class ClaimPayrollCutoffTest extends TestCase
 
         $this->assertNotContains($leaver->id, $january->payslips()->pluck('employee_id')->all());
         $this->assertSame('approved', $late->fresh()->status);
+
+        // So the status says so plainly, instead of promising January.
+        $map = ClaimPayroll::forClaims(collect([$late->fresh()]));
+        $this->assertSame(ClaimPayroll::STATE_OUTSIDE, $map[$late->id]['state']);
+        $this->assertSame(['Not in any payroll: HR to pay separately', 'Tiada dalam mana-mana gaji: HR perlu bayar berasingan'], ClaimPayroll::stateText($map[$late->id]));
+        $this->assertSame([$late->id], ClaimPayroll::outsidePayroll($map));
+    }
+
+    /** A leaver's claim left out of their last payroll, which is in the given condition. */
+    private function leftOutOfLastPayroll(callable $condition): Claim
+    {
+        $leaver = $this->employee('Aida');
+        $late = $this->claim('2026-12-26 09:00:00', 'approved', 80, $leaver);
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+        $december = $this->createRun('2026-12');
+        $condition($december);
+        // The nightly sweep has set them resigned: no monthly run includes them any more.
+        $leaver->forceFill(['last_working_day' => '2026-12-20', 'status' => 'resigned'])->save();
+
+        return $late->fresh();
+    }
+
+    public function test_a_leavers_claim_left_out_of_a_payroll_that_can_be_redone_says_it_needs_redoing(): void
+    {
+        foreach (['draft' => fn () => null, 'finalised, not paid' => fn (PayrollRun $run) => $this->finalize($run)] as $case => $condition) {
+            $late = $this->leftOutOfLastPayroll($condition);
+            $entry = ClaimPayroll::forClaims(collect([$late]))[$late->id];
+
+            $this->assertSame([ClaimPayroll::STATE_REBUILD, '2026-12'], [$entry['state'], $entry['period']], $case);
+            $this->assertSame(['Needs the December 2026 payroll redone: HR to delete it and create it again', 'Gaji Disember 2026 perlu dibuat semula: HR perlu padam dan cipta semula'],
+                ClaimPayroll::stateText($entry), $case);
+            $this->assertSame([], ClaimPayroll::outsidePayroll([$late->id => $entry]), $case);
+
+            PayrollRun::query()->each(function (PayrollRun $run) {
+                $run->payslips()->delete();
+                $run->delete();
+            });
+            Claim::query()->delete();
+        }
+    }
+
+    public function test_a_later_finalised_month_also_leaves_the_claim_outside_any_payroll(): void
+    {
+        $late = $this->leftOutOfLastPayroll(fn (PayrollRun $run) => $this->finalize($run));
+        PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2027-01', 'kind' => 'monthly', 'label' => 'January 2027', 'status' => 'finalized']);
+
+        $this->assertSame(ClaimPayroll::STATE_OUTSIDE, ClaimPayroll::forClaims(collect([$late]))[$late->id]['state']);
+    }
+
+    public function test_the_staff_list_and_timeline_read_the_same_line_for_a_claim_outside_any_payroll(): void
+    {
+        $late = $this->leftOutOfLastPayroll(function (PayrollRun $run) {
+            $this->finalize($run);
+            $run->forceFill(['paid_at' => now()])->save();
+        });
+        $this->staff->forceFill(['last_working_day' => null])->save();
+        $leaverUser = User::create(['name' => 'Aida', 'email' => 'aida@example.com', 'password' => Hash::make('password')]);
+        $leaverUser->tenants()->attach($this->tenant->id, ['role' => 'employee']);
+        $late->employee->forceFill(['user_id' => $leaverUser->id])->save();
+
+        $this->actingAs($leaverUser)->withSession(['current_tenant' => $this->tenant->id])->get('/app/claims')->assertOk()
+            ->assertSee('data-pay-state="outside"', false)
+            ->assertSee("'Not in any payroll: HR to pay separately' : 'Tiada dalam mana-mana gaji: HR perlu bayar berasingan'", false)
+            ->assertSee('Approved. Not in any payroll: HR to pay separately.')
+            ->assertSee('Diluluskan. Tiada dalam mana-mana gaji: HR perlu bayar berasingan.')
+            ->assertDontSee('Goes into the January 2027 payroll');
     }
 
     // ── A final run and a monthly run for the same month ─────────
