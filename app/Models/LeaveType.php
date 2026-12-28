@@ -26,7 +26,32 @@ class LeaveType extends Model
             'monthly_accrual_days' => 'float',
             'max_balance' => 'float',
             'max_carry_forward' => 'float',
+            'service_tiers' => 'array',
         ];
+    }
+
+    /**
+     * The length-of-service rule HR set, lowest tier first: from `years` completed years
+     * of service the person gets `days` a year. Empty when the type has a flat entitlement.
+     *
+     * @return list<array{years: int, days: float}>
+     */
+    public function serviceTiers(): array
+    {
+        /** @var list<array{years: int|string, days: float|int|string}> $tiers */
+        $tiers = $this->service_tiers ?? [];
+
+        return collect($tiers)
+            ->map(fn (array $t): array => ['years' => (int) $t['years'], 'days' => (float) $t['days']])
+            ->sortBy('years')->values()->all();
+    }
+
+    /** "0y 15 · 5y 18", for the type list and the audit line. Empty for a flat entitlement. */
+    public function serviceTiersLabel(): string
+    {
+        return collect($this->serviceTiers())
+            ->map(fn (array $t) => $t['years'].'y '.rtrim(rtrim(number_format($t['days'], 1), '0'), '.'))
+            ->implode(' · ');
     }
 
     /**

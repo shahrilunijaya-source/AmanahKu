@@ -14,6 +14,7 @@ use App\Models\TimesheetCategory;
 use App\Models\TimesheetEntry;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -500,6 +501,8 @@ class LeaveApprovalRoutingTest extends TestCase
 
     public function test_requester_cancels_their_own_approved_future_leave_and_balance_is_restored(): void
     {
+        // Mid-year, so next month's leave belongs to the same year as the balance.
+        Carbon::setTestNow('2026-06-01 09:00:00');
         $manager = $this->member('manager', 'Manager');
         $report = $this->member('employee', 'Reportee', $manager->id);
         LeaveBalance::updateOrCreate(['employee_id' => $report->id, 'leave_type_id' => $this->type->id], ['balance' => 8]);

@@ -36,10 +36,29 @@
     $act = ['verify' => ['leave.verify', 'Verify', 'Sahkan'], 'approve' => ['leave.approve', 'Approve', 'Luluskan']][$mode ?? ''] ?? null;
     $num = fn ($v) => rtrim(rtrim(number_format((float) $v, 1), '0'), '.');
     if ($act) {
-        // Which balance these days actually come off, and what is left after.
-        $balTypeId = $a->leaveType?->effectiveBalanceTypeId() ?? $a->leave_type_id;
-        $bal = $a->employee?->leaveBalances->firstWhere('leave_type_id', $balTypeId);
-        $after = $bal ? max(0, (float) $bal->balance - (float) $a->days) : null;
+        // How approving would charge it right now: each day off its own year's balance of
+        // the type it spends (Emergency spends Annual), days not covered as unpaid. Read
+        // only — nothing is opened or written until the approval itself.
+        $after = null;
+        $chargeLine = null;
+        if ($a->employee && $a->leaveType && ! $a->leaveType->is_hr_granted_only) {
+            $plan = \App\Services\LeaveLedger::plan($a, create: false);
+            if ($plan['hasQuota']) {
+                ['paid' => $paidByYear, 'unpaid' => $unpaidDays] = \App\Services\LeaveLedger::summary($plan['segments']);
+                $firstYear = array_key_first($plan['rows']);
+                $firstRow = $firstYear !== null ? $plan['rows'][$firstYear] : null;
+                $after = $firstRow ? max(0, (float) $firstRow->balance - ($paidByYear[$firstYear] ?? 0)) : null;
+                $balName = $plan['balanceType']?->name ?? '';
+                // With no balance row at all the sentence below says it better than "2 unpaid".
+                if (array_filter($plan['rows']) !== [] && (count($paidByYear) > 1 || $unpaidDays > 0)) {
+                    $chargeLine = collect($paidByYear)->map(fn ($d, $y) => $num($d).' '.$balName.' '.$y)->values()
+                        ->when($unpaidDays > 0, fn ($c) => $c->push($num($unpaidDays).' unpaid'))->implode(' · ');
+                }
+            }
+        } elseif ($a->employee && $a->leaveType) {
+            $bal = $a->employee->leaveBalances->firstWhere('leave_type_id', $a->leave_type_id);
+            $after = $bal ? max(0, (float) $bal->balance - (float) $a->days) : null;
+        }
     }
 @endphp
 <div class="uj-lv-rw" x-data="{ open: false }" :data-open="open ? '' : null">
@@ -52,8 +71,12 @@
             {{ $a->leaveType?->name }}
             @if ($act)
                 <small class="uj-ap-sub">
+                    @if ($chargeLine)
+                        {{-- The split is what approving does, so it leads: the person saw the same line when applying. --}}
+                        <b>{{ $chargeLine }}</b>@if ($after !== null) · @endif
+                    @endif
                     @if ($after !== null)
-                        <span x-text="$store.ui.lang==='en' ? 'Leaves them' : 'Baki mereka'">Leaves them</span> <b>{{ $num($after) }}</b>
+                        <span x-text="$store.ui.lang==='en' ? 'Leaves them' : 'Baki mereka'">Leaves them</span> <b>{{ $num($after) }}</b>@if ($firstYear ?? null) <span>({{ $firstYear }})</span>@endif
                     @elseif ($a->leaveType?->deducts_from_leave_type_id)
                         <span x-text="$store.ui.lang==='en' ? 'No paid balance, approving makes this unpaid leave' : 'Tiada baki berbayar, kelulusan menjadikannya cuti tanpa gaji'"></span>
                     @endif

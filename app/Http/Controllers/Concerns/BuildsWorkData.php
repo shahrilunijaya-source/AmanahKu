@@ -25,6 +25,7 @@ use App\Models\WorkItem;
 use App\Services\DataScope;
 use App\Services\FeatureManager;
 use App\Services\GoogleCalendarClient;
+use App\Services\LeaveLedger;
 use App\Services\Payroll\PayrollReadiness;
 use App\Support\Calendar\CalendarSyncStatus;
 use App\Support\Permissions;
@@ -552,8 +553,17 @@ trait BuildsWorkData
         $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', ...$actors]), $request))->latest()->get();
         $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', ...$actors]), $request))->latest()->get();
 
+        // Balances are kept per year: make sure this year's rows exist before reading them,
+        // even if the 1 January rollover has not run yet.
+        foreach (array_filter([$employee, $applyFor]) as $person) {
+            LeaveLedger::openYear($person, now()->year);
+        }
+
         return [
             'balances' => $employee?->leaveBalances()->with('leaveType')->get() ?? collect(),
+            // Per balance type and year, so the form charges each day to its own year and
+            // shows the split (and any unpaid days) before the request is sent.
+            'applyYears' => $applyFor ? LeaveLedger::yearsFor($applyFor) : [],
             // The Apply tab's own copy of the balances: the viewer's, unless HR is filing for
             // someone else — then that person's, so eligibility and "days left" are theirs.
             'applyBalances' => $applyFor?->leaveBalances()->with('leaveType')->get() ?? collect(),

@@ -35,7 +35,9 @@
      *
      * @var array<int, array{notice:int, unplanned:bool, doc:bool, name:string, balName:string, balLeft:float|null, balQuota:float|null, unpaidOnly:bool, calendar:bool}>
      */
-    $applyMeta = $leaveTypes->mapWithKeys(function ($t) use ($balByType, $leaveTypes) {
+    $applyYears ??= [];
+    $bareName = fn (string $name): string => preg_replace('/\s+leave$/i', '', $name) ?: $name;
+    $applyMeta = $leaveTypes->mapWithKeys(function ($t) use ($balByType, $leaveTypes, $applyYears, $bareName) {
         $balTypeId = $t->deducts_from_leave_type_id ?: $t->id;
         $balType = $t->deducts_from_leave_type_id ? $leaveTypes->firstWhere('id', $balTypeId) : $t;
         $bal = $balByType->get($balTypeId);
@@ -56,7 +58,15 @@
             'balLeft' => $bal ? (float) $bal->balance : null,
             'balQuota' => ! $unpaidOnly && $bal && $bal->effectiveEntitlement() > 0 ? $bal->effectiveEntitlement() : null,
             'unpaidOnly' => $unpaidOnly,
+            // The screen adds "leave" after the name; a type already called "Annual Leave"
+            // must not read "Annual Leave leave".
+            'n' => $bareName($t->name),
             'calendar' => (bool) $t->counts_calendar_days,
+            // Year => quota / left / free (pending counted) of the balance the days come off.
+            // quota: the days are charged per year and may split onto unpaid (see
+            // LeaveLedger::plan); false for a type with no balance at all (Unpaid).
+            'years' => (object) ($applyYears[$balTypeId] ?? []),
+            'quota' => ! $t->is_hr_granted_only && (isset($applyYears[$balTypeId]) || $t->deducts_from_leave_type_id),
         ]];
     })->toArray();
 
@@ -169,8 +179,56 @@
             }
             return total;
         },
-        left() { const m = this.t(); return m && m.balLeft !== null ? m.balLeft : null; },
-        overBy() { const l = this.left(); return l === null ? 0 : Math.max(0, this.days() - l); },
+        /** The year the first day falls in; the bar and the would-remain line read that year. */
+        yr() { return (this.dateFrom || this.ymd(new Date())).slice(0, 4); },
+        yrData() { const m = this.t(); return m && m.years[this.yr()] ? m.years[this.yr()] : null; },
+        /** Each chargeable date and its cost, the same map days() sums. */
+        costs() {
+            if (!this.dateFrom || !this.dateTo) return [];
+            if (this.half) return [[this.dateFrom, 0.5]];
+            const out = [];
+            for (let d = new Date(this.dateFrom + 'T00:00'); d <= new Date(this.dateTo + 'T00:00'); d.setDate(d.getDate() + 1)) {
+                const k = this.ymd(d), f = this.t()?.calendar ? 1 : (this.frac[k] || 0);
+                if (f > 0) out.push([k, f]);
+            }
+            return out;
+        },
+        /**
+         * Mirrors LeaveLedger::split(): each day comes off its own year's free balance
+         * (pending requests counted), and once a year runs short the rest of that year is
+         * unpaid. null for a type with no yearly balance.
+         */
+        split() {
+            const m = this.t();
+            if (!m || !m.quota) return null;
+            const res = { paid: {}, unpaid: 0 }, free = {}, short = {};
+            for (const [k, f] of this.costs()) {
+                const y = k.slice(0, 4);
+                if (free[y] === undefined) free[y] = m.years[y] ? m.years[y].free : 0;
+                if (!short[y] && free[y] + 1e-9 >= f) { free[y] -= f; res.paid[y] = (res.paid[y] || 0) + f; }
+                else { short[y] = true; res.unpaid += f; }
+            }
+            return res;
+        },
+        /** Which year's balance the days come off, and how many go unpaid. Empty for the plain case. */
+        splitText(en) {
+            const s = this.split(), m = this.t();
+            if (!s) return '';
+            const years = Object.keys(s.paid).sort();
+            if (years.length < 2 && !s.unpaid) return '';
+            const n = v => Math.round(v * 10) / 10;
+            const parts = years.map(y => n(s.paid[y]) + (en ? ' from ' + m.balName + ' ' + y : ' daripada ' + m.balName + ' ' + y));
+            if (s.unpaid) parts.push(n(s.unpaid) + (en ? ' unpaid' : ' tanpa gaji'));
+            return (en ? 'Charged as: ' : 'Ditolak sebagai: ') + parts.join(' · ');
+        },
+        left() { const y = this.yrData(), m = this.t(); return y ? y.free : (m && m.balLeft !== null ? m.balLeft : null); },
+        quotaNow() { const y = this.yrData(), m = this.t(); return y ? y.quota : (m ? m.balQuota : null); },
+        overBy() {
+            const s = this.split();
+            if (s) return s.unpaid;
+            const l = this.left();
+            return l === null ? 0 : Math.max(0, this.days() - l);
+        },
         /**
          * Unplanned leave (Emergency) is never refused for being over balance, whether it
          * spends another type's quota (off Annual) or its own: the days past it are
@@ -178,13 +236,21 @@
          * blocks this server-side either — see the comment above its balance check.
          */
         overflows() { const m = this.t(); return !!(m && m.unplanned); },
-        remains() { const l = this.left(); return l === null ? null : Math.max(0, l - this.days()); },
-        pct(v) { const m = this.t(); return m && m.balQuota ? Math.min(100, (v / m.balQuota) * 100) : 0; },
-        used() { const m = this.t(); return m && m.balQuota !== null && m.balLeft !== null ? m.balQuota - m.balLeft : 0; },
+        remains() {
+            const l = this.left(), s = this.split();
+            return l === null ? null : Math.max(0, l - (s ? (s.paid[this.yr()] || 0) : this.days()));
+        },
+        pct(v) { const q = this.quotaNow(); return q ? Math.min(100, (v / q) * 100) : 0; },
+        used() {
+            const y = this.yrData(), m = this.t();
+            if (y) return Math.max(0, y.quota - y.left);
+            return m && m.balQuota !== null && m.balLeft !== null ? m.balQuota - m.balLeft : 0;
+        },
 
         clashes() {
             if (!this.dateFrom || !this.dateTo) return [];
-            return this.team.filter(r => r.from <= this.dateTo && r.to >= this.dateFrom).map(r => r.name);
+            // One name per person: an approval split into paid and unpaid rows is still one absence.
+            return [...new Set(this.team.filter(r => r.from <= this.dateTo && r.to >= this.dateFrom).map(r => r.name))];
         },
         clashText(en) {
             const n = this.clashes();
@@ -242,7 +308,7 @@
                 <span style="flex:1;min-width:0;">
                     <span class="uj-lv-step-q" x-text="$store.ui.lang==='en' ? 'What kind of leave?' : 'Cuti jenis apa?'">What kind of leave?</span>
                     <span class="uj-lv-step-a" x-show="step !== 1" x-cloak
-                          x-text="sel ? (t().name + ($store.ui.lang==='en' ? ' leave' : ' cuti')) : ($store.ui.lang==='en' ? 'Not chosen yet' : 'Belum dipilih')"></span>
+                          x-text="sel ? (t().n + ($store.ui.lang==='en' ? ' leave' : ' cuti')) : ($store.ui.lang==='en' ? 'Not chosen yet' : 'Belum dipilih')"></span>
                 </span>
                 <span class="uj-lv-step-edit" x-show="step !== 1 && sel" x-cloak
                       x-text="$store.ui.lang==='en' ? 'Change' : 'Tukar'">Change</span>
@@ -269,7 +335,7 @@
                                 @include('partials.leave-type-icon', ['slug' => $slug, 'accent' => $m[1]])
                             </span>
                             <span style="flex:1;min-width:0;">
-                                <span class="uj-lv-type-n">{{ $t->name }} <span x-text="$store.ui.lang==='en' ? 'leave' : 'cuti'">leave</span></span>
+                                <span class="uj-lv-type-n">{{ $bareName($t->name) }} <span x-text="$store.ui.lang==='en' ? 'leave' : 'cuti'">leave</span></span>
                                 <span class="uj-lv-type-d" x-text="$store.ui.lang==='en' ? @js($m[3]) : @js($m[4])">{{ $m[3] }}</span>
                             </span>
                             <span class="uj-lv-type-bal"
@@ -380,10 +446,10 @@
                     <div class="uj-lv-reckon-top">
                         <span class="uj-lv-reckon-n" x-text="days()">0</span>
                         <span class="uj-lv-reckon-w"
-                              x-text="dayWord() + ($store.ui.lang==='en' ? ' of ' + (t() ? t().name.toLowerCase() : '') + ' leave' : ' cuti ' + (t() ? t().name.toLowerCase() : ''))"></span>
+                              x-text="dayWord() + ($store.ui.lang==='en' ? ' of ' + (t() ? t().n.toLowerCase() : '') + ' leave' : ' cuti ' + (t() ? t().n.toLowerCase() : ''))"></span>
                         <span class="uj-lv-reckon-d" x-text="span()"></span>
                     </div>
-                    <template x-if="t() && t().balQuota">
+                    <template x-if="t() && quotaNow()">
                         <div>
                             <div class="uj-lv-bar">
                                 <i data-k="used" :style="'width:' + pct(used()) + '%'"></i>
@@ -394,11 +460,16 @@
                                 <span><s style="background:var(--red);"></s><b x-text="days()"></b> <span x-text="$store.ui.lang==='en' ? 'requested' : 'dimohon'">requested</span></span>
                                 <span><s style="background:var(--shelf);"></s><b x-text="remains()"></b>
                                     <span x-text="$store.ui.lang==='en'
-                                        ? 'would remain' + (t() && t().deducts ? ' of ' + t().balName.toLowerCase() : '')
-                                        : 'akan berbaki' + (t() && t().deducts ? ' bagi ' + t().balName.toLowerCase() : '')"></span></span>
+                                        ? 'would remain' + (t() && t().deducts ? ' of ' + t().balName.toLowerCase() : '') + ' in ' + yr()
+                                        : 'akan berbaki' + (t() && t().deducts ? ' bagi ' + t().balName.toLowerCase() : '') + ' pada ' + yr()"></span></span>
                             </div>
                         </div>
                     </template>
+                    {{-- Each day is charged to the year it falls in; a request over 31 December, or
+                         one the balance only partly covers, says exactly how it splits. --}}
+                    <div class="uj-lv-legend" style="margin-top:8px;" x-show="splitText(true)" x-cloak>
+                        <b x-text="splitText($store.ui.lang === 'en')"></b>
+                    </div>
                     <div class="uj-lv-clash" x-show="clashes().length" x-cloak
                          x-text="clashText($store.ui.lang === 'en')"></div>
                 </div>
@@ -409,8 +480,8 @@
                         : 'Itu ' + overBy() + ' hari lebih daripada baki ' + (t() ? t().balName.toLowerCase() : '') + ' anda. Pendekkan tarikh, atau mohon cuti tanpa gaji.'"></div>
                 <div class="uj-lv-note" data-tone="warn" x-show="overBy() > 0 && overflows()" x-cloak
                      x-text="$store.ui.lang==='en'
-                        ? 'Your ' + (t() ? t().balName.toLowerCase() : '') + ' balance only covers part of this. You can still send it — the last ' + overBy() + (overBy() === 1 ? ' day' : ' days') + ' will be approved as Unpaid leave, so those days are not paid.'
-                        : 'Baki ' + (t() ? t().balName.toLowerCase() : '') + ' anda hanya menampung sebahagian. Anda masih boleh hantar — ' + overBy() + ' hari terakhir akan diluluskan sebagai cuti tanpa gaji.'"></div>
+                        ? (t() && t().unpaidOnly ? '' : 'Your ' + (t() ? t().balName.toLowerCase() : '') + ' balance only covers part of this (requests awaiting a decision are counted). ') + 'You can still send it — ' + overBy() + (overBy() === 1 ? ' day' : ' days') + ' will be approved as Unpaid leave, so those days are not paid.'
+                        : (t() && t().unpaidOnly ? '' : 'Baki ' + (t() ? t().balName.toLowerCase() : '') + ' anda hanya menampung sebahagian (permohonan yang menunggu keputusan dikira). ') + 'Anda masih boleh hantar — ' + overBy() + ' hari akan diluluskan sebagai cuti tanpa gaji.'"></div>
 
                 <div style="margin-top:14px;">
                     <button type="button" class="uj-btn-ghost" style="height:36px;padding:0 15px;font-size:var(--t-sm);"
@@ -454,8 +525,8 @@
                     </div>
                     <div class="uj-lv-note" data-tone="info" x-show="t() && t().doc" x-cloak
                          x-text="$store.ui.lang==='en'
-                            ? (t() ? t().name : '') + ' leave needs a document by law — a medical certificate, hospital letter or equivalent. Only you, your manager and HR can open it.'
-                            : 'Cuti ' + (t() ? t().name.toLowerCase() : '') + ' perlu dokumen mengikut undang-undang — sijil sakit, surat hospital atau setara. Hanya anda, pengurus anda dan HR boleh membukanya.'"></div>
+                            ? (t() ? t().n : '') + ' leave needs a document by law — a medical certificate, hospital letter or equivalent. Only you, your manager and HR can open it.'
+                            : 'Cuti ' + (t() ? t().n.toLowerCase() : '') + ' perlu dokumen mengikut undang-undang — sijil sakit, surat hospital atau setara. Hanya anda, pengurus anda dan HR boleh membukanya.'"></div>
                     <p style="font-size:var(--t-sm);color:var(--muted);margin:8px 0 0;line-height:1.5;"
                        x-show="!t() || !t().doc" x-cloak
                        x-text="$store.ui.lang==='en' ? 'PDF or photo, up to 8 MB.' : 'PDF atau gambar, sehingga 8 MB.'"></p>
@@ -471,7 +542,7 @@
     <div class="uj-lv-commit">
         <span class="uj-lv-commit-t">
             <b x-text="days() && t()
-                ? (days() + ' ' + dayWord() + ($store.ui.lang==='en' ? ' of ' + t().name.toLowerCase() + ' leave, ' : ' cuti ' + t().name.toLowerCase() + ', ') + span())
+                ? (days() + ' ' + dayWord() + ($store.ui.lang==='en' ? ' of ' + t().n.toLowerCase() + ' leave, ' : ' cuti ' + t().n.toLowerCase() + ', ') + span())
                 : ($store.ui.lang==='en' ? 'Choose a leave type to start' : 'Pilih jenis cuti untuk mula')"></b>
             <span x-text="{
                     type: $store.ui.lang==='en' ? 'Nothing is sent until you press Send.' : 'Tiada apa dihantar sehingga anda tekan Hantar.',

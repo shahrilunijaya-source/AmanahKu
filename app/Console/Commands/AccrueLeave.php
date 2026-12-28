@@ -90,15 +90,18 @@ class AccrueLeave extends Command
             return false;
         }
 
+        // Accrual is earned into this year's row (see App\Services\LeaveLedger).
         $balance = LeaveBalance::query()
             ->where('employee_id', $employee->id)
             ->where('leave_type_id', $type->id)
+            ->where('year', $now->year)
             ->first();
 
         if ($balance === null) {
             $balance = new LeaveBalance([
                 'employee_id' => $employee->id,
                 'leave_type_id' => $type->id,
+                'year' => $now->year,
                 'balance' => 0,
             ]);
         }

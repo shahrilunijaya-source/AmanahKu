@@ -144,7 +144,7 @@
 
     {{-- ── Apply ── --}}
     <div role="tabpanel" x-show="tab === 'apply'" x-cloak>
-        @include('partials.leave-apply', ['balances' => $applyBalances ?? $balances])
+        @include('partials.leave-apply', ['balances' => $applyBalances ?? $balances, 'applyYears' => $applyYears ?? []])
     </div>
 
     {{-- ── My leave ── --}}

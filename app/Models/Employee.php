@@ -418,10 +418,19 @@ class Employee extends Model
         return $this->hasMany(AttendanceRecord::class);
     }
 
-    /** @return HasMany<LeaveBalance, $this> */
+    /**
+     * This year's balances, plus HR-granted quota (Replacement), which has no year. Earlier
+     * and later years live in their own rows (see App\Services\LeaveLedger). A type that
+     * spends another type's balance (Emergency off Annual) holds none of its own, so a
+     * stray row of one is never shown or counted.
+     *
+     * @return HasMany<LeaveBalance, $this>
+     */
     public function leaveBalances(): HasMany
     {
-        return $this->hasMany(LeaveBalance::class);
+        return $this->hasMany(LeaveBalance::class)
+            ->where(fn ($q) => $q->where('leave_balances.year', now()->year)->orWhereNull('leave_balances.year'))
+            ->whereHas('leaveType', fn ($t) => $t->whereNull('deducts_from_leave_type_id'));
     }
 
     /**

@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $verified_by_id
  * @property int|null $filed_by_id
  * @property Carbon|null $verified_at
+ * @property Carbon|null $approved_at
  */
 class LeaveRequest extends Model
 {

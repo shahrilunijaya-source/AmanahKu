@@ -11,6 +11,7 @@ use App\Models\LeaveGrant;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\PublicHoliday;
+use App\Services\LeaveLedger;
 use App\Tenancy\CurrentTenant;
 use App\Timesheet\WeekReconciler;
 use Carbon\CarbonImmutable;
@@ -18,6 +19,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * HR "Leave Setup" — set each employee's opening leave balance per leave type.
@@ -152,7 +154,7 @@ class LeaveSetupController extends Controller
                     // An existing balance is left exactly as it was.
                     if ($value === null || $value === '') {
                         if (LeaveBalance::where('employee_id', (int) $employeeId)
-                            ->where('leave_type_id', (int) $typeId)->exists()) {
+                            ->where('leave_type_id', (int) $typeId)->where('year', now()->year)->exists()) {
                             continue;
                         }
                         $value = 0;
@@ -161,8 +163,9 @@ class LeaveSetupController extends Controller
                     // Stamp the month: an opening balance imported from the old system
                     // already includes that month's grant, so leave:accrue must not
                     // credit it again on the next run.
+                    // The grid edits this year's balance; other years keep their own rows.
                     LeaveBalance::updateOrCreate(
-                        ['employee_id' => (int) $employeeId, 'leave_type_id' => (int) $typeId],
+                        ['employee_id' => (int) $employeeId, 'leave_type_id' => (int) $typeId, 'year' => now()->year],
                         ['balance' => (float) $value, 'last_accrued_on' => now()->startOfDay()],
                     );
                     $updated++;
@@ -183,14 +186,15 @@ class LeaveSetupController extends Controller
                         continue;
                     }
 
-                    $row = LeaveBalance::where('employee_id', (int) $employeeId)
-                        ->where('leave_type_id', (int) $typeId)->first();
-                    if ($row === null) {
+                    $row = LeaveBalance::with('employee')->where('employee_id', (int) $employeeId)
+                        ->where('leave_type_id', (int) $typeId)->where('year', now()->year)->first();
+                    if ($row === null || $row->employee === null) {
                         continue;
                     }
 
+                    // The same as what the rules give this person is no override at all.
                     $custom = ($value === null || $value === '') ? null : (float) $value;
-                    if ($custom !== null && abs($custom - (float) $types[(int) $typeId]->entitlement) < 0.001) {
+                    if ($custom !== null && abs($custom - LeaveLedger::ruleEntitlement($row->employee, $types[(int) $typeId], now()->year)) < 0.001) {
                         $custom = null;
                     }
 
@@ -216,7 +220,7 @@ class LeaveSetupController extends Controller
         $this->authorizeTenantRole($request, self::PRIVILEGED_ROLES);
 
         $type = LeaveType::create($this->validateType($request) + ['tenant_id' => app(CurrentTenant::class)->id()]);
-        AuditLog::record('Added leave type', $type->name);
+        AuditLog::record('Added leave type', $type->name.' · '.$this->ruleLabel($type));
 
         return back()->with('ok', $type->name.' leave type added.');
     }
@@ -235,10 +239,59 @@ class LeaveSetupController extends Controller
             $data['entitlement'] = 0;
         }
 
+        $before = $leaveType->replicate();
         $leaveType->update($data);
         AuditLog::record('Updated leave type', $leaveType->name);
 
-        return back()->with('ok', $leaveType->name.' updated.');
+        $rebased = 0;
+        if ($this->ruleLabel($before) !== $this->ruleLabel($leaveType)) {
+            $rebased = $this->rebaseOpenYears($before, $leaveType);
+            AuditLog::record('Changed leave entitlement rule', $leaveType->name.' · '.$this->ruleLabel($before)
+                .' → '.$this->ruleLabel($leaveType).' · '.$rebased.' balance(s) moved');
+        }
+
+        return back()->with('ok', $leaveType->name.' updated'.($rebased > 0 ? ' ('.$rebased.' balances follow the new rule)' : '').'.');
+    }
+
+    /** The rule as one line for the audit log: "0y 15 · 5y 18" or "16 days flat". */
+    private function ruleLabel(LeaveType $type): string
+    {
+        return $type->serviceTiersLabel() ?: rtrim(rtrim(number_format((float) $type->entitlement, 1), '0'), '.').' days flat';
+    }
+
+    /**
+     * A rule change reaches the years still to be used: every open row of this year or a
+     * later one moves by the difference between the new and the old total, so days already
+     * taken stay taken. Rows with a total HR typed by hand keep it, and an accruing type
+     * earns its days monthly, so neither moves. Years before LeaveLedger::RULES_FROM were
+     * entered by hand before the rules existed and are left alone.
+     */
+    private function rebaseOpenYears(LeaveType $before, LeaveType $after): int
+    {
+        if ($after->accrues() || $after->is_hr_granted_only || $after->deducts_from_leave_type_id !== null) {
+            return 0;
+        }
+
+        $moved = 0;
+        DB::transaction(function () use ($before, $after, &$moved): void {
+            $rows = LeaveBalance::with('employee')->where('leave_type_id', $after->id)
+                ->whereNull('entitlement')->where('year', '>=', max(now()->year, LeaveLedger::RULES_FROM))
+                ->lockForUpdate()->get();
+
+            foreach ($rows as $row) {
+                if ($row->employee === null) {
+                    continue;
+                }
+                $delta = LeaveLedger::ruleEntitlement($row->employee, $after, $row->year)
+                    - LeaveLedger::ruleEntitlement($row->employee, $before, $row->year);
+                if (abs($delta) > 0.001) {
+                    $row->update(['balance' => max(0, (float) $row->balance + $delta)]);
+                    $moved++;
+                }
+            }
+        });
+
+        return $moved;
     }
 
     public function deleteLeaveType(Request $request, LeaveType $leaveType): RedirectResponse
@@ -276,9 +329,16 @@ class LeaveSetupController extends Controller
         $this->authorizeTenantRole($request, self::PRIVILEGED_ROLES);
         $tid = app(CurrentTenant::class)->id();
 
+        // Days by completed years of service (company rule, 28 Dec 2026). Every tier is at or
+        // above the Employment Act minimum (s.60E annual, s.60F sick leave).
+        $tiers = [
+            'Annual' => [['years' => 0, 'days' => 15], ['years' => 5, 'days' => 18]],
+            'Medical' => [['years' => 0, 'days' => 14], ['years' => 2, 'days' => 18], ['years' => 5, 'days' => 22]],
+        ];
+
         // [name, entitlement, requires_attachment, is_unplanned, min_notice_days]
         $set = [
-            ['Annual', 16, false, false, 3],
+            ['Annual', 15, false, false, 3],
             ['Medical', 14, true, false, 0],
             ['Hospitalization', 60, true, false, 0],
             ['Maternity', 98, true, false, 0],
@@ -300,6 +360,7 @@ class LeaveSetupController extends Controller
             }
             LeaveType::create([
                 'tenant_id' => $tid, 'name' => $x[0], 'entitlement' => $x[1],
+                'service_tiers' => $tiers[$x[0]] ?? null,
                 'requires_attachment' => $x[2], 'is_unplanned' => $x[3], 'min_notice_days' => $x[4],
                 // Payroll's unpaid-leave pull matches this flag, not the name — see the
                 // 2026_08_25_210000 migration.
@@ -489,7 +550,29 @@ class LeaveSetupController extends Controller
             'is_unplanned' => ['nullable', 'boolean'],
             'is_hr_granted_only' => ['nullable', 'boolean'],
             'counts_calendar_days' => ['nullable', 'boolean'],
+            // Days by length of service: rows of [from completed years, days a year]. Blank
+            // rows are dropped; an empty list keeps the flat entitlement above.
+            'service_tiers' => ['nullable', 'array', 'max:6'],
+            'service_tiers.*.years' => ['nullable', 'required_with:service_tiers.*.days', 'integer', 'min:0', 'max:60', 'distinct:strict'],
+            'service_tiers.*.days' => ['nullable', 'required_with:service_tiers.*.years', 'numeric', 'min:0', 'max:366', 'multiple_of:0.5'],
         ]);
+
+        $tiers = collect($data['service_tiers'] ?? [])
+            ->filter(fn ($t) => is_array($t) && ($t['years'] ?? null) !== null && ($t['days'] ?? null) !== null)
+            ->map(fn (array $t) => ['years' => (int) $t['years'], 'days' => (float) $t['days']])
+            ->sortBy('years')->values();
+        if ($tiers->isNotEmpty() && $tiers->first()['years'] !== 0) {
+            throw ValidationException::withMessages(['service_tiers' => 'The first tier must start at 0 years, so new staff are covered too.']);
+        }
+        // A type that spends another type's balance, unpaid leave and granted quota carry no
+        // yearly entitlement of their own, so no tiers either.
+        $ownsEntitlement = empty($data['deducts_from_leave_type_id']) && ! $request->boolean('is_hr_granted_only')
+            && ! LeaveType::whereKey($ignoreId)->where('is_unpaid', true)->exists();
+        $data['service_tiers'] = $ownsEntitlement && $tiers->isNotEmpty() ? $tiers->all() : null;
+        // Emergency-style types spend another type's balance and are never a quota themselves.
+        if (! empty($data['deducts_from_leave_type_id'])) {
+            $data['entitlement'] = 0;
+        }
 
         $data['entitlement'] = $data['entitlement'] ?? 0;
         $data['min_notice_days'] = $data['min_notice_days'] ?? 0;
