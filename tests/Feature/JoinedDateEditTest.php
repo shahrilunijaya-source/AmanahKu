@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\AuditLog;
+use App\Models\Branch;
+use App\Models\Department;
 use App\Models\Employee;
 use App\Models\EmployeeProgression;
+use App\Models\EmploymentType;
 use App\Models\PayrollNotice;
+use App\Models\Position;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\EmploymentRecordService;
@@ -140,7 +144,7 @@ class JoinedDateEditTest extends TestCase
         app(EmploymentRecordService::class)->confirm($e, '2019-10-01', [], null, null);
 
         $this->post(route('employees.update', $e), $this->form($e->refresh(), now()->addDay()->toDateString()))->assertSessionHasErrors('joined_at');
-        $this->post(route('employees.update', $e), $this->form($e, '2019-12-01'))->assertSessionHasErrors('status');
+        $this->post(route('employees.update', $e), $this->form($e, '2019-12-01'))->assertSessionHasErrors('joined_at');
 
         $this->assertSame('2019-04-01', $e->refresh()->joined_at->toDateString());
         $this->assertSame(0, AuditLog::where('field', 'joined_at')->count());
@@ -180,5 +184,95 @@ class JoinedDateEditTest extends TestCase
         $due = now()->addDays(20)->toDateString();
         $this->assertEqualsCanonicalizing(['cp22', 'socso_form2', 'kwsp_registration'], PayrollNotice::where('employee_id', $e->id)->pluck('type')->all());
         $this->assertSame([$due], PayrollNotice::where('employee_id', $e->id)->get()->map(fn ($n) => $n->due_on->toDateString())->unique()->values()->all());
+    }
+
+    /** A fully set-up staff member: department (via band), branch, band, type, manager, salary. */
+    private function setUpStaff(): Employee
+    {
+        $dept = Department::firstOrCreate(['tenant_id' => $this->tenant->id, 'name' => 'Finance']);
+        $band = Position::firstOrCreate(['tenant_id' => $this->tenant->id, 'department_id' => $dept->id, 'title' => 'Executive', 'max_salary' => 9000]);
+        $branch = Branch::firstOrCreate(['tenant_id' => $this->tenant->id, 'name' => 'PJ HQ']);
+        $type = EmploymentType::firstOrCreate(['tenant_id' => $this->tenant->id, 'name' => 'Permanent']);
+        $boss = Employee::create(['tenant_id' => $this->tenant->id, 'name' => 'Boss Person', 'status' => 'active', 'workload' => 'green', 'joined_at' => '2015-01-01']);
+
+        return $this->staff('2019-04-01', [
+            'position_id' => $band->id, 'department_id' => $dept->id, 'position' => 'Executive', 'branch_id' => $branch->id,
+            'employment_type_id' => $type->id, 'reports_to_id' => $boss->id, 'salary' => 4500, 'nickname' => 'Dib',
+            'email' => 'adibah'.Employee::count().'@example.com', 'date_of_birth' => '1990-02-03',
+        ]);
+    }
+
+    /** Exactly what the profile Edit modal posts. */
+    private function modalPayload(Employee $e, array $changes = []): array
+    {
+        return array_merge([
+            'name' => $e->name, 'nickname' => $e->nickname, 'email' => $e->email, 'staff_id' => $e->staff_id,
+            'joined_at' => $e->joined_at?->toDateString(), 'date_of_birth' => $e->date_of_birth?->toDateString(),
+            'work_arrangement' => $e->work_arrangement ?? 'office', 'status' => $e->status,
+        ], $changes);
+    }
+
+    /** @return array<string, mixed> */
+    private function employmentState(Employee $e): array
+    {
+        $e->refresh();
+
+        return [
+            'department_id' => $e->department_id, 'position_id' => $e->position_id, 'branch_id' => $e->branch_id,
+            'employment_type_id' => $e->employment_type_id, 'reports_to_id' => $e->reports_to_id, 'salary' => (float) $e->salary,
+            'nickname' => $e->nickname, 'email' => $e->email, 'date_of_birth' => $e->date_of_birth?->toDateString(),
+            'rows' => EmployeeProgression::where('employee_id', $e->id)->count(),
+        ];
+    }
+
+    public function test_saving_the_modal_unchanged_keeps_every_employment_field_for_each_editing_role(): void
+    {
+        foreach (['hr', 'management', 'director'] as $role) {
+            $this->login($role);
+            $e = $this->setUpStaff();
+            $before = $this->employmentState($e);
+
+            $this->post(route('employees.update', $e), $this->modalPayload($e))->assertSessionHasNoErrors();
+
+            $this->assertSame($before, $this->employmentState($e), $role);
+            $this->assertSame(0, AuditLog::where('action', 'Updated employment record')->count(), $role);
+        }
+    }
+
+    public function test_saving_only_a_new_joined_date_changes_nothing_else(): void
+    {
+        $this->login('hr');
+        $e = $this->setUpStaff();
+        $before = $this->employmentState($e);
+
+        $this->post(route('employees.update', $e), $this->modalPayload($e, ['joined_at' => '2018-11-15']))->assertSessionHasNoErrors();
+
+        $this->assertSame('2018-11-15', $e->refresh()->joined_at->toDateString());
+        $this->assertSame($before, $this->employmentState($e));
+    }
+
+    public function test_a_field_sent_empty_on_purpose_still_clears(): void
+    {
+        $this->login('hr');
+        $e = $this->setUpStaff();
+
+        $this->post(route('employees.update', $e), $this->modalPayload($e, ['nickname' => '', 'branch_id' => '', 'salary' => '']))->assertSessionHasNoErrors();
+
+        $e->refresh();
+        $this->assertNull($e->nickname);
+        $this->assertNull($e->branch_id);
+        $this->assertNull($e->salary);
+        $this->assertNotNull($e->position_id);
+        $this->assertNotNull($e->reports_to_id);
+    }
+
+    public function test_management_cannot_clear_salary_by_sending_it_empty(): void
+    {
+        $this->login('management');
+        $e = $this->setUpStaff();
+
+        $this->post(route('employees.update', $e), $this->modalPayload($e, ['salary' => '']))->assertSessionHasNoErrors();
+
+        $this->assertSame(4500.0, (float) $e->refresh()->salary);
     }
 }
