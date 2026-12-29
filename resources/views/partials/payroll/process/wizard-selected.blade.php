@@ -57,6 +57,27 @@
         <button type="button" x-show="outside.length > 6" @click="allOutside = ! allOutside" class="pw-fixlink" style="margin-top:10px;background:none;border:0;padding:0;cursor:pointer;"
                 :aria-expanded="allOutside" x-text="allOutside ? t('Show fewer', 'Tunjuk kurang') : t('Show all', 'Tunjuk semua') + ' ' + outside.length"></button>
     </section>
+    {{-- PCB reminder (PcbMissingPay): earlier pay this year is missing, so PCB may be too low. A warning only, never blocks. --}}
+    <section x-show="kind === 'monthly' && pcbList().length" x-cloak x-data="{ allPcb: false }" class="pw-out" role="status" aria-labelledby="pw-pcb-title">
+        <div style="display:flex;gap:8px;align-items:center;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+            <div id="pw-pcb-title" style="font-size:13.5px;font-weight:600;" x-text="t('PCB for ' + pcbList().length + ' staff may be too low.', 'PCB ' + pcbList().length + ' staf mungkin terlalu rendah.')"></div>
+        </div>
+        <p style="margin:3px 0 0;font-size:12.5px;line-height:1.5;max-width:75ch;" x-text="t('Their earlier pay this year is not in AmanahKu, so the year to date is too small. You can still process; fix it first if you can (opens in a new tab).', 'Gaji awal tahun mereka tiada dalam AmanahKu, jadi jumlah terkumpul terlalu kecil. Anda masih boleh proses; betulkan dahulu jika boleh (dibuka dalam tab baharu).')"></p>
+        <ul>
+            <template x-for="(o, i) in pcbList()" :key="'pcb' + o.id">
+                <li x-show="allPcb || i < 6" style="align-items:flex-start;">
+                    <div style="min-width:0;">
+                        <div style="font-size:12.5px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" :title="o.name" x-text="o.name"></div>
+                        <div style="font-size:11.5px;color:var(--muted);line-height:1.45;" x-text="t(o.en, o.ms)"></div>
+                    </div>
+                    <a class="pw-fixlink" target="_blank" rel="noopener" :href="o.joined ? o.profile_url : o.takeon_url" x-text="o.joined ? t('Fill in TP3', 'Isi TP3') : t('Take On', 'Angka Pembukaan')"></a>
+                </li>
+            </template>
+        </ul>
+        <button type="button" x-show="pcbList().length > 6" @click="allPcb = ! allPcb" class="pw-fixlink" style="margin-top:10px;background:none;border:0;padding:0;cursor:pointer;"
+                :aria-expanded="allPcb" x-text="allPcb ? t('Show fewer', 'Tunjuk kurang') : t('and ' + (pcbList().length - 6) + ' more', 'lagi ' + (pcbList().length - 6))"></button>
+    </section>
     <div x-show="blockers().length" style="margin-bottom:12px;background:var(--red-tint);border:1px solid var(--red);color:var(--error);font-size:12.5px;border-radius:8px;padding:9px 12px;"
          x-text="blockers().length + ' ' + t('switched-on employees have a red gap. Fix their profile, or switch them off to leave them out of this run.', 'pekerja yang dihidupkan ada jurang merah. Betulkan profil mereka, atau matikan untuk mengecualikan daripada run ini.')"></div>
 

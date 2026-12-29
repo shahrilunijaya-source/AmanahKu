@@ -14,6 +14,7 @@ use App\Models\LeaveType;
 use App\Models\PayrollItem;
 use App\Models\PayrollNotice;
 use App\Models\PayrollOpeningFigure;
+use App\Models\PayrollPcbClear;
 use App\Models\PayrollRun;
 use App\Models\PayrollSubmission;
 use App\Models\PayrollTp1Claim;
@@ -28,6 +29,7 @@ use App\Services\GoogleCalendarClient;
 use App\Services\LeaveLedger;
 use App\Services\Payroll\AbsentDays;
 use App\Services\Payroll\PayrollReadiness;
+use App\Services\Payroll\PcbMissingPay;
 use App\Support\Calendar\CalendarSyncStatus;
 use App\Support\ClaimLedger;
 use App\Support\ClaimPayroll;
@@ -782,6 +784,11 @@ trait BuildsWorkData
             'openingEmployees' => Employee::where(fn ($q) => $q->whereNull('archived_at')
                 ->orWhereIn('id', PayrollOpeningFigure::select('employee_id')))->with(['department', 'employmentType'])->orderBy('name')->get(),
             'openingFigures' => PayrollOpeningFigure::get()->groupBy('employee_id'),
+            // PCB reminder: staff whose earlier pay this year is missing (PcbMissingPay), for this month's payroll.
+            'pcbReminder' => $request->route('screen') === 'payroll-transaction' ? app(PcbMissingPay::class)->forPeriod(now()->format('Y-m')) : [],
+            'pcbCleared' => $request->route('screen') === 'payroll-transaction'
+                ? PayrollPcbClear::with('employee:id,name')->where('year', now()->year)->get()->sortBy('employee.name')->values()
+                : collect(),
             'payrollItems' => PayrollItem::orderBy('sort_order')->get(),
             // Fixed Transactions: every non-ended (or ended-in-the-future) one, grouped by
             // employee, for the Salary structures tab. currentPeriod is the default
@@ -816,7 +823,7 @@ trait BuildsWorkData
      *
      * @param  list<array{employee: Employee, blocking: list<string>, warnings: list<string>}>  $readinessRows
      * @param  EloquentCollection<int, Employee>  $finalPayCandidates
-     * @return array{company: ?string, defaultPeriod: string, people: list<array<string, mixed>>, outside: list<array{name: string, blocking: list<string>}>, bonusByPeriod: array<string, list<int>>, leavers: list<array<string, mixed>>}
+     * @return array{company: ?string, defaultPeriod: string, people: list<array<string, mixed>>, outside: list<array{name: string, blocking: list<string>}>, bonusByPeriod: array<string, list<int>>, pcbByPeriod: array<string, list<array<string, mixed>>>, leavers: list<array<string, mixed>>}
      */
     private function payrollWizardData(array $readinessRows, EloquentCollection $finalPayCandidates, PayrollReadiness $readiness, ?string $company): array
     {
@@ -872,6 +879,8 @@ trait BuildsWorkData
             'company' => $company,
             'defaultPeriod' => $hasLastMonthRun ? now()->format('Y-m') : $lastMonth,
             'people' => array_map(fn (array $r) => $person($r['employee'], $r), $rows),
+            // PCB reminder per period of the default year; the wizard shows the chosen period's list.
+            'pcbByPeriod' => app(PcbMissingPay::class)->forYear((int) substr($hasLastMonthRun ? now()->format('Y-m') : $lastMonth, 0, 4)),
             // Currently employed but not payable (no salary structure): they never appear in
             // the selection, but their gaps can still trip the server's readiness gate.
             // id, staff_id and department let the notice link each person straight to their pay setup.

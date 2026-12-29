@@ -67,6 +67,7 @@ use App\Http\Controllers\PayrollController;
 use App\Http\Controllers\PayrollCp38Controller;
 use App\Http\Controllers\PayrollExportController;
 use App\Http\Controllers\PayrollNoticeController;
+use App\Http\Controllers\PayrollPcbClearController;
 use App\Http\Controllers\PayrollPdfController;
 use App\Http\Controllers\PayrollStaffFormController;
 use App\Http\Controllers\PayrollSubmissionController;
@@ -772,6 +773,8 @@ Route::middleware('auth')->group(function () {
             Route::post('/app/payroll/opening', [PayrollController::class, 'storeOpening'])->name('payroll.opening');
             Route::post('/app/payroll/opening/preview', [PayrollController::class, 'previewOpening'])->name('payroll.opening.preview');
             Route::post('/app/payroll/opening/import', [PayrollController::class, 'importOpening'])->name('payroll.opening.import');
+            Route::post('/app/payroll/pcb-clear', [PayrollPcbClearController::class, 'store'])->name('payroll.pcb-clear');
+            Route::post('/app/payroll/pcb-clear/undo', [PayrollPcbClearController::class, 'destroy'])->name('payroll.pcb-clear.undo');
             Route::post('/app/payroll/fixed-transactions', [PayrollController::class, 'storeFixedTransaction'])->name('payroll.fixed-transactions.store');
             Route::post('/app/payroll/fixed-transactions/{fixedTransaction}', [PayrollController::class, 'updateFixedTransaction'])->name('payroll.fixed-transactions.update');
             Route::post('/app/payroll/fixed-transactions/{fixedTransaction}/end', [PayrollController::class, 'endFixedTransaction'])->name('payroll.fixed-transactions.end');

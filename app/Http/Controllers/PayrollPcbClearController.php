@@ -1,0 +1,54 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers;
+
+use App\Models\AuditLog;
+use App\Models\Employee;
+use App\Models\PayrollPcbClear;
+use App\Tenancy\CurrentTenant;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+/**
+ * The PCB reminder's "no other pay this year" button and its undo. Only takes the person
+ * off the reminder (PcbMissingPay); no tax figure reads PayrollPcbClear.
+ */
+class PayrollPcbClearController extends Controller
+{
+    /** @var list<string> */
+    private const ADMIN_ROLES = ['management', 'hr'];
+
+    public function store(Request $request): RedirectResponse
+    {
+        [$employee, $year] = $this->target($request);
+        PayrollPcbClear::firstOrCreate(['employee_id' => $employee->id, 'year' => $year], ['cleared_by_id' => $request->user()?->id]);
+        AuditLog::record('Marked no other pay this year (PCB reminder)', $employee->name.' · '.$year);
+
+        return back()->with('ok', $employee->name.': no other pay in '.$year.'. Taken off the PCB reminder.');
+    }
+
+    public function destroy(Request $request): RedirectResponse
+    {
+        [$employee, $year] = $this->target($request);
+        PayrollPcbClear::where('employee_id', $employee->id)->where('year', $year)->delete();
+        AuditLog::record('Undid no other pay this year (PCB reminder)', $employee->name.' · '.$year);
+
+        return back()->with('ok', $employee->name.' is back on the PCB reminder for '.$year.'.');
+    }
+
+    /** @return array{0: Employee, 1: int} */
+    private function target(Request $request): array
+    {
+        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $tid = app(CurrentTenant::class)->id();
+        $data = $request->validate([
+            'employee_id' => ['required', 'integer', Rule::exists('employees', 'id')->where('tenant_id', $tid)],
+            'year' => ['required', 'integer', 'min:2000', 'max:2100'],
+        ]);
+
+        return [Employee::findOrFail($data['employee_id']), (int) $data['year']];
+    }
+}
