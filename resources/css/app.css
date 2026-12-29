@@ -5660,19 +5660,19 @@ form.uj-or-fields { padding: 20px; }
 .uj-lt-links { display:flex; gap:4px 16px; flex-wrap:wrap; font-size:var(--t-sm); }
 .uj-lt-links a { color:var(--ink); font-weight:500; text-decoration:underline; text-decoration-color:var(--hairline); text-underline-offset:3px; }
 .uj-lt-links a:hover { text-decoration-color:var(--ink); }
-.uj-lt-counts { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)) auto; background:var(--shelf); border:1px solid var(--shelf-line); border-radius:12px; overflow:hidden; }
-.uj-lt-count { display:flex; flex-direction:column; gap:2px; padding:11px 16px; min-width:0; border-left:1px solid var(--shelf-line); }
+.uj-lt-counts { display:flex; background:var(--shelf); border:1px solid var(--shelf-line); border-radius:12px; overflow:hidden; }
+.uj-lt-count { flex:1 1 0; display:flex; flex-direction:column; gap:2px; padding:11px 16px; min-width:0; border-left:1px solid var(--shelf-line); }
 .uj-lt-count:first-child { border-left:0; }
 .uj-lt-count b { font:600 var(--t-xl)/1.1 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--ink); }
 .uj-lt-count span { font-size:var(--t-micro); color:var(--body); letter-spacing:.02em; }
 .uj-lt-count[data-t="late"] b { color:var(--amber-ink); }
-.uj-lt-count[data-t="total"] { background:var(--card); padding-left:20px; padding-right:20px; }
+.uj-lt-count[data-t="total"] { flex:0 0 auto; background:var(--card); padding-left:20px; padding-right:20px; }
 .uj-lt-rule { margin:-2px 2px 0; font-size:var(--t-sm); color:var(--muted); line-height:1.45; }
 .uj-lt-cols { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:14px 28px; align-items:start; }
 .uj-lt-sec { min-width:0; display:flex; flex-direction:column; }
 .uj-lt-h { margin:0 0 4px; display:flex; align-items:center; gap:8px; font:600 var(--t-sm) var(--font-sans); color:var(--ink); }
 .uj-lt-n { min-width:20px; padding:0 7px; border-radius:999px; background:var(--hairline-soft); font:600 11px/19px var(--font-mono); color:var(--muted); text-align:center; }
-.uj-lt-row { display:grid; grid-template-columns:30px minmax(0, 1fr) 44px 104px; align-items:center; gap:12px; padding:8px 2px; border-top:1px solid var(--hairline-soft); }
+.uj-lt-row { display:grid; grid-template-columns:30px minmax(0, 1fr) 44px 104px; align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--hairline-soft); }
 .uj-lt-h + .uj-lt-row { border-top:0; }
 .uj-lt-nm { min-width:0; display:flex; flex-direction:column; }
 .uj-lt-nm b { font-size:var(--t-base); font-weight:500; color:var(--ink); line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -5694,14 +5694,16 @@ form.uj-or-fields { padding: 20px; }
 .uj-mgmt--page .uj-lt { border:1px solid var(--hairline); border-radius:12px; background:var(--card); padding:16px 18px 14px; }
 @media (max-width:760px) {
   .uj-lt-cols { grid-template-columns:minmax(0, 1fr); }
-  .uj-lt-counts { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .uj-lt-counts { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); }
   .uj-lt-count { border-left:0; border-top:1px solid var(--shelf-line); }
   .uj-lt-count:nth-child(-n+2) { border-top:0; }
   .uj-lt-count:nth-child(even) { border-left:1px solid var(--shelf-line); }
   .uj-lt-count[data-t="total"] { grid-column:1 / -1; flex-direction:row; align-items:baseline; gap:8px; border-left:0; }
+  /* Five tiles (a short day today): the odd one before the total takes the whole row. */
+  .uj-lt-count:nth-last-child(2):nth-child(odd) { grid-column:1 / -1; flex-direction:row; align-items:baseline; gap:8px; }
   .uj-db-management { padding:16px 14px 14px; }
-  .uj-lt-row { grid-template-columns:30px minmax(0, 1fr) 40px 88px; gap:10px; }
-  .uj-lt-pill { padding:3px 7px; font-size:11.5px; }
+  .uj-lt-row { grid-template-columns:30px minmax(0, 1fr) 40px 92px; gap:10px; }
+  .uj-lt-pill { max-width:100%; padding:3px 7px; font-size:11.5px; }
 }
 /* CR-17: the management band's two panels (lateness, overdue by Primary Owner). */
 .uj-mgmt { flex-basis:100%; display:flex; flex-direction:column; gap:10px; margin-top:2px; }

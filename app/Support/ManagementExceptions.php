@@ -31,11 +31,11 @@ class ManagementExceptions
      * window's note so the row can say "Unverified" and why.
      *
      * counts add up to total (every active, attendance-tracked person in scope):
-     * late + not_in (no punch yet) + on_time (punched, not late) + off (leave, public
-     * holiday, day off, clock-exempt without a punch).
+     * late + not_in (no punch yet) + on_time (punched, not late, full day) + short (the
+     * report's half day) + off (leave, public holiday, day off, clock-exempt without a punch).
      *
      * @param  list<int>|null  $employeeIds  DataScope::visibleEmployeeIds(); null = company-wide
-     * @return array{date: string, late: list<LateRow>, not_in: list<PersonRow>, counts: array{late:int,not_in:int,on_time:int,off:int,total:int}}
+     * @return array{date: string, late: list<LateRow>, not_in: list<PersonRow>, counts: array{late:int,not_in:int,on_time:int,short:int,off:int,total:int}}
      */
     public function lateness(?array $employeeIds): array
     {
@@ -68,13 +68,16 @@ class ManagementExceptions
             $out['not_in'][] = $this->person($r);
         }
 
-        $onTime = $rows->whereNotIn('status', ['late', 'pending', 'leave', 'holiday', 'absent'])->count();
+        // A short day (the report's "half": clocked out under five hours) is its own count, never "on time".
+        $short = $rows->where('status', 'half')->count();
+        $onTime = $rows->whereNotIn('status', ['late', 'half', 'pending', 'leave', 'holiday', 'absent'])->count();
         $total = $employees->count();
         $out['counts'] = [
             'late' => count($out['late']),
             'not_in' => count($out['not_in']),
             'on_time' => $onTime,
-            'off' => $total - count($out['late']) - count($out['not_in']) - $onTime,
+            'short' => $short,
+            'off' => $total - count($out['late']) - count($out['not_in']) - $onTime - $short,
             'total' => $total,
         ];
 

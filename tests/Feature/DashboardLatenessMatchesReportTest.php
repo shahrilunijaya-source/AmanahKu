@@ -96,10 +96,11 @@ class DashboardLatenessMatchesReportTest extends TestCase
         // Not clocked in: only the people with no punch; leave and the freelancer are not expected.
         $this->assertEqualsCanonicalizing([$notIn->id, $this->director->id], array_column($lateness['not_in'], 'employee_id'));
 
-        // The tally: 5 late + 2 not in + 2 on time (inside grace, the short day) + 2 off (leave, freelancer) = 11.
-        $this->assertSame(['late' => 5, 'not_in' => 2, 'on_time' => 2, 'off' => 2, 'total' => 11], $lateness['counts']);
+        // The tally: 5 late + 2 not in + 1 on time (inside grace) + 1 short day + 2 off (leave, freelancer) = 11.
+        $this->assertSame(['late' => 5, 'not_in' => 2, 'on_time' => 1, 'short' => 1, 'off' => 2, 'total' => 11], $lateness['counts']);
 
         $page->assertSee('data-count-late="5"', false)->assertSee('data-count-total="11"', false)
+            ->assertSee('data-count-short="1"', false)->assertSee('Short day')->assertSee('Kurang jam', false)
             ->assertSee('4 h 20 min')->assertSee('4 j 20 min', false)
             ->assertSee('more than 15 min after the start time')
             ->assertSee('lebih 15 minit selepas waktu mula')
@@ -145,7 +146,7 @@ class DashboardLatenessMatchesReportTest extends TestCase
 
             foreach (['band' => $band, 'page' => $page] as $where => $lateness) {
                 $c = $lateness['counts'];
-                $this->assertSame($c['total'], $c['late'] + $c['not_in'] + $c['on_time'] + $c['off'], "{$scope} {$where}: counts do not add up");
+                $this->assertSame($c['total'], $c['late'] + $c['not_in'] + $c['on_time'] + $c['short'] + $c['off'], "{$scope} {$where}: counts do not add up");
                 $this->assertEquals($report, $this->panelMinutes($lateness), "{$scope} {$where}: late people or minutes differ from the report");
                 $this->assertSame($reportTotals['late'], $c['late'], "{$scope} {$where}: late count differs from the report");
             }
@@ -232,7 +233,9 @@ class DashboardLatenessMatchesReportTest extends TestCase
 
         $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()
             ->assertSee('data-nobody-late', false)->assertSee('Nobody is late today.')
-            ->assertSee('data-count-late="0"', false);
+            ->assertSee('data-count-late="0"', false)
+            // No short day today, so no short-day count in the strip.
+            ->assertDontSee('data-count-short', false);
     }
 
     private function staff(string $name, array $attrs = []): Employee

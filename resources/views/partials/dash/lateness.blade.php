@@ -22,8 +22,11 @@
         ['late', $counts['late'], 'Late', 'Lewat'],
         ['in', $counts['not_in'], 'Not clocked in', 'Belum clock-in'],
         ['ok', $counts['on_time'], 'On time', 'Tepat masa'],
+        ['short', $counts['short'], 'Short day', 'Kurang jam'],
         ['off', $counts['off'], 'On leave or not working', 'Cuti atau tidak bekerja'],
     ];
+    // A short day only shows when somebody had one; the strip still adds up either way.
+    $tiles = array_values(array_filter($tiles, fn (array $t) => $t[0] !== 'short' || $t[1] > 0));
 @endphp
 <div class="uj-lt" data-panel="lateness">
     <div class="uj-lt-head">
