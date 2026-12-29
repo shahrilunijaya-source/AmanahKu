@@ -11,6 +11,9 @@
 @endphp
 
 @section('screen')
+@if (\App\Http\Middleware\EnsurePayrollFullScope::limited(request()))
+    @include('partials.payroll.full-scope-notice')
+@endif
 <div x-data="{ tab: @js($tab) }" x-init="$watch('tab', t => { const u = new URL(location.href); u.searchParams.set('tab', t); history.replaceState(null, '', u); })">
     @include('partials.payroll.tabs', ['tabs' => $tabs])
 
