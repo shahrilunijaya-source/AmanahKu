@@ -102,4 +102,60 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $this->assertSame([[], false, 0], $out['afterCancel']);
         $this->assertSame(['a', 'b', 'c'], $out['popupOpen']);
     }
+
+    /** The real absentDecide() in node: a day opened with Change posts the flag and what HR saw; a skipped day shows its real decision and the line. */
+    public function test_change_posts_what_hr_saw_and_a_skipped_day_shows_its_real_decision(): void
+    {
+        if (! Process::run(['node', '--version'])->successful()) {
+            $this->markTestSkipped('node is not installed on this runner.');
+        }
+        preg_match('/<script>(.*?)<\/script>/s', file_get_contents(resource_path('views/partials/payroll/process/absent-leave-popup.blade.php')), $m);
+
+        $js = $m[1].<<<'JS'
+            let posted = null;
+            globalThis.document = { querySelector: () => ({ content: 'tok' }) };
+            globalThis.fetch = (url, o) => { posted = JSON.parse(o.body); return Promise.resolve({ ok: true, json: () => Promise.resolve({
+                decisions: { 1: { a: { decision: 'unpaid', remark: null }, b: { decision: 'unpaid', remark: null } } },
+                skipped: [{ employee_id: 1, date: 'c', decision: 'paid', remark: 'other' }] }) }); };
+            const s = Object.assign(absentLeave('', '/decide', '', ''), {
+                absentOn: {}, absentFor: 'k', step: 3, period: '2026-12', $nextTick: f => f(),
+                absent: { loading: false, people: [
+                    { id: 1, days: [{ date: 'a' }, { date: 'b' }, { date: 'c' }], decisions: { a: { decision: 'paid', remark: 'x' } } },
+                ] },
+                absentKey: (p, d) => p.id + '|' + d.date, absentPeople() { return this.absent.people; }, absentWanted: () => true, t: (en, ms) => ms,
+            });
+            const p1 = s.absent.people[0];
+            s.absentChange(p1, p1.days[0], { closest: () => null });
+            s.absentOn['1|b'] = true; s.absentOn['1|c'] = true;
+            s.absentDecide('unpaid');
+            setTimeout(() => {
+                console.log(JSON.stringify({ posted: posted.days, decisions: p1.decisions, skipped: s.absentSkipped, open: s.absentOpenDays(p1).length }));
+            }, 10);
+            JS;
+
+        $result = Process::run(['node', '-e', $js]);
+        $this->assertTrue($result->successful(), $result->errorOutput());
+        $out = json_decode($result->output(), true);
+
+        $this->assertSame([
+            ['employee_id' => 1, 'date' => 'a', 'change' => true, 'seen' => ['decision' => 'paid', 'remark' => 'x']],
+            ['employee_id' => 1, 'date' => 'b'],
+            ['employee_id' => 1, 'date' => 'c'],
+        ], $out['posted']);
+        // c was skipped: it shows the decision someone else saved, not undecided and not ours.
+        $this->assertSame(['decision' => 'paid', 'remark' => 'other'], $out['decisions']['c']);
+        $this->assertSame('unpaid', $out['decisions']['a']['decision']);
+        $this->assertSame(1, $out['skipped']);
+        $this->assertSame(0, $out['open']);
+    }
+
+    public function test_the_skipped_line_is_on_the_list_and_in_the_popup_in_both_languages(): void
+    {
+        $line = file_get_contents(resource_path('views/partials/payroll/process/absent-skipped.blade.php'));
+        $this->assertStringContainsString("' hari sudah diputuskan oleh orang lain dan tidak diubah.'", $line);
+        $this->assertStringContainsString("' days were already decided by someone else and were not changed.'", $line);
+        $this->assertStringContainsString('role="status"', $line);
+        $this->assertStringContainsString("@include('partials.payroll.process.absent-skipped')", file_get_contents(resource_path('views/partials/payroll/process/wizard-selected.blade.php')));
+        $this->assertStringContainsString("@include('partials.payroll.process.absent-skipped', ['inPopup' => true])", file_get_contents(resource_path('views/partials/payroll/process/absent-leave-popup.blade.php')));
+    }
 }

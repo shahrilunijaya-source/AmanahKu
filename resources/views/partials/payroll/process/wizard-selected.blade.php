@@ -109,6 +109,7 @@
             <button type="button" x-show="absentLeft() > 0" @click="absentJumpFirst()" style="background:none;padding:0;font-weight:600;color:var(--red);text-decoration:underline;font-size:12.5px;"
                     x-text="t(absentLeft() + ' days still to decide', 'Tinggal ' + absentLeft() + ' hari belum diputuskan')"></button>
         </div>
+        @include('partials.payroll.process.absent-skipped')
         <div x-show="absent.until" style="font-size:12.5px;color:var(--muted);margin-bottom:10px;" x-text="t('Days after ' + absentUntil() + ' are not included yet.', 'Hari selepas ' + absentUntil() + ' belum termasuk.')"></div>
         <div x-show="absent.loading" style="font-size:12.5px;color:var(--muted);" x-text="t('Checking attendance...', 'Menyemak kehadiran...')"></div>
         <div x-show="absent.error" style="font-size:12.5px;color:var(--error);" x-text="t('Could not check attendance. Nothing will be cut; go back and try again.', 'Kehadiran tidak dapat disemak. Tiada apa akan dipotong; kembali dan cuba lagi.')"></div>

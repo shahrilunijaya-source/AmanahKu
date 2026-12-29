@@ -36,6 +36,13 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         attPageRows() { return this.attRows().slice((this.attPage - 1) * 50, this.attPage * 50); },
         attReportUrl(lens) { return reportUrl + '?' + new URLSearchParams({ gran: 'custom', from: this.att.from || '', to: this.att.to || '', lens }); },
         bar: { remark: '', paidOpen: false, saving: false, error: '' },
+        /** Days the server skipped on the last save because someone else had decided them meanwhile: never a silent skip. */
+        absentSkipped: 0,
+        /** One posted day: a day opened with Change says so and sends the decision HR saw, so the server can refuse a stale one. */
+        absentPostDay(p, d) {
+            const seen = this.absentReopen[this.absentKey(p, d)] ? this.absentDecision(p, d) : null;
+            return seen ? { employee_id: p.id, date: d.date, change: true, seen: { decision: seen.decision, remark: seen.remark ?? null } } : { employee_id: p.id, date: d.date };
+        },
         init() {
             if (! Alpine.store('absentGate')) Alpine.store('absentGate', { left: 0 });
             const attKey = () => this.step === 3 && this.absentWanted() ? this.pvKey() : null;
@@ -95,12 +102,15 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
             const chosen = this.absentChosen();
             if (! chosen.length || this.bar.saving) return;
             if (decision === 'paid' && ! this.bar.remark.trim()) { this.bar.error = this.t('Paid needs a remark.', 'Bergaji perlu catatan.'); return; }
-            this.bar.saving = true; this.bar.error = '';
+            this.bar.saving = true; this.bar.error = ''; this.absentSkipped = 0;
             fetch(decideUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content },
-                body: JSON.stringify({ period: this.period, decision, remark: decision === 'paid' ? this.bar.remark.trim() : null, days: chosen.map(c => ({ employee_id: c.p.id, date: c.d.date })) }) })
+                body: JSON.stringify({ period: this.period, decision, remark: decision === 'paid' ? this.bar.remark.trim() : null, days: chosen.map(c => this.absentPostDay(c.p, c.d)) }) })
                 .then(r => r.json().then(j => r.ok ? j : Promise.reject(j)))
                 .then(j => {
                     this.absent.people.forEach(p => { if (chosen.some(c => c.p.id === p.id)) p.decisions = j.decisions[p.id] || {}; });
+                    // A skipped day shows the decision it really has now (also when it sits outside this month's list).
+                    (j.skipped || []).forEach(x => { const p = this.absent.people.find(q => q.id === x.employee_id); if (p) p.decisions = { ...p.decisions, [x.date]: { decision: x.decision, remark: x.remark } }; });
+                    this.absentSkipped = (j.skipped || []).length;
                     this.absentCloseReopen(chosen.map(c => this.absentKey(c.p, c.d)));
                     this.bar = { remark: '', paidOpen: false, saving: false, error: '' };
                 })
@@ -205,6 +215,7 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
                 </div>
             </div>
             <div style="padding:0 22px;">@include('partials.payroll.process.absent-decision-bar', ['inPopup' => true])</div>
+            <div style="padding:0 22px;">@include('partials.payroll.process.absent-skipped', ['inPopup' => true])</div>
             <div style="padding:12px 22px;border-top:1px solid var(--hairline);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <a x-show="popup.approvalsUrl" :href="popup.approvalsUrl" target="_blank" rel="noopener" style="font-size:13px;font-weight:500;color:var(--ink);text-decoration:underline;"
                    x-text="t('Open in Leave › Approvals ↗', 'Buka di Cuti › Kelulusan ↗')"></a>
