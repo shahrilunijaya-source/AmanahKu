@@ -3,12 +3,44 @@
      absent section of wizard-selected, so it reads the wizard's absent, absentOn, period and t(). Read only: the
      filter and popup never change which days are listed or cuttable (AbsentDays decides that). --}}
 <script>
-function absentLeave(leaveUrl, decideUrl) {
+function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
     return {
         absentFilter: 'all',
+        // Reading tabs beside the absent list (PayrollAbsentController::attendance): counts once, a tab's rows when opened.
+        attTab: 'absent',
+        att: { key: null, counts: {}, rows: {}, from: null, to: null, loading: false, error: false },
+        attQ: '',
+        attPage: 1,
+        attLoad(lens = null) {
+            const key = this.pvKey();
+            if (this.att.key !== key) this.att = { key, counts: {}, rows: {}, from: null, to: null, loading: false, error: false };
+            if (this.att.loading || (lens ? this.att.rows[lens] : this.att.from)) return;
+            this.att.loading = true; this.att.error = false;
+            const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '', lens: lens || '' });
+            fetch(attUrl + '?' + params, { headers: { Accept: 'application/json' } })
+                .then(r => r.ok ? r.json() : Promise.reject(r))
+                .then(d => { if (this.att.key !== key) return; Object.assign(this.att, { counts: d.counts, from: d.from, to: d.to, loading: false }); if (lens) this.att.rows[lens] = d.rows; })
+                .catch(() => { if (this.att.key === key) Object.assign(this.att, { loading: false, error: true }); });
+        },
+        attOpen(lens) { this.attTab = lens; this.attPage = 1; if (lens !== 'absent') this.attLoad(lens); },
+        attCount(lens) {
+            if (lens === 'absent') return this.absentPeople().reduce((n, p) => n + p.days.length, 0);
+            const by = this.att.counts[lens]; if (! by) return null;
+            return this.includedIds().reduce((n, id) => n + (by[id] || 0), 0);
+        },
+        attRows() {
+            const inRun = this.includedIds(), q = this.attQ.toLowerCase();
+            return (this.att.rows[this.attTab] || []).filter(r => inRun.includes(r.id) && (! q || [r.name, r.staff_id, r.department].join(' ').toLowerCase().includes(q)));
+        },
+        attPages() { return Math.max(1, Math.ceil(this.attRows().length / 50)); },
+        attPageRows() { return this.attRows().slice((this.attPage - 1) * 50, this.attPage * 50); },
+        attReportUrl(lens) { return reportUrl + '?' + new URLSearchParams({ gran: 'custom', from: this.att.from || '', to: this.att.to || '', lens }); },
         bar: { remark: '', paidOpen: false, saving: false, error: '' },
         init() {
             if (! Alpine.store('absentGate')) Alpine.store('absentGate', { left: 0 });
+            const attKey = () => this.step === 3 && this.absentWanted() ? this.pvKey() : null;
+            const attSync = () => { if (attKey()) { this.attLoad(); if (this.attTab !== 'absent') this.attLoad(this.attTab); } };
+            this.$watch(attKey, attSync); attSync();
             this.$watch(() => this.absentLeft(), n => { Alpine.store('absentGate').left = n; });
             this.$watch(() => this.absentChosen().length > 0, on => { this.guideFold(on); this.placeBar(); });
             window.addEventListener('resize', () => this.placeBar());
@@ -87,7 +119,7 @@ function absentLeave(leaveUrl, decideUrl) {
         leaveDate(date) { return new Date(date + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { day: 'numeric', month: 'short', year: 'numeric' }); },
         leaveRange(r) { return r.from === r.to ? this.leaveDate(r.from) : this.leaveDate(r.from) + ' – ' + this.leaveDate(r.to); },
         periodLabel() { return this.period ? new Date(this.period + '-01T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { month: 'short', year: 'numeric' }) : ''; },
-        popupPerson() { return this.absent.people.find(p => p.id === this.popup.person) || null; },
+        popupPerson() { return this.absent.people.find(p => p.id === this.popup.person) || Object.values(this.att.rows).flat().find(r => r.id === this.popup.person) || null; },
         openLeave(p, el) {
             this.popup = { open: true, person: p.id, loading: true, error: false, month: [], year: [], approvalsUrl: '', showYear: false, opener: el };
             this.$nextTick(() => this.$refs.leaveClose?.focus());

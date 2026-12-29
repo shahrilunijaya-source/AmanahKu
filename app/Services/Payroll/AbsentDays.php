@@ -3,6 +3,7 @@
 namespace App\Services\Payroll;
 
 use App\Attendance\LedgerBuilder;
+use App\Attendance\ReportPeriod;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
@@ -98,6 +99,42 @@ final class AbsentDays
         }
 
         return $out;
+    }
+
+    /**
+     * The attendance report's ledger rows for a payroll run's people and dates: the month up to the
+     * last day counted, built exactly as AttendanceReportController builds them (same LedgerBuilder,
+     * working days, approved leave and holidays), so a lens there gives the same rows here. Days
+     * before the joined date or after the last working day are left out, as candidates() does.
+     * Reading only: nothing here is cut.
+     *
+     * @param  Collection<int, Employee>  $employees
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function ledgerRows(Collection $employees, string $period, ?CarbonImmutable $today = null, ?string $lastWorkingDay = null): Collection
+    {
+        $today = ($today ?? CarbonImmutable::today())->startOfDay();
+        $lastDay = $this->lastDayCounted($period, $today);
+        // The report leaves payroll-only staff out (attendanceTracked).
+        $employees = (new EloquentCollection($employees->all()))->filter(fn (Employee $e) => ! $e->payroll_only)->loadMissing(['employmentType', 'department:id,name'])->values();
+        if ($lastDay === null || $employees->isEmpty()) {
+            return collect();
+        }
+        $window = ReportPeriod::fromRequest(['gran' => 'custom', 'from' => $period.'-01', 'to' => $lastDay->toDateString()], $today);
+        $ids = $employees->pluck('id')->all();
+        [$from, $dayAfter] = [$window->from->toDateString(), $window->to->addDay()->toDateString()];
+
+        $records = AttendanceRecord::query()->whereIn('employee_id', $ids)->where('date', '>=', $from)->where('date', '<', $dayAfter)->get();
+        $leave = LeaveRequest::query()->whereIn('employee_id', $ids)->where('status', 'approved')
+            ->where('date_from', '<', $dayAfter)->where('date_to', '>=', $from)->with('leaveType:id,name')->get();
+        $holidays = PublicHoliday::query()->where('date', '>=', $from)->where('date', '<', $dayAfter)
+            ->pluck('date')->map(fn ($d) => $d->toDateString())->all();
+        $workingDays = $window->workingDays($records->map(fn ($r) => $r->date->toDateString())->unique()->values()->all());
+        $joined = $employees->mapWithKeys(fn (Employee $e) => [$e->id => $e->joined_at?->toDateString()]);
+
+        return $this->ledger->build($employees, $records, $leave, $workingDays, $today, $holidays)
+            ->reject(fn (array $r) => ($joined[$r['employeeId']] !== null && $r['date'] < $joined[$r['employeeId']]) || ($lastWorkingDay !== null && $r['date'] > $lastWorkingDay))
+            ->values();
     }
 
     /**
