@@ -8,10 +8,10 @@
         'body'  => 'Set each person\'s opening leave balance, per leave type. Use this to carry forward balances from your previous system when you first go live — type the number of days each person has left, then save. These are the live balances: monthly accrual adds to them, and approved leave is deducted from them.',
         'who'   => 'HR & Management',
         'steps' => [
-            'Open the Balances tab and find the person. Each column is one leave type (annual, sick, and so on).',
-            'Tick the types that apply to them — untick one and it stops being offered to them, so an intern gets no annual leave.',
-            'Type the days they are carrying forward into the matching cell. Leave a cell blank to keep its current balance.',
-            'Click "Save balances" at the bottom. The numbers show immediately on each profile and dashboard.',
+            'Open the Balances tab. "By staff" lists everyone on the left; pick a person to see all their leave at once on the right.',
+            'Click a leave type to change the days left, their own yearly total, or untick Offered so it stops being offered to them (an intern gets no annual leave).',
+            '"By leave type" shows one type for everyone, where you can also set the days left for all staff shown in one go.',
+            'Click "Save changes" in the bar that appears. Nothing is stored before that, and the numbers then show on each profile and dashboard.',
         ],
     ],
     'ms'  => [
@@ -19,10 +19,10 @@
         'body'  => 'Tetapkan baki cuti permulaan setiap orang, mengikut jenis cuti. Gunakan ini untuk membawa ke hadapan baki daripada sistem terdahulu semasa mula guna — taip bilangan hari yang tinggal bagi setiap orang, kemudian simpan. Ini adalah baki langsung: hari yang diperoleh setiap bulan ditambah kepadanya, dan cuti diluluskan ditolak daripadanya.',
         'who'   => 'HR & Pengurusan',
         'steps' => [
-            'Buka tab Baki dan cari orang itu. Setiap lajur ialah satu jenis cuti (tahunan, sakit, dan sebagainya).',
-            'Tandakan jenis yang layak untuknya — buang tanda dan jenis itu tidak lagi ditawarkan, jadi pelatih tiada cuti tahunan.',
-            'Taip hari yang dibawa ke hadapan dalam sel yang berkaitan. Biarkan sel kosong untuk kekalkan baki semasanya.',
-            'Klik "Simpan baki" di bawah. Nombor akan dipapar serta-merta pada setiap profil dan papan pemuka.',
+            'Buka tab Baki. "Ikut staf" menyenaraikan semua orang di kiri; pilih seorang untuk lihat semua cutinya sekali gus di kanan.',
+            'Klik satu jenis cuti untuk ubah baki hari, jumlah setahunnya sendiri, atau buang tanda Layak supaya cuti itu tidak lagi ditawarkan (pelatih tiada cuti tahunan).',
+            '"Ikut jenis cuti" menunjukkan satu jenis untuk semua orang, dan di situ anda boleh tetapkan baki semua staf yang dipaparkan sekali gus.',
+            'Klik "Simpan perubahan" pada bar yang muncul. Tiada apa disimpan sebelum itu, dan nombor kemudian dipapar pada setiap profil dan papan pemuka.',
         ],
     ],
 ])
@@ -318,7 +318,6 @@
     </div>
 
     <div role="tabpanel" x-show="tab === 'balances'" x-cloak>
-    @php $cellStyle = 'width:74px;height:34px;padding:0 8px;border:1px solid var(--hairline);border-radius:7px;font-size:13px;text-align:center;font-family:var(--font-mono);background:#fff;color:var(--ink);outline:none;'; @endphp
 
     @if ($leaveTypes->isEmpty())
         <div class="uj-card" style="padding:22px;text-align:center;color:var(--muted);font-size:13px;">
@@ -329,303 +328,7 @@
             <span x-text="$store.ui.lang==='en' ? 'No active staff to set balances for.' : 'Tiada staf aktif untuk menetapkan baki.'">No active staff.</span>
         </div>
     @else
-        {{-- One Alpine scope holds every editable cell: on (offered to them), bal (days
-             left) and ent (their own yearly total, null = the type's default). The table
-             only reads it; edits happen in the docked panel below, so each cell stays a
-             glanceable "left / entitled" figure. Hidden inputs stay disabled until their
-             own value changes, so a save only touches what HR actually edited. --}}
-        @php
-            $editableTypes = $leaveTypes->filter(fn ($t) => ! $t->is_hr_granted_only && ! $t->is_unpaid && ! $t->deducts_from_leave_type_id);
-            // Grid pattern: one Tab stop into the grid (the first editable cell), arrows from there.
-            $firstEditableTypeId = $editableTypes->first()?->id;
-            $gridCells = [];
-            $rowKeys = [];
-            foreach ($setupStaff as $e) {
-                $row = $balanceMatrix->get($e->id);
-                $entRow = $entitlementMatrix->get($e->id);
-                foreach ($editableTypes as $t) {
-                    $bal = $row?->get($t->id);
-                    // def: what the rules give this person this year (length-of-service tier or flat).
-                    // cf: days carried in from last year, part of the total but never typed here.
-                    $gridCells[$e->id.'_'.$t->id] = ['on' => $bal !== null, 'bal' => $bal, 'ent' => $entRow?->get($t->id),
-                        'def' => \App\Services\LeaveLedger::ruleEntitlement($e, $t, now()->year),
-                        'cf' => (float) ($e->leaveBalances->firstWhere('leave_type_id', $t->id)?->carriedDays() ?? 0)];
-                    $rowKeys[$e->id][] = $e->id.'_'.$t->id;
-                }
-            }
-            $gridStaff = $setupStaff->mapWithKeys(fn ($e) => [$e->id => ['n' => $e->display_name, 'r' => $e->position ?? '']]);
-            $gridTypes = $editableTypes->mapWithKeys(fn ($t) => [$t->id => ['n' => $t->name, 'd' => (float) $t->entitlement]]);
-            $days = fn ($v) => $v === null ? '' : rtrim(rtrim(number_format((float) $v, 1), '0'), '.');
-        @endphp
-        <style>
-            .lbx-btn { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease; }
-            .lbx-btn:active { transform: scale(0.97); }
-            .lbx-seg button { border: 0; background: transparent; height: 28px; padding: 0 11px; font-size: 12px; color: var(--muted); border-radius: 6px; cursor: pointer; }
-            .lbx-seg button.on { background: var(--surface, #fff); color: var(--ink); box-shadow: 0 0 0 1px var(--hairline); }
-            .lbx-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--surface, #fff); box-shadow: inset 0 -1px 0 var(--hairline); }
-            .lbx-scroll thead th:first-child { left: 0; z-index: 3; }
-            .lbx-scroll tbody td { border-bottom: 1px solid var(--hairline-soft); }
-            /* Phone: the sticky staff column was wider than the screen and hid every type column. */
-            @media (max-width: 640px) { .lbx-scroll td[role=rowheader] { padding-left: 12px !important; padding-right: 8px !important; } .lbx-scroll td[role=rowheader] > div { max-width: 112px; overflow: hidden; text-overflow: ellipsis; } }
-            .lbx-cell { scroll-margin: 84px 0 0 240px; cursor: pointer; outline: none; transition: background-color 120ms ease; }
-            @media (hover: hover) and (pointer: fine) { .lbx-cell:hover { background: var(--canvas); } }
-            .lbx-cell:focus-visible, .lbx-cell.is-sel { background: var(--canvas); box-shadow: inset 0 0 0 1.5px var(--red); }
-            .lbx-bar { height: 3px; border-radius: 2px; background: var(--hairline-soft); overflow: hidden; margin-top: 5px; }
-            .lbx-bar i { display: block; height: 100%; border-radius: 2px; background: #2f8f5b; transform-origin: left; transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1); }
-            .lbx-bar i.low { background: #a8670b; }
-            .lbx-panel { transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1), transform 180ms cubic-bezier(0.23, 1, 0.32, 1); }
-            .lbx-panel.swap { opacity: .35; transform: translateY(3px); }
-            @media (prefers-reduced-motion: reduce) { .lbx-panel, .lbx-bar i, .lbx-btn { transition: opacity 150ms ease; transform: none !important; } }
-        </style>
-        <form method="post" action="{{ route('leave.setup.save') }}" @submit="if (invalid) $event.preventDefault()"
-              x-init="$nextTick(() => fit()); $watch('sel', () => $nextTick(() => { fit(); $root.querySelector('td.is-sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }))" @resize.window.debounce.150ms="fit()"
-              x-data="{
-                  q: '', f: 'all', sel: null, swap: false,
-                  rows: @js($setupStaff->map(fn ($e) => mb_strtolower(trim($e->display_name.' '.$e->name.' '.$e->position)))->values()),
-                  rowKeys: @js($setupStaff->map(fn ($e) => $rowKeys[$e->id] ?? [])->values()),
-                  staff: @js($gridStaff), types: @js($gridTypes),
-                  cells: @js((object) $gridCells), orig: @js((object) $gridCells),
-                  fmt(v) { return v === null || v === '' || isNaN(v) ? '0' : String(Number(Number(v).toFixed(1))); },
-                  tid(k) { return k.split('_')[1]; },
-                  own(k) { const c = this.cells[k]; return c.ent !== null ? c.ent : c.def; },
-                  tot(k) { return this.own(k) + (this.cells[k].cf || 0); },
-                  pct(k) { const t = this.tot(k); return t > 0 ? Math.max(0, Math.min(1, (this.cells[k].bal || 0) / t)) : 0; },
-                  low(k) { const c = this.cells[k], t = this.tot(k); return c.on && t > 0 && (c.bal || 0) / t <= 0.25; },
-                  changed(k, f) { return this.cells[k][f] !== this.orig[k][f]; },
-                  dirty(k) { return this.changed(k, 'on') || this.changed(k, 'bal') || this.changed(k, 'ent'); },
-                  get invalid() { return Object.values(this.cells).some(c => c.on && (c.bal === null || c.bal < 0 || (c.ent !== null && c.ent < 0))); },
-                  get dirtyCount() { return Object.keys(this.cells).filter(k => this.dirty(k)).length; },
-                  hit(i) {
-                      const h = this.rows[i], q = this.q.trim().toLowerCase();
-                      if (q !== '' && ! h.includes(q)) return false;
-                      if (this.f === 'low') return this.rowKeys[i].some(k => this.low(k));
-                      if (this.f === 'custom') return this.rowKeys[i].some(k => this.custom(k));
-                      return true;
-                  },
-                  get shown() { return this.rows.filter((h, i) => this.hit(i)).length; },
-                  pick(k) { if (this.sel !== k) { this.swap = true; this.sel = k; requestAnimationFrame(() => this.swap = false); } this.$nextTick(() => this.$refs.daysLeft?.focus()); },
-                  num(v) { return v === '' ? null : Number(v); },
-                  setOn(on) { const c = this.cells[this.sel]; c.on = on; if (on && c.bal === null) c.bal = this.tot(this.sel); },
-                  setEnt(v) { this.cells[this.sel].ent = this.num(v); },
-                  custom(k) { const c = this.cells[k]; return c.on && c.ent !== null && c.ent !== c.def; },
-                  fillCol(t, v) {
-                      if (v === '' || v === null) return;
-                      this.rowKeys.forEach((keys, i) => { if (! this.hit(i)) return; keys.forEach(k => { if (this.tid(k) == t && this.cells[k].on) this.cells[k].bal = Number(v); }); });
-                  },
-                  move(e, dx, dy) {
-                      const td = e.target.closest('td.lbx-cell'); if (! td) return;
-                      e.preventDefault();
-                      let next = null;
-                      if (dx) { next = td; do { next = dx > 0 ? next.nextElementSibling : next.previousElementSibling; } while (next && ! next.classList.contains('lbx-cell')); }
-                      else { let tr = td.parentElement; do { tr = dy > 0 ? tr.nextElementSibling : tr.previousElementSibling; } while (tr && tr.style.display === 'none'); next = tr?.cells[td.cellIndex]; }
-                      if (next?.classList.contains('lbx-cell')) next.focus();
-                  },
-                  rove(e) {
-                      const td = e.target.closest('td.lbx-cell'); if (! td) return;
-                      this.$root.querySelectorAll('td.lbx-cell[tabindex=\'0\']').forEach(c => { if (c !== td) c.tabIndex = -1; });
-                      td.tabIndex = 0;
-                  },
-                  /** Size the grid to the room left above the docked panel, so its sideways scrollbar is always visible. */
-                  fit() {
-                      const box = this.$refs.box, dock = this.$refs.dock;
-                      const scroller = box.closest('main') ?? document.scrollingElement;
-                      const origin = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
-                      const top = box.getBoundingClientRect().top - origin + scroller.scrollTop;
-                      box.style.maxHeight = Math.max(320, scroller.clientHeight - top - dock.offsetHeight - 12) + 'px';
-                  },
-                  discard() { this.cells = JSON.parse(JSON.stringify(this.orig)); },
-              }">
-            @csrf
-            <div style="display:flex;align-items:center;gap:9px;margin:0 0 10px;flex-wrap:wrap;">
-                <h2 style="font-size:14px;font-weight:600;color:var(--ink);margin:0;"><span x-text="$store.ui.lang==='en' ? 'Leave balances' : 'Baki cuti'">Leave balances</span></h2>
-                <span style="font-size:11px;font-weight:600;color:var(--muted);background:var(--canvas);border:1px solid var(--hairline);padding:2px 9px;border-radius:9999px;"><span x-text="shown">{{ $setupStaff->count() }}</span> <span x-text="$store.ui.lang==='en' ? 'staff' : 'staf'">staff</span></span>
-                <div style="margin-left:auto;position:relative;">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" style="position:absolute;left:10px;top:50%;transform:translateY(-50%);pointer-events:none;"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                    <input type="search" x-model="q" @keydown.escape="q = ''"
-                           :placeholder="$store.ui.lang==='en' ? 'Search name or nickname' : 'Cari nama atau gelaran'"
-                           style="width:230px;height:32px;padding:0 12px 0 30px;border:1px solid var(--hairline);border-radius:8px;font-size:12.5px;outline:none;background:var(--surface,#fff);color:var(--ink);" />
-                </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;margin:0 0 12px;flex-wrap:wrap;">
-                <div class="lbx-seg" role="group" style="display:flex;gap:2px;background:var(--canvas);border:1px solid var(--hairline-soft);padding:2px;border-radius:8px;">
-                    <button type="button" class="lbx-btn" :class="f === 'all' && 'on'" @click="f = 'all'" x-text="$store.ui.lang==='en' ? 'All' : 'Semua'">All</button>
-                    <button type="button" class="lbx-btn" :class="f === 'low' && 'on'" @click="f = 'low'" x-text="$store.ui.lang==='en' ? 'Running low' : 'Hampir habis'">Running low</button>
-                    <button type="button" class="lbx-btn" :class="f === 'custom' && 'on'" @click="f = 'custom'" x-text="$store.ui.lang==='en' ? 'Custom total' : 'Jumlah khas'">Custom total</button>
-                </div>
-                <div style="margin-left:auto;display:flex;align-items:center;gap:14px;font-size:11.5px;color:var(--muted);">
-                    <span><b style="font-family:var(--font-mono);color:var(--ink);font-weight:600;">9</b><span style="font-family:var(--font-mono);"> / 14</span> = <span x-text="$store.ui.lang==='en' ? 'days left / entitled this year, +N carried from last year' : 'baki hari / kelayakan tahun ini, +N dibawa dari tahun lepas'">days left / entitled this year, +N carried from last year</span></span>
-                    <span style="display:flex;align-items:center;gap:5px;"><span style="width:6px;height:6px;border-radius:50%;background:var(--red);"></span><span x-text="$store.ui.lang==='en' ? 'custom total' : 'jumlah khas'">custom total</span></span>
-                </div>
-            </div>
-
-            {{-- Height capped to the window so the sideways scrollbar is always on screen,
-                 not 40 rows down. Header row and staff column stay put while it scrolls. --}}
-            <div class="uj-card lbx-scroll" x-ref="box" style="padding:0;overflow:auto;max-height:max(320px, calc(100vh - 500px));overscroll-behavior:contain;">
-                <table role="grid" aria-describedby="lbx-hint" :aria-label="$store.ui.lang==='en' ? 'Leave balances by staff and leave type' : 'Baki cuti mengikut staf dan jenis cuti'" style="border-collapse:separate;border-spacing:0;width:100%;min-width:{{ 220 + $leaveTypes->count() * 108 }}px;font-size:13px;"
-                       @keydown.arrow-right="move($event, 1, 0)" @keydown.arrow-left="move($event, -1, 0)" @keydown.arrow-down="move($event, 0, 1)" @keydown.arrow-up="move($event, 0, -1)" @focusin="rove($event)">
-                    <thead>
-                        <tr>
-                            <th style="background:var(--surface,#fff);text-align:left;padding:11px 16px;font-size:11.5px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;"><span x-text="$store.ui.lang==='en' ? 'Staff' : 'Staf'">Staff</span></th>
-                            @foreach ($leaveTypes as $type)
-                                <th style="text-align:left;padding:11px 12px;font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap;vertical-align:top;">
-                                    {{ $type->name }}
-                                    @if ($type->is_hr_granted_only)
-                                        {{-- Quota is handed out one grant at a time on the Replacement tab, each with
-                                             the remark saying what earned it, so it is not an opening balance to type
-                                             into a grid. Shown here read-only. --}}
-                                        <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;"
-                                             x-text="$store.ui.lang==='en' ? 'granted, see Replacement' : 'diberi, lihat Cuti ganti'">granted, see Replacement</div>
-                                    @elseif ($type->is_unpaid)
-                                        {{-- Not an entitlement — salary not paid for a day not worked. No quota
-                                             to open, and open to everyone, so there is nothing to tick. --}}
-                                        <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;"
-                                             x-text="$store.ui.lang==='en' ? 'no quota · days used {{ now()->year }}' : 'tiada kuota · hari digunakan {{ now()->year }}'">no quota · days used {{ now()->year }}</div>
-                                    @elseif ($type->deducts_from_leave_type_id)
-                                        {{-- Spends another type's balance, so there is nothing to open here. --}}
-                                        <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;"
-                                             x-text="$store.ui.lang==='en' ? 'off {{ $leaveTypes->firstWhere('id', $type->deducts_from_leave_type_id)?->name ?? 'Annual' }}' : 'dari {{ $leaveTypes->firstWhere('id', $type->deducts_from_leave_type_id)?->name ?? 'Annual' }}'">off {{ $leaveTypes->firstWhere('id', $type->deducts_from_leave_type_id)?->name ?? 'Annual' }}</div>
-                                    @else
-                                        <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'default' : 'lalai'">default</span> {{ $type->serviceTiers() !== [] ? $type->serviceTiersLabel() : $days($type->entitlement) }}</div>
-                                        {{-- Fill the days-left figure for every eligible person still in view,
-                                             e.g. resetting Medical to 14 for everyone at the start of the year. --}}
-                                        <div x-data="{ v: '' }" style="display:flex;gap:4px;margin-top:6px;font-weight:400;">
-                                            <input type="number" step="0.5" min="0" max="9999" x-model="v"
-                                                   :placeholder="$store.ui.lang==='en' ? 'all' : 'semua'"
-                                                   :aria-label="$store.ui.lang==='en' ? 'Days left for everyone shown, {{ $type->name }}' : 'Baki hari untuk semua yang dipapar, {{ $type->name }}'"
-                                                   @keydown.enter.prevent="fillCol({{ $type->id }}, v)"
-                                                   style="width:56px;height:26px;padding:0 6px;border:1px solid var(--hairline);border-radius:6px;font-size:11.5px;text-align:right;font-family:var(--font-mono);outline:none;" />
-                                            <button type="button" @click="fillCol({{ $type->id }}, v)" class="uj-btn-ghost lbx-btn" style="height:26px;padding:0 8px;font-size:11px;"><span x-text="$store.ui.lang==='en' ? 'Set' : 'Isi'">Set</span></button>
-                                        </div>
-                                    @endif
-                                </th>
-                            @endforeach
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach ($setupStaff as $e)
-                            @php $row = $balanceMatrix->get($e->id); @endphp
-                            <tr x-show="hit({{ $loop->index }})">
-                                <td role="rowheader" style="position:sticky;left:0;z-index:1;background:var(--surface,#fff);padding:9px 16px;">
-                                    <div style="font-weight:600;color:var(--ink);white-space:nowrap;" title="{{ $e->display_name }}">{{ $e->display_name }}</div>
-                                    <div style="font-size:11px;color:var(--muted);white-space:nowrap;">{{ $e->position ?? '—' }}@if ($e->display_name !== $e->name) · {{ $e->name }}@endif</div>
-                                </td>
-                                @foreach ($leaveTypes as $type)
-                                    @php $cell = $row?->get($type->id); $k = $e->id.'_'.$type->id; @endphp
-                                    @if ($type->is_hr_granted_only)
-                                        {{-- Read-only: the balance is the sum of the grants, not something typed here. --}}
-                                        <td style="padding:9px 12px;font-size:12.5px;color:var(--muted);font-family:var(--font-mono);">{{ $cell === null ? '—' : $days($cell) }}</td>
-                                    @elseif ($type->is_unpaid)
-                                        {{-- Read-only count of approved Unpaid days this year: no input, never saved. --}}
-                                        <td data-k="unpaid-used" style="padding:9px 12px;font-size:12.5px;color:var(--ink);font-family:var(--font-mono);font-weight:600;">{{ $days($unpaidUsed[$e->id] ?? 0) ?: '0' }}</td>
-                                    @elseif ($type->deducts_from_leave_type_id)
-                                        @php $src = $row?->get($type->deducts_from_leave_type_id); @endphp
-                                        <td style="padding:9px 12px;font-size:12.5px;color:var(--muted);font-family:var(--font-mono);">{{ $src === null ? '—' : $days($src) }}</td>
-                                    @else
-                                        {{-- The tick IS the eligibility: a person is offered a leave type exactly
-                                             when they have a balance row for it, so switching it off removes the
-                                             row on save. The hidden inputs post only once their own value has
-                                             changed, so an untouched cell sends nothing and is left as it is. --}}
-                                        <td class="lbx-cell" tabindex="{{ $loop->parent->first && $type->id === $firstEditableTypeId ? 0 : -1 }}" role="gridcell" style="padding:9px 12px;min-width:84px;"
-                                            :class="sel === '{{ $k }}' && 'is-sel'" :aria-selected="sel === '{{ $k }}'"
-                                            @click="pick('{{ $k }}')" @keydown.enter.prevent="pick('{{ $k }}')" @keydown.space.prevent="pick('{{ $k }}')">
-                                            <input type="hidden" name="applies[{{ $e->id }}][{{ $type->id }}]" value="{{ $cell === null ? 0 : 1 }}" disabled :value="cells['{{ $k }}'].on ? 1 : 0" :disabled="! changed('{{ $k }}', 'on')" />
-                                            <input type="hidden" name="balances[{{ $e->id }}][{{ $type->id }}]" value="{{ $days($cell) }}" disabled :value="cells['{{ $k }}'].bal ?? ''" :disabled="! changed('{{ $k }}', 'bal')" />
-                                            <input type="hidden" name="entitlements[{{ $e->id }}][{{ $type->id }}]" value="" disabled :value="cells['{{ $k }}'].ent ?? ''" :disabled="! changed('{{ $k }}', 'ent')" />
-                                            <div x-show="cells['{{ $k }}'].on" @if ($cell === null) style="display:none;" @endif>
-                                                <div style="font-family:var(--font-mono);white-space:nowrap;display:flex;align-items:center;gap:4px;">
-                                                    <span style="font-weight:600;color:var(--ink);" x-text="fmt(cells['{{ $k }}'].bal)">{{ $days($cell) }}</span>
-                                                    <span style="font-size:11.5px;color:var(--muted);">/ <span x-text="fmt(own('{{ $k }}'))">{{ $days($entitlementMatrix->get($e->id)?->get($type->id) ?? ($gridCells[$k]['def'] ?? $type->entitlement)) }}</span></span>
-                                                    @if (($gridCells[$k]['cf'] ?? 0) > 0)
-                                                        <span style="font-size:11px;color:var(--info);" :title="$store.ui.lang==='en' ? '{{ $days($gridCells[$k]['cf']) }} carried from {{ now()->year - 1 }}' : '{{ $days($gridCells[$k]['cf']) }} dibawa dari {{ now()->year - 1 }}'">+{{ $days($gridCells[$k]['cf']) }}<span class="sr-only" x-text="$store.ui.lang==='en' ? ' carried from {{ now()->year - 1 }}' : ' dibawa dari {{ now()->year - 1 }}'"> carried from {{ now()->year - 1 }}</span></span>
-                                                    @endif
-                                                    <span x-show="custom('{{ $k }}')" x-cloak style="width:5px;height:5px;border-radius:50%;background:var(--red);" :title="$store.ui.lang==='en' ? 'Custom total' : 'Jumlah khas'"><span class="sr-only" x-text="$store.ui.lang==='en' ? 'custom total' : 'jumlah khas'"></span></span>
-                                                    <span x-show="dirty('{{ $k }}')" x-cloak style="width:5px;height:5px;border-radius:50%;background:#a8670b;" :title="$store.ui.lang==='en' ? 'Not saved yet' : 'Belum disimpan'"><span class="sr-only" x-text="$store.ui.lang==='en' ? 'not saved yet' : 'belum disimpan'"></span></span>
-                                                </div>
-                                                <div class="lbx-bar"><i :class="low('{{ $k }}') && 'low'" :style="'transform:scaleX(' + pct('{{ $k }}') + ')'"></i></div>
-                                            </div>
-                                            <div x-show="! cells['{{ $k }}'].on" style="font-size:11.5px;color:var(--muted);white-space:nowrap;{{ $cell !== null ? 'display:none;' : '' }}">
-                                                <span style="display:inline-flex;align-items:center;gap:4px;">
-                                                    <span x-text="$store.ui.lang==='en' ? 'Not eligible' : 'Tidak layak'">Not eligible</span>
-                                                    <span x-show="dirty('{{ $k }}')" x-cloak style="width:5px;height:5px;border-radius:50%;background:#a8670b;"><span class="sr-only" x-text="$store.ui.lang==='en' ? 'not saved yet' : 'belum disimpan'"></span></span>
-                                                </span>
-                                            </div>
-                                        </td>
-                                    @endif
-                                @endforeach
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-                <div x-show="shown === 0" x-cloak style="padding:22px;text-align:center;color:var(--muted);font-size:13px;">
-                    <span x-text="$store.ui.lang==='en' ? 'Nobody matches that.' : 'Tiada yang sepadan.'">Nobody matches that.</span>
-                </div>
-            </div>
-
-            {{-- Docked at the bottom of the scroll area so the panel stays next to whichever
-                 cell was clicked, however far down the list it is. --}}
-            <div x-ref="dock" style="position:sticky;bottom:-48px;z-index:2;margin-top:12px;padding:4px 0 48px;margin-bottom:-48px;background:var(--canvas, #f7f6f3);">
-                <div class="uj-card lbx-panel" :class="swap && 'swap'" style="padding:14px 16px;">
-                    <template x-if="! sel">
-                        <p id="lbx-hint" style="margin:0;font-size:12.5px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'Click a cell, or move with the arrow keys and press Enter, to change someone\'s days, their yearly total, or whether the leave type applies to them.' : 'Klik satu sel, atau gerak dengan kekunci anak panah dan tekan Enter, untuk ubah baki hari, jumlah setahun, atau sama ada jenis cuti itu terpakai untuknya.'"></p>
-                    </template>
-                    <template x-if="sel">
-                        <div>
-                            <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
-                                <div style="width:30px;height:30px;border-radius:50%;background:#fcebeb;color:#791f1f;display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:600;flex-shrink:0;" x-text="staff[sel.split('_')[0]].n.slice(0, 2).toUpperCase()"></div>
-                                <div style="min-width:0;">
-                                    <div style="font-weight:600;color:var(--ink);font-size:13px;" x-text="staff[sel.split('_')[0]].n + ' · ' + types[tid(sel)].n"></div>
-                                    <div style="font-size:11.5px;color:var(--muted);" x-text="staff[sel.split('_')[0]].r || '—'"></div>
-                                </div>
-                                <label style="margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);cursor:pointer;">
-                                    <span x-text="$store.ui.lang==='en' ? 'Eligible' : 'Layak'">Eligible</span>
-                                    <input type="checkbox" :checked="cells[sel].on" @change="setOn($event.target.checked)" style="width:16px;height:16px;accent-color:var(--red);cursor:pointer;" />
-                                </label>
-                                <button type="button" class="uj-btn-ghost lbx-btn" @click="sel = null" :aria-label="$store.ui.lang==='en' ? 'Close' : 'Tutup'" style="height:28px;width:28px;padding:0;display:flex;align-items:center;justify-content:center;">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-                                </button>
-                            </div>
-                            <div x-show="cells[sel].on"><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;">
-                                <label style="display:block;">
-                                    <span style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;" x-text="$store.ui.lang==='en' ? 'Entitled this year' : 'Kelayakan tahun ini'"></span>
-                                    <input type="number" step="0.5" min="0" max="9999" :value="cells[sel].ent ?? ''" :placeholder="fmt(cells[sel].def)" @input="setEnt($event.target.value)"
-                                           style="width:100%;height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:7px;font-size:13px;font-family:var(--font-mono);background:#fff;color:var(--ink);outline:none;" />
-                                    <span style="display:block;font-size:11px;color:var(--muted);margin-top:4px;">
-                                        <template x-if="! custom(sel)"><span x-text="$store.ui.lang==='en' ? 'Same as the default' : 'Sama dengan lalai'"></span></template>
-                                        <template x-if="custom(sel)"><span><span x-text="($store.ui.lang==='en' ? 'Default is ' : 'Lalai ialah ') + fmt(cells[sel].def) + ' · '"></span><a href="#" @click.prevent="cells[sel].ent = null" style="color:var(--red);" x-text="$store.ui.lang==='en' ? 'Reset' : 'Set semula'"></a></span></template>
-                                    </span>
-                                </label>
-                                <label style="display:block;">
-                                    <span style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;" x-text="$store.ui.lang==='en' ? 'Days left' : 'Baki hari'"></span>
-                                    <input type="number" step="0.5" min="0" max="9999" :value="cells[sel].bal ?? ''" @input="if ($event.target.value !== '') cells[sel].bal = num($event.target.value)" x-ref="daysLeft"
-                                           style="width:100%;height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:7px;font-size:13px;font-family:var(--font-mono);background:#fff;color:var(--ink);outline:none;" />
-                                    <span style="display:block;font-size:11px;color:var(--muted);margin-top:4px;" x-text="cells[sel].cf > 0
-                                        ? ($store.ui.lang==='en' ? 'Includes ' + fmt(cells[sel].cf) + ' days carried from {{ now()->year - 1 }}' : 'Termasuk ' + fmt(cells[sel].cf) + ' hari dibawa dari {{ now()->year - 1 }}')
-                                        : ($store.ui.lang==='en' ? 'Includes days carried forward' : 'Termasuk hari dibawa ke hadapan')"></span>
-                                </label>
-                                <div style="background:var(--canvas);border-radius:8px;padding:9px 12px;">
-                                    <div style="font-size:11.5px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'Used so far' : 'Telah digunakan'"></div>
-                                    <div style="font-family:var(--font-mono);font-size:18px;font-weight:600;color:var(--ink);margin-top:1px;"><span x-text="fmt(Math.max(0, tot(sel) - (cells[sel].bal || 0)))"></span><span style="font-size:11px;color:var(--muted);font-weight:400;" x-text="$store.ui.lang==='en' ? ' days' : ' hari'"></span></div>
-                                    <div style="font-size:11px;color:var(--muted);" x-text="cells[sel].cf > 0
-                                        ? ($store.ui.lang==='en' ? fmt(own(sel)) + ' for {{ now()->year }} + ' + fmt(cells[sel].cf) + ' carried, minus days left' : fmt(own(sel)) + ' untuk {{ now()->year }} + ' + fmt(cells[sel].cf) + ' dibawa, tolak baki')
-                                        : ($store.ui.lang==='en' ? 'Entitled minus days left' : 'Kelayakan tolak baki')"></div>
-                                </div>
-                            </div></div>
-                            <p x-show="cells[sel].on && (cells[sel].bal === null || cells[sel].bal < 0 || (cells[sel].ent !== null && cells[sel].ent < 0))" style="margin:8px 0 0;font-size:12px;color:var(--red);" x-text="$store.ui.lang==='en' ? 'Enter a number of 0 or more.' : 'Masukkan nombor 0 atau lebih.'"></p>
-                            <p x-show="! cells[sel].on" style="margin:0;font-size:12.5px;color:var(--muted);" x-text="$store.ui.lang==='en' ? types[tid(sel)].n + ' is not offered to them. Tick Eligible to give them the default ' + fmt(cells[sel].def) + ' days.' : types[tid(sel)].n + ' tidak ditawarkan kepadanya. Tandakan Layak untuk beri lalai ' + fmt(cells[sel].def) + ' hari.'"></p>
-                        </div>
-                    </template>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px;padding:10px 2px 2px;">
-                    <span x-show="dirtyCount > 0" x-cloak style="font-size:12.5px;color:var(--ink);">
-                        <span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:6px;height:6px;border-radius:50%;background:#a8670b;"></span>
-                        <span x-text="dirtyCount + ($store.ui.lang==='en' ? (dirtyCount === 1 ? ' unsaved change' : ' unsaved changes') : ' perubahan belum disimpan')"></span></span>
-                    </span>
-                    <span style="flex:1;"></span>
-                    <button type="button" x-show="dirtyCount > 0" x-cloak @click="discard()" class="uj-btn-ghost lbx-btn" style="height:38px;padding:0 14px;font-size:13px;"><span x-text="$store.ui.lang==='en' ? 'Discard' : 'Buang'">Discard</span></button>
-                    <button type="submit" class="uj-btn-primary lbx-btn" style="height:38px;padding:0 20px;font-size:13px;"><span x-text="$store.ui.lang==='en' ? 'Save changes' : 'Simpan perubahan'">Save changes</span></button>
-                </div>
-            </div>
-        </form>
+        @include('partials.leave-setup-balances')
     @endif
     </div>
 

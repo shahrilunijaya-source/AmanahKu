@@ -224,13 +224,12 @@ class LeaveCarryViewTest extends TestCase
         $this->row($staff, 2027)->update(['balance' => 19]);
 
         $html = $this->as($hr)->get('/app/leave-setup')->assertOk()
-            ->assertSee('+7', false)
-            ->assertSee(' carried from 2026', false)
+            ->assertSee("(en() ? ' · carried ' : ' · dibawa ') + fmt(cells[k].cf)", false)
             ->getContent();
 
-        // "19 / 15 +7": the year's own total with the carry beside it, matching the heading;
-        // the bar and "Used so far" count 15 + 7 (tot), which the cell used to leave out.
-        $this->assertStringContainsString("fmt(own('{$staff->id}_{$this->annual->id}'))\">15</span>", $html);
+        // "19 days left · entitled 15 · carried 7": the year's own total with the carry beside it;
+        // the bar and "used" count 15 + 7 (tot).
+        $this->assertStringContainsString('\u0022'.$staff->id.'_'.$this->annual->id.'\u0022:{\u0022on\u0022:true,\u0022bal\u0022:19,\u0022ent\u0022:null,\u0022def\u0022:15', $html);
         $this->assertStringContainsString('tot(k) { return this.own(k) + (this.cells[k].cf || 0); }', $html);
         // @js() hex-encodes the quotes of the cells the panel reads.
         $this->assertStringContainsString('\\u0022cf\\u0022:7', $html);
@@ -348,6 +347,18 @@ class LeaveCarryViewTest extends TestCase
         $this->assertStringContainsString('<b>1</b>', $row);
     }
 
+    /**
+     * The Unpaid days used per person, as the balances screen receives them.
+     *
+     * @return array<int, float>
+     */
+    private function unpaidUsedOnSetup(string $html): array
+    {
+        $this->assertSame(1, preg_match("/unpaid: JSON\\.parse\\('([^']*)'\\)/", $html, $m));
+
+        return array_map('floatval', json_decode(str_replace('\\u0022', '"', $m[1]), true) ?? []);
+    }
+
     public function test_another_companys_unpaid_leave_is_not_counted(): void
     {
         $unpaid = $this->unpaidType();
@@ -365,9 +376,9 @@ class LeaveCarryViewTest extends TestCase
         $this->assertStringContainsString('<b>1</b>', $row);
 
         $html = $this->as($hr)->get('/app/leave-setup')->assertOk()->assertDontSee('Outsider')->getContent();
-        preg_match_all('/data-k="unpaid-used"[^>]*>([^<]*)</', $html, $cells);
-        $this->assertContains('1', $cells[1]);
-        $this->assertNotContains('4', $cells[1]);
+        $used = $this->unpaidUsedOnSetup($html);
+        $this->assertEquals(1, $used[$staff->id] ?? null);
+        $this->assertNotContains(4, array_values($used));
     }
 
     public function test_hr_leave_setup_shows_unpaid_used_read_only_with_one_query(): void
@@ -380,11 +391,13 @@ class LeaveCarryViewTest extends TestCase
         $this->leave($b, $unpaid, '2026-12-09', '2026-12-09', 0.5, 'approved', ['half_day_period' => 'pm']);
 
         $html = $this->as($hr)->get('/app/leave-setup')->assertOk()
-            ->assertSee('tiada kuota · hari digunakan 2026', false)
+            ->assertSee('Tiada kuota: hari diambil tanpa gaji pada 2026', false)
             ->getContent();
 
-        preg_match_all('/<td data-k="unpaid-used"[^>]*>([^<]*)</', $html, $cells);
-        $this->assertEqualsCanonicalizing(['2', '0.5', '0'], array_values(array_unique($cells[1])));
+        $used = $this->unpaidUsedOnSetup($html);
+        $this->assertEquals(2, $used[$a->id]);
+        $this->assertEquals(0.5, $used[$b->id]);
+        $this->assertArrayNotHasKey($hr->id, array_filter($used));
         // Read-only: no input posts a value for the Unpaid type.
         $this->assertStringNotContainsString("[{$unpaid->id}]\"", $html);
 

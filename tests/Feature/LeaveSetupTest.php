@@ -75,8 +75,10 @@ class LeaveSetupTest extends TestCase
         $this->assertEqualsWithDelta(12.0, (float) LeaveBalance::where('leave_type_id', $this->annual->id)->value('balance'), 0.001);
         $this->assertDatabaseMissing('leave_balances', ['leave_type_id' => $emergency->id]);
 
-        // The grid shows the Annual figure in that column instead of an editable cell.
-        $this->asHr()->get('/app/leave-setup')->assertOk()->assertSee('off Annual');
+        // The balances screen shows it read-only, as spending the Annual balance.
+        $this->asHr()->get('/app/leave-setup')->assertOk()
+            ->assertSee('\u0022kind\u0022:\u0022deducts\u0022,\u0022src\u0022:'.$this->annual->id.',\u0022srcN\u0022:\u0022Annual\u0022', false)
+            ->assertSee("'Uses the ' + t.srcN + ' balance, nothing of its own'", false);
     }
 
     public function test_unpaid_leave_carries_no_quota_and_gets_no_opening_balance(): void
@@ -92,7 +94,7 @@ class LeaveSetupTest extends TestCase
         // Unpaid is not an entitlement — it is salary not paid for a day not worked, so
         // there is no running total to open and everyone can take it.
         $this->assertDatabaseMissing('leave_balances', ['leave_type_id' => $unpaid->id]);
-        $this->asHr()->get('/app/leave-setup')->assertOk()->assertSee('no quota · days used');
+        $this->asHr()->get('/app/leave-setup')->assertOk()->assertSee('No quota: days taken without pay in');
 
         // Nor can an entitlement be typed back onto the type itself.
         $this->asHr()->post("/app/leave-setup/types/{$unpaid->id}", [
@@ -123,9 +125,10 @@ class LeaveSetupTest extends TestCase
         $response = $this->asHr()->get('/app/leave-setup');
 
         $response->assertOk();
-        $response->assertSee('name="applies['.$this->staff->id.']['.$this->annual->id.']"', false);
-        // The hidden 0 must ride in front of the box, or an unticked cell posts nothing.
-        $response->assertSee('type="hidden" name="applies['.$this->staff->id.']['.$this->annual->id.']" value="0"', false);
+        // Every person × type cell is on the page (not offered yet: on false) ...
+        $response->assertSee('\u0022'.$this->staff->id.'_'.$this->annual->id.'\u0022:{\u0022on\u0022:false', false);
+        // ... and Save posts applies[person][type] as 0 or 1 once the tick changed.
+        $response->assertSee("if (this.changed(k, 'on')) add('applies[' + e + '][' + t + ']', c.on ? 1 : 0);", false);
     }
 
     public function test_unticking_a_type_stops_it_for_the_person(): void
@@ -198,7 +201,7 @@ class LeaveSetupTest extends TestCase
         $this->assertDatabaseMissing('leave_balances', ['leave_type_id' => $replacement->id]);
 
         $html = $this->asHr()->get('/app/leave-setup')->assertOk()->getContent();
-        $this->assertStringContainsString('granted, see Replacement', $html);
+        $this->assertStringContainsString('Given on the Replacement tab, one grant at a time', $html);
         $this->assertStringNotContainsString('balances['.$this->staff->id.']['.$replacement->id.']', $html);
     }
 
@@ -230,7 +233,7 @@ class LeaveSetupTest extends TestCase
         // lower-cased, one entry per row.
         $this->assertStringContainsString('wory worker', $html);
         // The row shows the name people actually say, with the legal name alongside it.
-        $this->assertStringContainsString('>Wory</div>', $html);
+        $this->assertStringContainsString('\u0022n\u0022:\u0022Wory\u0022,\u0022sub\u0022:\u0022Worker\u0022', $html);
     }
 
     public function test_employee_cannot_see_the_leave_setup_screen(): void
@@ -355,8 +358,8 @@ class LeaveSetupTest extends TestCase
         LeaveBalance::create(['employee_id' => $this->staff->id, 'leave_type_id' => $this->annual->id, 'balance' => 9, 'entitlement' => 14]);
 
         $html = $this->asHr()->get('/app/leave-setup')->assertOk()->getContent();
-        // The total input posts only once edited, so an untouched cell sends nothing.
-        $this->assertStringContainsString('name="entitlements['.$this->staff->id.']['.$this->annual->id.']" value="" disabled', $html);
+        // No named input is rendered: an untouched page posts nothing but the token.
+        $this->assertStringNotContainsString('name="entitlements[', $html);
         $this->assertStringContainsString('\u0022ent\u0022:14', $html);
 
         $this->asHr()->get('/app/profile?emp='.$this->staff->id)->assertOk()
