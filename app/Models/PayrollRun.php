@@ -36,6 +36,7 @@ class PayrollRun extends Model
         'notes',
         'payment_date',
         'pull_options',
+        'pull_remarks',
         'excluded_employee_ids',
         'remarks',
         'mid_month_basis',
@@ -62,6 +63,7 @@ class PayrollRun extends Model
             'paid_at' => 'datetime',
             'payment_date' => 'date',
             'pull_options' => 'array',
+            'pull_remarks' => 'array',
             'excluded_employee_ids' => 'array',
             'mid_month_value' => 'integer',
         ];

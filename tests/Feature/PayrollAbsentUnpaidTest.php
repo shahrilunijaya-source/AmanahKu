@@ -937,12 +937,12 @@ class PayrollAbsentUnpaidTest extends TestCase
         $this->assertEqualsWithDelta(3.0, $slip->pulled_unpaid_days, 0.001);
     }
 
-    public function test_the_wizard_offers_the_absent_tick_unticked_and_keeps_the_others_greyed(): void
+    public function test_the_wizard_offers_the_absent_tick_unticked_and_drops_the_dead_options(): void
     {
         $this->actingHr();
         $html = $this->get(route('app.screen', ['screen' => 'payroll-process']))->assertOk()->getContent();
 
-        $this->assertMatchesRegularExpression('/<input type="checkbox" name="pull_absent" value="1"\s+x-model="pullAbsent"/', $html);
+        $this->assertStringContainsString('<input type="checkbox" name="pull_absent" value="1" x-model="pulls.absent"', $html);
         $this->assertStringContainsString('Hanya hari Tanpa gaji dipotong daripada gaji.', $html);
         // "Select all for everyone" skips people with no clock in all month, and says so.
         $this->assertStringContainsString('absentEveryone() { return this.absentPeople().filter(p => ! p.no_clock); }', $html);
@@ -951,8 +951,9 @@ class PayrollAbsentUnpaidTest extends TestCase
         // "x / y hari" counts only the days that can be ticked (not those waiting for a leave decision).
         $this->assertStringContainsString('absentTickable(p) { return p.days.filter(d => ! d.pending); }', $html);
         $this->assertStringContainsString("absentCount(p) + ' / ' + absentTickable(p).length", $html);
-        foreach (['Pull Attendance Data', 'Pull None-Shift As Unpaid', 'Overwrite Pulled Transactions'] as $greyed) {
-            $this->assertMatchesRegularExpression('/title="Not available yet \/ Belum tersedia"\s*>\s*<input type="checkbox" disabled[^>]*>\s*<span x-text="t\(\''.preg_quote($greyed, '/').'/', $html);
-        }
+        // Pull Attendance Data now works (a master over overtime, unpaid and absent); the dead options are gone.
+        $this->assertStringContainsString('setAttendance($event.target.checked)', $html);
+        $this->assertStringNotContainsString('Pull None-Shift As Unpaid', $html);
+        $this->assertStringNotContainsString('Overwrite Pulled Transactions', $html);
     }
 }
