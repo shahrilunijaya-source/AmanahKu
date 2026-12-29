@@ -137,13 +137,13 @@
 <form method="post" action="{{ route('leave.setup.save') }}" class="lbv" :data-step="step"
       @submit="if (invalid) { $event.preventDefault(); return; } post($el)"
       @resize.window.debounce.150ms="fit()"
-      x-init="$nextTick(() => fit()); $watch('view', () => $nextTick(() => fit())); $watch('dirtyCount', (n, was) => { if ((n > 0) !== (was > 0)) $nextTick(() => fit()); }); window.addEventListener('beforeunload', e => { if (dirtyCount > 0 && ! saving) { e.preventDefault(); e.returnValue = ''; } })"
+      x-init="$nextTick(() => fit()); $watch('view', () => $nextTick(() => fit())); $watch('dirtyCount', (n, was) => { if ((n > 0) !== (was > 0)) guideFold(n > 0); }); window.addEventListener('beforeunload', e => { if (dirtyCount > 0 && ! saving) { e.preventDefault(); e.returnValue = ''; } })"
       x-data="{
           staff: @js($staffData), types: @js($typeData), glance: @js($glance),
           cells: @js((object) $cells), orig: @js((object) $cells), granted: @js((object) $granted), unpaid: @js((object) ($unpaidUsed ?? [])),
           view: 'staff', step: 'list', q: '', dept: '', f: 'all', saving: false,
           cur: @js($staffData->first()['id'] ?? null), open: null, showOff: false,
-          tsel: @js($firstEditable['id'] ?? null), sort: 'name', dir: 1, bulk: '',
+          tsel: @js($firstEditable['id'] ?? null), sort: 'name', dir: 1, bulk: '', guideWas: null,
           en() { return this.$store.ui.lang === 'en'; },
           fmt(v) { return v === null || v === '' || isNaN(v) ? '0' : String(Number(Number(v).toFixed(1))); },
           tname(t) { return this.en() ? t.n : t.ms; },
@@ -173,15 +173,15 @@
           get offTypes() { return this.types.filter(t => ! this.offered(t)); },
           choose(id, focusDetail = false) {
               this.cur = id; this.open = null; this.showOff = false; this.step = 'person';
-              this.$nextTick(() => { this.$root.querySelector('.lbv-person[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); if (focusDetail) this.$refs.who?.focus(); });
+              this.$nextTick(() => { this.root()?.querySelector('.lbv-person[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); if (focusDetail) this.$refs?.who?.focus(); });
           },
           step1(d) {
               const l = this.list, i = l.findIndex(s => s.id === this.cur);
               const n = l[i === -1 ? 0 : Math.max(0, Math.min(l.length - 1, i + d))];
-              if (n) { this.choose(n.id); this.$nextTick(() => this.$root.querySelector('.lbv-person[aria-selected=true]')?.focus()); }
+              if (n) { this.choose(n.id); this.$nextTick(() => this.root()?.querySelector('.lbv-person[aria-selected=true]')?.focus()); }
           },
           get pos() { return this.list.findIndex(s => s.id === this.cur); },
-          toggle(t) { this.open = this.open === t.id ? null : t.id; if (this.open) this.$nextTick(() => this.$root.querySelector('[data-edit=\'' + t.id + '\'] input[type=number]')?.focus()); },
+          toggle(t) { this.open = this.open === t.id ? null : t.id; if (this.open) this.$nextTick(() => this.root()?.querySelector('[data-edit=\'' + t.id + '\'] input[type=number]')?.focus()); },
           setOn(k, on) { const c = this.cells[k]; c.on = on; if (on && c.bal === null) c.bal = this.tot(k); },
           num(v) { return v === '' ? null : Number(v); },
           ro(t, id) {
@@ -215,18 +215,34 @@
               });
               if (ok) { keys.forEach(k => this.cells[k].bal = Number(v)); this.bulk = ''; }
           },
-          {{-- Writes exactly the inputs the old grid enabled: one per changed field. --}}
+          {{-- One JSON field with the inputs the old grid enabled (one per changed field): a single
+               field cannot be cut short by PHP's max_input_vars, so any number of changes saves. --}}
           post(form) {
-              const box = this.$refs.posted; box.replaceChildren();
-              const add = (n, v) => box.appendChild(Object.assign(document.createElement('input'), { type: 'hidden', name: n, value: v }));
+              const changes = { applies: {}, balances: {}, entitlements: {} };
+              const put = (bag, e, t, v) => { (changes[bag][e] ??= {})[t] = v; };
               for (const k of Object.keys(this.cells)) {
                   const [e, t] = k.split('_'), c = this.cells[k];
-                  if (this.changed(k, 'on')) add('applies[' + e + '][' + t + ']', c.on ? 1 : 0);
-                  if (this.changed(k, 'bal')) add('balances[' + e + '][' + t + ']', c.bal ?? '');
-                  if (this.changed(k, 'ent')) add('entitlements[' + e + '][' + t + ']', c.ent ?? '');
+                  if (this.changed(k, 'on')) put('applies', e, t, c.on ? 1 : 0);
+                  if (this.changed(k, 'bal')) put('balances', e, t, c.bal ?? '');
+                  if (this.changed(k, 'ent')) put('entitlements', e, t, c.ent ?? '');
               }
+              form.querySelector('input[name=changes]').value = JSON.stringify(changes);
               this.saving = true;
           },
+          {{-- While there are unsaved changes the setup guide (bottom right, when setup is unfinished)
+               folds to its pill, so the room it reserves below the page shrinks and the save bar and
+               panes sit at the bottom instead of mid-screen. Not stored: it comes back afterwards. --}}
+          guideFold(fold) {
+              const dock = document.querySelector('[data-guide-dock]');
+              const g = dock && window.Alpine ? Alpine.$data(dock) : null;
+              if (g && 'collapsed' in g) {
+                  if (fold && this.guideWas === null) { this.guideWas = g.collapsed; g.collapsed = true; }
+                  if (! fold && this.guideWas !== null) { g.collapsed = this.guideWas; this.guideWas = null; }
+              }
+              this.$nextTick(() => { g?.reserve?.(); this.fit(); });
+          },
+          {{-- Focus and scroll helpers run in $nextTick, after a re-render: find the form fresh. --}}
+          root() { return document.querySelector('form.lbv'); },
           discard() { this.cells = JSON.parse(JSON.stringify(this.orig)); },
           {{-- Desktop: the panes fill the window above the save bar, which then never sits over a row. --}}
           fit() {
@@ -240,7 +256,7 @@
           },
       }">
     @csrf
-    <div x-ref="posted" hidden></div>
+    <input type="hidden" name="changes" value="" />
 
     {{-- Toolbar: view, then the filters both views share. --}}
     <div style="display:flex;align-items:center;gap:10px;margin:0 0 12px;flex-wrap:wrap;">

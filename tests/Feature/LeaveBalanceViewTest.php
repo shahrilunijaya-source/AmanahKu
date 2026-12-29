@@ -100,8 +100,10 @@ class LeaveBalanceViewTest extends TestCase
         $this->assertSame(1, substr_count($html, 'cells: JSON.parse('));
         $this->assertStringContainsString("x-show=\"view === 'staff'\"", $html);
         $this->assertStringContainsString("x-show=\"view === 'type'\"", $html);
-        $this->assertStringContainsString("if (this.changed(k, 'bal')) add('balances[' + e + '][' + t + ']', c.bal ?? '');", $html);
-        $this->assertStringContainsString("if (this.changed(k, 'ent')) add('entitlements[' + e + '][' + t + ']', c.ent ?? '');", $html);
+        // Posted as one JSON field (never cut short by max_input_vars), one entry per changed field.
+        $this->assertStringContainsString("if (this.changed(k, 'bal')) put('balances', e, t, c.bal ?? '');", $html);
+        $this->assertStringContainsString("if (this.changed(k, 'ent')) put('entitlements', e, t, c.ent ?? '');", $html);
+        $this->assertStringContainsString('<input type="hidden" name="changes" value="" />', $html);
     }
 
     public function test_the_bulk_action_is_worded_and_only_reaches_the_staff_shown(): void
