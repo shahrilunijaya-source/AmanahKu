@@ -290,7 +290,16 @@
                                     </div>
                                 @endif
                                 @include('partials.leave-timeline', ['r' => $r, 'assignedVerifiers' => $leaveVerifiers])
-                                @if (in_array($r->status, ['submitted', 'verified'], true) || ($r->status === 'approved' && ! $r->paid_at && $r->date_from->isFuture()))
+                                @php
+                                    // A part a finalized payroll run already deducted: the server refuses the
+                                    // cancel, so say why instead of offering the button.
+                                    $paidPart = $r->status === 'approved' && $r->date_from->isFuture() ? $r->paidPart() : null;
+                                    $paidNote = $paidPart?->paidPayslipMessage();
+                                @endphp
+                                @if ($paidNote)
+                                    <div data-paid-note style="margin-top:11px;font-size:var(--t-sm);color:var(--muted);"
+                                         x-text="$store.ui.lang==='en' ? @js($paidNote['en']) : @js($paidNote['ms'])">{{ $paidNote['en'] }}</div>
+                                @elseif (in_array($r->status, ['submitted', 'verified'], true) || ($r->status === 'approved' && $r->date_from->isFuture()))
                                     <form method="post" action="{{ route('leave.cancel', $r) }}" style="margin-top:11px;">
                                         @csrf
                                         <button type="submit" class="uj-btn-ghost" style="height:34px;padding:0 14px;font-size:var(--t-sm);">

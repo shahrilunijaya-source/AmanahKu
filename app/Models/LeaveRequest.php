@@ -97,6 +97,37 @@ class LeaveRequest extends Model
         return $this->wholeRequest()->max(fn (self $r) => $r->date_to) ?? $this->date_to;
     }
 
+    /**
+     * The approved row of this request (itself or a split-off part) that a finalized payroll
+     * run already deducted, if any: such leave cannot be cancelled by the applicant.
+     */
+    public function paidPart(): ?self
+    {
+        return collect([$this, ...$this->parts])->first(fn (self $r) => $r->status === 'approved' && $r->paid_at !== null);
+    }
+
+    /**
+     * Why a request with a part already in a payslip cannot be cancelled, naming the payslip
+     * month (the run that deducted it, else the month it was marked paid). Called on the
+     * paid row itself.
+     *
+     * @return array{en: string, ms: string}
+     */
+    public function paidPayslipMessage(): array
+    {
+        $run = Payslip::with('payrollRun')->where('employee_id', $this->employee_id)->get()
+            ->first(fn (Payslip $p) => in_array($this->id, $p->unpaid_leave_request_ids ?? [], true))?->payrollRun;
+        $month = $run && preg_match('/^\d{4}-\d{2}/', (string) $run->period)
+            ? Carbon::createFromFormat('Y-m-d', substr((string) $run->period, 0, 7).'-01')
+            : $this->paid_at;
+        $months = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+
+        return [
+            'en' => 'Part of this leave is already in the '.$month->format('F Y').' payslip, so it cannot be cancelled here. Ask HR.',
+            'ms' => 'Sebahagian cuti ini sudah masuk slip gaji '.$months[$month->month - 1].' '.$month->year.', jadi ia tidak boleh dibatalkan di sini. Sila hubungi HR.',
+        ];
+    }
+
     /** Days of the whole request, its parts included. */
     public function wholeDays(): float
     {

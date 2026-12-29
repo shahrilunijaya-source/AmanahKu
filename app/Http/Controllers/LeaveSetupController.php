@@ -266,11 +266,14 @@ class LeaveSetupController extends Controller
             AuditLog::record('Marked leave type not applicable', $what);
         }
 
-        $response = back()->with('ok', "Leave balances saved ({$updated} updated"
-            .($removed !== [] ? ', '.count($removed).' removed' : '').').');
+        $ms = app()->isLocale('ms');
+        $response = back()->with('ok', $ms
+            ? "Baki cuti disimpan ({$updated} dikemas kini".($removed !== [] ? ', '.count($removed).' dibuang' : '').').'
+            : "Leave balances saved ({$updated} updated".($removed !== [] ? ', '.count($removed).' removed' : '').').');
 
-        return $kept === [] ? $response : $response->withErrors(['applies' => 'Not unticked, because leave is booked against it: '
-            .implode('; ', $kept).'. Cancel or reject that leave first.']);
+        return $kept === [] ? $response : $response->withErrors(['applies' => $ms
+            ? 'Tidak dinyahtanda kerana ada cuti yang ditempah padanya: '.implode('; ', $kept).'. Batalkan atau tolak cuti itu dahulu.'
+            : 'Not unticked, because leave is booked against it: '.implode('; ', $kept).'. Cancel or reject that leave first.']);
     }
 
     /** Pending or approved leave that spends $type's balance on a day in $year. */
@@ -292,7 +295,7 @@ class LeaveSetupController extends Controller
         $type = LeaveType::create($this->validateType($request) + ['tenant_id' => app(CurrentTenant::class)->id()]);
         AuditLog::record('Added leave type', $type->name.' · '.$this->ruleLabel($type));
 
-        return back()->with('ok', $type->name.' leave type added.');
+        return back()->with('ok', app()->isLocale('ms') ? 'Jenis cuti '.$type->name.' ditambah.' : $type->name.' leave type added.');
     }
 
     public function updateLeaveType(Request $request, LeaveType $leaveType): RedirectResponse
@@ -331,7 +334,9 @@ class LeaveSetupController extends Controller
                 .' → '.$this->ruleLabel($leaveType).' · '.$rebased.' balance(s) moved');
         }
 
-        return back()->with('ok', $leaveType->name.' updated'.($rebased > 0 ? ' ('.$rebased.' balances follow the new rule)' : '').'.');
+        return back()->with('ok', app()->isLocale('ms')
+            ? $leaveType->name.' dikemas kini'.($rebased > 0 ? ' ('.$rebased.' baki ikut peraturan baharu)' : '').'.'
+            : $leaveType->name.' updated'.($rebased > 0 ? ' ('.$rebased.' balances follow the new rule)' : '').'.');
     }
 
     /**
@@ -450,7 +455,9 @@ class LeaveSetupController extends Controller
         $inUse = LeaveRequest::where('leave_type_id', $leaveType->id)->exists()
             || LeaveBalance::where('leave_type_id', $leaveType->id)->exists();
         if ($inUse) {
-            return back()->with('error', $leaveType->name.' is in use (has balances or requests) — cannot delete.');
+            return back()->with('error', app()->isLocale('ms')
+                ? $leaveType->name.' sedang digunakan (ada baki atau permohonan) — tidak boleh dipadam.'
+                : $leaveType->name.' is in use (has balances or requests) — cannot delete.');
         }
 
         // Clear any "deducts from" references pointing at it first (e.g. Emergency → Annual).
@@ -460,7 +467,7 @@ class LeaveSetupController extends Controller
         $leaveType->delete();
         AuditLog::record('Removed leave type', $name);
 
-        return back()->with('ok', $name.' removed.');
+        return back()->with('ok', $name.(app()->isLocale('ms') ? ' dibuang.' : ' removed.'));
     }
 
     /**
@@ -529,7 +536,9 @@ class LeaveSetupController extends Controller
         AuditLog::record('Loaded standard leave types', $added.' added');
 
         return back()->with($added > 0 ? 'ok' : 'error',
-            $added > 0 ? "$added standard leave types added." : 'Standard leave types already exist.');
+            app()->isLocale('ms')
+                ? ($added > 0 ? "$added jenis cuti standard ditambah." : 'Jenis cuti standard sudah ada.')
+                : ($added > 0 ? "$added standard leave types added." : 'Standard leave types already exist.'));
     }
 
     private function assertTenant(LeaveType $type): void
@@ -564,7 +573,7 @@ class LeaveSetupController extends Controller
 
         AuditLog::record('Added public holiday', $holiday->name.' '.$holiday->date->toDateString().' · '.$reconciled.' timesheet weeks reconciled');
 
-        return back()->with('ok', $holiday->name.' added.');
+        return back()->with('ok', $holiday->name.(app()->isLocale('ms') ? ' ditambah.' : ' added.'));
     }
 
     /**
@@ -588,7 +597,7 @@ class LeaveSetupController extends Controller
 
         AuditLog::record('Updated holiday greeting', $holiday->name.' '.$holiday->date->toDateString());
 
-        return back()->with('ok', $holiday->name.' greeting saved.');
+        return back()->with('ok', app()->isLocale('ms') ? 'Ucapan '.$holiday->name.' disimpan.' : $holiday->name.' greeting saved.');
     }
 
     public function deleteHoliday(Request $request, PublicHoliday $holiday): RedirectResponse
@@ -607,7 +616,7 @@ class LeaveSetupController extends Controller
 
         AuditLog::record('Removed public holiday', $name.' · '.$reconciled.' timesheet weeks reconciled');
 
-        return back()->with('ok', $name.' removed.');
+        return back()->with('ok', $name.(app()->isLocale('ms') ? ' dibuang.' : ' removed.'));
     }
 
     /**
@@ -667,7 +676,9 @@ class LeaveSetupController extends Controller
         AuditLog::record('Loaded standard public holidays', $added.' added');
 
         return back()->with($added > 0 ? 'ok' : 'error',
-            $added > 0 ? "$added public holidays added (verify the lunar-calendar dates)." : 'Those public holidays already exist.');
+            app()->isLocale('ms')
+                ? ($added > 0 ? "$added cuti umum ditambah (semak tarikh ikut kalendar bulan)." : 'Cuti umum itu sudah ada.')
+                : ($added > 0 ? "$added public holidays added (verify the lunar-calendar dates)." : 'Those public holidays already exist.'));
     }
 
     /**

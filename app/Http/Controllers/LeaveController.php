@@ -12,7 +12,6 @@ use App\Models\LeaveBalance;
 use App\Models\LeaveGrant;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
-use App\Models\Payslip;
 use App\Services\LeaveLedger;
 use App\Support\AttachmentName;
 use App\Timesheet\WeekReconciler;
@@ -38,6 +37,7 @@ class LeaveController extends Controller
         $employee = $this->requesterFor($request);
         abort_unless($employee !== null, 403, 'No employee profile in this workspace.');
         $filedById = $this->filedByIdFor($request, $employee);
+        $ms = app()->isLocale('ms');
 
         $data = $request->validate([
             'leave_type_id' => ['required', 'integer'],
@@ -48,7 +48,7 @@ class LeaveController extends Controller
             // an empty one sent the request back down the line as a question anyway.
             'reason' => ['required', 'string', 'min:3', 'max:500'],
         ], [
-            'reason.required' => 'Say why you need this leave — your manager reads it.',
+            'reason.required' => $ms ? 'Nyatakan sebab anda perlukan cuti ini — pengurus anda akan membacanya.' : 'Say why you need this leave — your manager reads it.',
         ]);
 
         // A half day only makes sense on a single full working day: you cannot take "the
@@ -58,12 +58,12 @@ class LeaveController extends Controller
         $isHalfDay = ($data['half_day_period'] ?? null) !== null;
         if ($isHalfDay && ! Carbon::parse($data['date_from'])->isSameDay(Carbon::parse($data['date_to']))) {
             return back()->withInput()->withErrors([
-                'half_day_period' => 'Half day leave must start and end on the same day.',
+                'half_day_period' => $ms ? 'Cuti separuh hari mesti bermula dan berakhir pada hari yang sama.' : 'Half day leave must start and end on the same day.',
             ]);
         }
         if ($isHalfDay && LeaveRequest::countDays(Carbon::parse($data['date_from']), Carbon::parse($data['date_from'])) !== 1.0) {
             return back()->withInput()->withErrors([
-                'half_day_period' => 'Half day leave is only for a full working day, not a weekend or public holiday.',
+                'half_day_period' => $ms ? 'Cuti separuh hari hanya untuk hari bekerja penuh, bukan hujung minggu atau cuti umum.' : 'Half day leave is only for a full working day, not a weekend or public holiday.',
             ]);
         }
 
@@ -90,7 +90,7 @@ class LeaveController extends Controller
                 || $quotaType->accrues() || LeaveBalance::where('employee_id', $employee->id)->where('leave_type_id', $quotaType->id)->exists())
             && ! LeaveLedger::isEligible($employee, $quotaType)) {
             return back()->withInput()->withErrors([
-                'leave_type_id' => $type->name.' leave does not apply to you. Ask HR if you think it should.',
+                'leave_type_id' => $ms ? LeaveType::malayName($type->name).' tidak terpakai untuk anda. Sila hubungi HR jika anda rasa ia sepatutnya terpakai.' : $type->name.' leave does not apply to you. Ask HR if you think it should.',
             ]);
         }
 
@@ -100,7 +100,10 @@ class LeaveController extends Controller
             $earliest = Carbon::today()->addDays($type->min_notice_days);
             if (Carbon::parse($data['date_from'])->lt($earliest)) {
                 return back()->withInput()->withErrors([
-                    'date_from' => $type->name.' leave must be applied for at least '.$type->min_notice_days
+                    'date_from' => $ms
+                        ? LeaveType::malayName($type->name).' mesti dimohon sekurang-kurangnya '.$type->min_notice_days.' hari lebih awal (mulai '
+                            .LeaveLedger::rangeText($earliest, $earliest, 'ms').'). Untuk ketiadaan yang tidak dirancang, guna cuti kecemasan.'
+                        : $type->name.' leave must be applied for at least '.$type->min_notice_days
                         .' day'.($type->min_notice_days > 1 ? 's' : '').' in advance (from '.$earliest->format('j M').'). '
                         .'For an unplanned absence, use Emergency leave.',
                 ]);
@@ -113,7 +116,7 @@ class LeaveController extends Controller
         $request->validate([
             'attachment' => [$type->requires_attachment ? 'required' : 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:8192'],
         ], [
-            'attachment.required' => $type->name.' leave needs a supporting document (e.g. medical certificate).',
+            'attachment.required' => $ms ? LeaveType::malayName($type->name).' memerlukan dokumen sokongan (cth. sijil cuti sakit).' : $type->name.' leave needs a supporting document (e.g. medical certificate).',
         ]);
 
         // A half day counts as 0.5; otherwise the inclusive whole-day span, with Unijaya's
@@ -187,8 +190,11 @@ class LeaveController extends Controller
                 $left = $granted - $awaiting;
 
                 if ($days > $left) {
-                    return ['leave_type_id', 'You have '.$num($left).' day'.($left == 1 ? '' : 's').' of '.$type->name.' quota left'
-                        .($awaiting > 0 ? ' (days awaiting a decision are already counted)' : '').'. Ask HR to grant more.'];
+                    return ['leave_type_id', app()->isLocale('ms')
+                        ? 'Baki '.mb_strtolower(LeaveType::malayName($type->name)).' anda tinggal '.$num($left).' hari'
+                            .($awaiting > 0 ? ' (hari yang menunggu keputusan sudah dikira)' : '').'. Minta HR beri lagi.'
+                        : 'You have '.$num($left).' day'.($left == 1 ? '' : 's').' of '.$type->name.' quota left'
+                            .($awaiting > 0 ? ' (days awaiting a decision are already counted)' : '').'. Ask HR to grant more.'];
                 }
 
                 $leave->save();
@@ -215,9 +221,13 @@ class LeaveController extends Controller
             $summary = LeaveLedger::summary($plan['segments']);
 
             if ($plan['hasQuota'] && ! $type->is_unplanned && $summary['unpaid'] > 0) {
-                return ['date_from', 'That is more '.$type->name.' leave than you have left for '
-                    .collect($this->shortYears($plan['segments']))->map(fn (float $d, int $y) => $y.' ('.$num($d).' day'.($d == 1 ? '' : 's').' over)')->implode(' and ')
-                    .'. Days awaiting a decision are counted. Shorten the dates, or apply for Unpaid leave instead.'];
+                return ['date_from', app()->isLocale('ms')
+                    ? 'Ini melebihi baki '.mb_strtolower(LeaveType::malayName($type->name)).' anda untuk '
+                        .collect($this->shortYears($plan['segments']))->map(fn (float $d, int $y) => $y.' (lebih '.$num($d).' hari)')->implode(' dan ')
+                        .'. Hari yang menunggu keputusan sudah dikira. Pendekkan tarikh, atau mohon cuti tanpa gaji.'
+                    : 'That is more '.$type->name.' leave than you have left for '
+                        .collect($this->shortYears($plan['segments']))->map(fn (float $d, int $y) => $y.' ('.$num($d).' day'.($d == 1 ? '' : 's').' over)')->implode(' and ')
+                        .'. Days awaiting a decision are counted. Shorten the dates, or apply for Unpaid leave instead.'];
             }
 
             $leave->save();
@@ -258,9 +268,14 @@ class LeaveController extends Controller
             );
         }
 
+        $unpaid = $summary['unpaid'] ?? 0;
+        if ($ms) {
+            return back()->with('ok', 'Permohonan cuti dihantar'.($filedById ? ' untuk '.$employee->name : '').' ('.$days.' hari'
+                .($unpaid > 0 ? ', '.$unpaid.' daripadanya tanpa gaji melainkan ada baki lagi semasa diluluskan' : '').').');
+        }
         $for = $filedById ? ' for '.$employee->name : '';
-        $unpaidNote = ($summary['unpaid'] ?? 0) > 0
-            ? ', '.$summary['unpaid'].' of them unpaid unless more balance is free when it is approved'
+        $unpaidNote = $unpaid > 0
+            ? ', '.$unpaid.' of them unpaid unless more balance is free when it is approved'
             : '';
 
         return back()->with('ok', "Leave application submitted{$for} ({$days} day".($days == 1 ? '' : 's').$unpaidNote.').');
@@ -371,8 +386,10 @@ class LeaveController extends Controller
             route('app.screen', 'leave'),
         );
 
-        return back()->with('ok', $num($days).' day'.(abs($days) == 1 ? '' : 's').' of '.$type->name
-            .' quota granted to '.$employee->name.' ('.$num($balanceAfter).' available).');
+        return back()->with('ok', app()->isLocale('ms')
+            ? $num($days).' hari kuota '.mb_strtolower(LeaveType::malayName($type->name)).' diberi kepada '.$employee->name.' ('.$num($balanceAfter).' tersedia).'
+            : $num($days).' day'.(abs($days) == 1 ? '' : 's').' of '.$type->name
+                .' quota granted to '.$employee->name.' ('.$num($balanceAfter).' available).');
     }
 
     /**
@@ -432,10 +449,14 @@ class LeaveController extends Controller
 
         if ($balanceAfter === null) {
             return back()->withErrors([
-                'days' => 'That would leave '.$employee->name.' with less '.$type->name
-                    .' quota than has already been taken. It cannot go below '
-                    .$num($was - (float) ($employee->leaveBalances()
-                        ->where('leave_type_id', $type->id)->value('balance') ?? 0)).' days.',
+                'days' => app()->isLocale('ms')
+                    ? 'Kuota '.mb_strtolower(LeaveType::malayName($type->name)).' '.$employee->name.' akan jadi kurang daripada yang sudah diambil. Ia tidak boleh kurang daripada '
+                        .$num($was - (float) ($employee->leaveBalances()
+                            ->where('leave_type_id', $type->id)->value('balance') ?? 0)).' hari.'
+                    : 'That would leave '.$employee->name.' with less '.$type->name
+                        .' quota than has already been taken. It cannot go below '
+                        .$num($was - (float) ($employee->leaveBalances()
+                            ->where('leave_type_id', $type->id)->value('balance') ?? 0)).' days.',
             ]);
         }
 
@@ -452,8 +473,10 @@ class LeaveController extends Controller
             );
         }
 
-        return back()->with('ok', 'Grant updated: '.$employee->name.' · '.$num($days).' day'
-            .(abs($days) == 1 ? '' : 's').' of '.$type->name.' ('.$num($balanceAfter).' available).');
+        return back()->with('ok', app()->isLocale('ms')
+            ? 'Pemberian dikemas kini: '.$employee->name.' · '.$num($days).' hari '.mb_strtolower(LeaveType::malayName($type->name)).' ('.$num($balanceAfter).' tersedia).'
+            : 'Grant updated: '.$employee->name.' · '.$num($days).' day'
+                .(abs($days) == 1 ? '' : 's').' of '.$type->name.' ('.$num($balanceAfter).' available).');
     }
 
     /** Step 1: the immediate superior verifies, moving the request on to management. */
@@ -466,7 +489,9 @@ class LeaveController extends Controller
 
         $this->applyVerification($leaveRequest, $request->attributes->get('employee')?->id, $note);
 
-        return back()->with('ok', 'Leave verified for '.$leaveRequest->employee->name.'. Sent to management for approval.');
+        return back()->with('ok', app()->isLocale('ms')
+            ? 'Cuti '.$leaveRequest->employee->name.' disahkan. Dihantar kepada pengurusan untuk kelulusan.'
+            : 'Leave verified for '.$leaveRequest->employee->name.'. Sent to management for approval.');
     }
 
     /** Step 2: management gives final approval and the matching balance is decremented. */
@@ -477,7 +502,7 @@ class LeaveController extends Controller
 
         $this->applyApproval($leaveRequest, $request->attributes->get('employee')?->id);
 
-        return back()->with('ok', 'Leave approved for '.$leaveRequest->employee->name.'.');
+        return back()->with('ok', app()->isLocale('ms') ? 'Cuti '.$leaveRequest->employee->name.' diluluskan.' : 'Leave approved for '.$leaveRequest->employee->name.'.');
     }
 
     /**
@@ -488,7 +513,7 @@ class LeaveController extends Controller
     public function bulkVerify(Request $request): RedirectResponse
     {
         $ids = $this->requestedIds($request);
-        abort_if($ids === [], 422, 'Select at least one request.');
+        abort_if($ids === [], 422, app()->isLocale('ms') ? 'Pilih sekurang-kurangnya satu permohonan.' : 'Select at least one request.');
 
         $actorId = $request->attributes->get('employee')?->id;
         $eligible = $this->scopeToVerify(LeaveRequest::with('employee', 'leaveType'), $request)->whereKey($ids)->get();
@@ -497,7 +522,7 @@ class LeaveController extends Controller
             $this->applyVerification($leaveRequest, $actorId);
         }
 
-        return back()->with('ok', $eligible->count().' request(s) verified and sent to management.');
+        return back()->with('ok', app()->isLocale('ms') ? $eligible->count().' permohonan disahkan dan dihantar kepada pengurusan.' : $eligible->count().' request(s) verified and sent to management.');
     }
 
     /**
@@ -508,7 +533,7 @@ class LeaveController extends Controller
     public function bulkApprove(Request $request): RedirectResponse
     {
         $ids = $this->requestedIds($request);
-        abort_if($ids === [], 422, 'Select at least one request.');
+        abort_if($ids === [], 422, app()->isLocale('ms') ? 'Pilih sekurang-kurangnya satu permohonan.' : 'Select at least one request.');
 
         $actorId = $request->attributes->get('employee')?->id;
         $eligible = $this->scopeToApprove(LeaveRequest::with('employee', 'leaveType'), $request)
@@ -525,7 +550,7 @@ class LeaveController extends Controller
             }
         }
 
-        return back()->with('ok', $done.' request(s) approved.');
+        return back()->with('ok', app()->isLocale('ms') ? $done.' permohonan diluluskan.' : $done.' request(s) approved.');
     }
 
     /** Normalise the posted id list to a clean array of ints. */
@@ -806,35 +831,16 @@ class LeaveController extends Controller
         });
 
         if ($cancelled instanceof LeaveRequest) {
-            return redirect()->route('app.screen', ['screen' => 'leave', 'tab' => 'mine'])->with('leaveCancelRefused', $this->paidPartMessage($cancelled));
+            return redirect()->route('app.screen', ['screen' => 'leave', 'tab' => 'mine'])->with('leaveCancelRefused', $cancelled->paidPayslipMessage());
         }
 
-        abort_unless($cancelled, 422, 'Only an application still awaiting approval, or an approved leave that hasn\'t started yet, can be cancelled.');
+        abort_unless($cancelled, 422, app()->isLocale('ms')
+            ? 'Hanya permohonan yang masih menunggu kelulusan, atau cuti diluluskan yang belum bermula, boleh dibatalkan.'
+            : 'Only an application still awaiting approval, or an approved leave that hasn\'t started yet, can be cancelled.');
 
         AuditLog::record('Cancelled leave', $actor->name.' · '.$leaveRequest->days.'d');
 
-        return back()->with('ok', 'Leave application cancelled.');
-    }
-
-    /**
-     * Why a request with a part already in a payslip cannot be cancelled, naming the payslip
-     * month (the run that deducted it, else the month it was marked paid).
-     *
-     * @return array{en: string, ms: string}
-     */
-    private function paidPartMessage(LeaveRequest $paid): array
-    {
-        $run = Payslip::with('payrollRun')->where('employee_id', $paid->employee_id)->get()
-            ->first(fn (Payslip $p) => in_array($paid->id, $p->unpaid_leave_request_ids ?? [], true))?->payrollRun;
-        $month = $run && preg_match('/^\d{4}-\d{2}/', (string) $run->period)
-            ? Carbon::createFromFormat('Y-m-d', substr((string) $run->period, 0, 7).'-01')
-            : $paid->paid_at;
-        $months = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
-
-        return [
-            'en' => 'Part of this leave is already in the '.$month->format('F Y').' payslip, so it cannot be cancelled here. Ask HR.',
-            'ms' => 'Sebahagian cuti ini sudah masuk slip gaji '.$months[$month->month - 1].' '.$month->year.', jadi ia tidak boleh dibatalkan di sini. Sila hubungi HR.',
-        ];
+        return back()->with('ok', app()->isLocale('ms') ? 'Permohonan cuti dibatalkan.' : 'Leave application cancelled.');
     }
 
     public function reject(Request $request, LeaveRequest $leaveRequest): RedirectResponse
@@ -854,7 +860,7 @@ class LeaveController extends Controller
             route('app.screen', 'leave'),
         );
 
-        return back()->with('ok', 'Leave rejected for '.$leaveRequest->employee->name.'.');
+        return back()->with('ok', app()->isLocale('ms') ? 'Cuti '.$leaveRequest->employee->name.' ditolak.' : 'Leave rejected for '.$leaveRequest->employee->name.'.');
     }
 
     /**

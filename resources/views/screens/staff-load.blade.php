@@ -142,7 +142,8 @@
                                 <td><span class="uj-stamp" data-tone="{{ $outcomeStamp[$r['outcome']][0] }}" x-text="$store.ui.lang==='en' ? @js($outcomeStamp[$r['outcome']][1]) : @js($outcomeStamp[$r['outcome']][2])">{{ $outcomeStamp[$r['outcome']][1] }}</span></td>
                                 <td style="color:{{ $r['outcome'] === 'skipped' ? 'var(--error)' : 'var(--muted)' }};">
                                     @forelse ($r['notes'] as $note)
-                                        <div style="{{ str_contains($note, 'not ') && $r['outcome'] !== 'skipped' ? 'color:var(--amber-ink);' : '' }}">{{ $note }}</div>
+                                        <div style="{{ str_contains($note, 'not ') && $r['outcome'] !== 'skipped' ? 'color:var(--amber-ink);' : '' }}"
+                                             x-text="$store.ui.lang==='en' ? @js($note) : @js(\App\Support\StaffImportText::ms($note))">{{ $note }}</div>
                                     @empty
                                         —
                                     @endforelse

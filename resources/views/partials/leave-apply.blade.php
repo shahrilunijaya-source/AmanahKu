@@ -97,9 +97,10 @@
         ->get(['date', 'name'])->mapWithKeys(fn ($h) => [$h->date->toDateString() => $h->name])->all();
 
     // The four types an employee actually reaches for. The other six are a click away
-    // rather than in a ten-row dropdown that buries the common case.
+    // rather than in a ten-row dropdown that buries the common case. Matched without a
+    // trailing "leave": a company that calls it "Annual Leave" must still see it up front.
     $primarySlugs = ['annual', 'medical', 'emergency', 'replacement'];
-    $primary = $leaveTypes->filter(fn ($t) => in_array(strtolower($t->name), $primarySlugs, true));
+    $primary = $leaveTypes->filter(fn ($t) => in_array(strtolower(\App\Models\LeaveType::bareName($t->name)), $primarySlugs, true));
     $primary = $primary->isEmpty() ? $leaveTypes->take(4) : $primary;
     $rest = $leaveTypes->reject(fn ($t) => $primary->contains('id', $t->id));
 
