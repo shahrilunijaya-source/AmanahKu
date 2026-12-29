@@ -471,6 +471,36 @@ class LeaveLedger
     }
 
     /**
+     * Approved Unpaid leave days per person that fall in $year, for every id given (0 when
+     * none). Counts the Unpaid rows an approval split off when a balance ran short, since
+     * each is a request of its own. A request inside the year counts its stored days, as
+     * charged; one across 31 December is split by daysByYear(). One query for everyone.
+     *
+     * @param  list<int>  $employeeIds
+     * @return array<int, float>
+     */
+    public static function unpaidDaysUsed(array $employeeIds, int $year): array
+    {
+        $used = array_fill_keys($employeeIds, 0.0);
+        if ($employeeIds === []) {
+            return $used;
+        }
+
+        LeaveRequest::with('leaveType')->whereIn('employee_id', $employeeIds)->where('status', 'approved')
+            ->whereHas('leaveType', fn ($q) => $q->where('is_unpaid', true))
+            ->whereDate('date_from', '<=', "{$year}-12-31")->whereDate('date_to', '>=', "{$year}-01-01")
+            ->get()
+            ->each(function (LeaveRequest $r) use (&$used, $year): void {
+                $days = $r->date_from->year === $year && $r->date_to->year === $year
+                    ? (float) $r->days
+                    : (self::daysByYear($r)[$year] ?? 0.0);
+                $used[$r->employee_id] = ($used[$r->employee_id] ?? 0.0) + $days;
+            });
+
+        return $used;
+    }
+
+    /**
      * Days of pending requests that spend $balanceType's year $year, the request $exceptId
      * left out.
      */
