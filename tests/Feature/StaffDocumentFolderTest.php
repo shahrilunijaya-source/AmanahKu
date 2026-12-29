@@ -285,9 +285,11 @@ class StaffDocumentFolderTest extends TestCase
         $this->assertStringStartsWith('Nurul Demo · file #'.$doc->id, $rows->first()->target);
         $this->assertSame(7, substr_count($targets, 'Nurul Demo · file #'));
 
+        // Audit Logs are HR and management only now (AuditLogRolesTest), so HR is the reader.
+        $this->as($hr)->get('/app/audit')->assertOk()->assertDontSee('Laporan disiplin')->assertDontSee('Lesen memandu')->assertDontSee('Sijil peribadi');
         $manager = $this->emp('Faizal Manager', 'manager');
         $this->staff->update(['reports_to_id' => $manager->id]);
-        $this->as($manager)->get('/app/audit')->assertOk()->assertDontSee('Laporan disiplin')->assertDontSee('Lesen memandu')->assertDontSee('Sijil peribadi');
+        $this->as($manager)->get('/app/audit')->assertForbidden();
     }
 
     /** @return array<string, array{string}> */

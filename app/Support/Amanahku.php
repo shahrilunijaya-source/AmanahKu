@@ -201,7 +201,8 @@ class Amanahku
                 // Same gate as its siblings since CR-02; the RM cost inside is hidden from
                 // managers by TimesheetController::MONEY_ROLES, not by the nav.
                 ['id' => 'timesheet-reports', 'label' => 'Timesheet Reports', 'label_ms' => 'Laporan Lembaran Masa', 'icon' => 'M12 22a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 10v4l2 2M10 2h4M12 2v4'],
-                ['id' => 'audit', 'label' => 'Audit Logs', 'label_ms' => 'Log Audit', 'icon' => 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'],
+                // HR and management only (director counts as management): rows carry pay figures.
+                ['id' => 'audit', 'label' => 'Audit Logs', 'label_ms' => 'Log Audit', 'icon' => 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', 'roles' => ['management', 'hr']],
                 // Read-only view of everyone's profile-test answers. Rows are scoped in
                 // ProfileTestController::resultsData — a manager sees only their own staff.
                 ['id' => 'profile-test-results', 'label' => 'Profile Test Results', 'label_ms' => 'Keputusan Ujian Profil', 'icon' => 'M12 15a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM8.21 13.89L7 23l5-3 5 3-1.21-9.12'],

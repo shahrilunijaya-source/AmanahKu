@@ -170,12 +170,18 @@ class AppController extends Controller
         // a line manager sees their people's time, never their money.
         // Reports & Audit oversight surface + company-wide "see all" views (reachable
         // from the quick-action dock) open to management, HR, and immediate superiors —
-        // anyone who oversees other staff. 'audit' moved here from admin-only so the
-        // manager role can reach the Audit Logs alongside the two reports. 'reports' is
+        // anyone who oversees other staff. 'audit' left this list (29 Dec): its rows carry
+        // pay figures, so it has its own HR/management gate just below. 'reports' is
         // the company-wide analytics hub (headcount, department capacity, workload
         // split) — same oversight class as its siblings, just missing from this list.
-        if (in_array($screen, ['oversight', 'attendance-report', 'timesheet-reports', 'leave-report', 'audit', 'team-board', 'profile-test-results', 'reports'], true)) {
+        if (in_array($screen, ['oversight', 'attendance-report', 'timesheet-reports', 'leave-report', 'team-board', 'profile-test-results', 'reports'], true)) {
             abort_unless(Permissions::canSeeAll($employee, $role), 403);
+        }
+        // Audit Logs carry pay figures (salary changes, allowances, back pay) of named
+        // people, so the screen has the same audience as its CSV export: HR and management,
+        // director included through hasTenantRole (Adri, 29 Dec). Not managers.
+        if ($screen === 'audit') {
+            $this->authorizeTenantRole($request, ['management', 'hr']);
         }
         // Probation tracking also covers managers (their own new hires).
         if ($screen === 'probation') {
