@@ -51,32 +51,42 @@
     <div class="uj-card-head"><h3 class="uj-card-title" x-text="$store.ui.lang==='en' ? 'Workspace members' : 'Ahli workspace'">Workspace members</h3><span style="font-size:12.5px;color:var(--muted);">{{ $members->count() }} <span x-text="$store.ui.lang==='en' ? 'members' : 'ahli'">members</span></span></div>
     <div style="display:grid;grid-template-columns:1.6fr 1.6fr 1.1fr 1.3fr 0.8fr;gap:8px;padding:12px 20px;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;border-bottom:1px solid var(--hairline-soft);"><span x-text="$store.ui.lang==='en' ? 'Member' : 'Ahli'">Member</span><span x-text="$store.ui.lang==='en' ? 'Email' : 'Emel'">Email</span><span x-text="$store.ui.lang==='en' ? 'Role' : 'Peranan'">Role</span><span x-text="$store.ui.lang==='en' ? 'Data scope' : 'Skop data'">Data scope</span><span></span></div>
     @foreach ($members as $m)
-        @php $rolePerms = \App\Support\Permissions::forRole($m->pivot->role); $ov = $permOverrides[$m->id] ?? collect(); @endphp
+        @php
+            $rolePerms = \App\Support\Permissions::forRole($m->pivot->role); $ov = $permOverrides[$m->id] ?? collect();
+            // A pay role (HR, director) is given, taken and administered only by the pay roles.
+            $mayPay = $canSeePay ?? false;
+            $locked = ! $mayPay && \App\Support\Permissions::canSeePay($m->pivot->role);
+        @endphp
         <div x-data="{ open:false }" style="border-bottom:1px solid var(--hairline-soft);">
             <div style="display:grid;grid-template-columns:1.6fr 1.6fr 1.1fr 1.3fr 0.8fr;gap:8px;padding:12px 20px;align-items:center;">
                 <span style="font-size:13.5px;color:var(--ink);font-weight:500;">{{ $m->displayName }}</span>
                 <span style="font-size:13px;color:var(--muted);">{{ $m->email }}</span>
                 <form method="post" action="{{ route('admin.roles.update', $m) }}" style="display:flex;align-items:center;gap:8px;">
                     @csrf
-                    <select name="role" @change="save($event.target.form)" style="height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:7px;font-size:13px;background:#fff;color:var(--ink);">
+                    <select name="role" @change="save($event.target.form)" @disabled($locked) style="height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:7px;font-size:13px;background:#fff;color:var(--ink);">
                         @foreach (['employee' => 'Employee', 'manager' => 'Manager', 'management' => 'Management', 'director' => 'Director', 'hr' => 'HR'] as $v => $l)
-                            <option value="{{ $v }}" @selected($m->pivot->role === $v)>{{ $l }}</option>
+                            <option value="{{ $v }}" @selected($m->pivot->role === $v) @disabled(! $mayPay && \App\Support\Permissions::canSeePay($v) && $m->pivot->role !== $v)>{{ $l }}</option>
                         @endforeach
                     </select>
                 </form>
                 <form method="post" action="{{ route('admin.scope.update', $m) }}" style="display:flex;align-items:center;gap:8px;">
                     @csrf
-                    <select name="data_scope" @change="save($event.target.form)" style="height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:7px;font-size:13px;background:#fff;color:var(--ink);">
+                    <select name="data_scope" @change="save($event.target.form)" @disabled($locked) style="height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:7px;font-size:13px;background:#fff;color:var(--ink);">
                         @foreach (\App\Support\Permissions::SCOPE_LABELS as $v => $l)
                             <option value="{{ $v }}" @selected(($m->pivot->data_scope ?? 'company') === $v)>{{ $l }}</option>
                         @endforeach
                     </select>
                 </form>
-                <button type="button" @click="open=!open" class="uj-btn-ghost" style="height:32px;padding:0 10px;font-size:12px;justify-self:start;">
+                <button type="button" @click="open=!open" @disabled($locked) class="uj-btn-ghost" style="height:32px;padding:0 10px;font-size:12px;justify-self:start;">
                     <span x-text="open ? ($store.ui.lang==='en'?'Close':'Tutup') : ($store.ui.lang==='en'?'Permissions':'Kebenaran')">Permissions</span>
                 </button>
             </div>
 
+            @if ($locked)
+                <div data-pay-role-locked style="padding:0 20px 12px;font-size:12px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'Only HR or a director can change this member: their role gives access to everyone\'s pay.' : 'Hanya HR atau pengarah boleh mengubah ahli ini: peranan mereka memberi akses kepada gaji semua orang.'">Only HR or a director can change this member: their role gives access to everyone's pay.</div>
+            @elseif (! $mayPay)
+                <div style="padding:0 20px 10px;font-size:11.5px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'HR and Director can only be given by HR or a director.' : 'HR dan Pengarah hanya boleh diberi oleh HR atau pengarah.'">HR and Director can only be given by HR or a director.</div>
+            @endif
             {{-- Per-user permission overrides. Default 'inherit' follows the role; grant/deny override it. --}}
             <div x-show="open" x-cloak style="padding:0 20px 18px;">
                 <form method="post" action="{{ route('admin.permissions.update', $m) }}" @submit.prevent="save($event.target)">
