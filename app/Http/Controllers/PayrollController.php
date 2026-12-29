@@ -2560,6 +2560,12 @@ class PayrollController extends Controller
 
             if ($wasFinalized) {
                 $this->releaseConsumedRecords($payslips);
+            } else {
+                // The shortfall this draft carried forward goes with it (same remark tag syncCarriedForward() uses), or a redo deducts it again.
+                IndividualTransaction::whereIn('employee_id', $payslips->where('carried_forward_amount', '>', 0)->pluck('employee_id'))
+                    ->forPeriod($this->periodStart($run->period)->addMonth()->format('Y-m'))
+                    ->where('remarks', 'Carried forward from '.$run->label)
+                    ->delete();
             }
 
             foreach ($payslips as $payslip) {
