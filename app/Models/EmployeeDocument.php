@@ -65,6 +65,15 @@ class EmployeeDocument extends Model
         return $this->visibility === self::HR_ONLY;
     }
 
+    /**
+     * Audit target for a file: the person and the file id, never the title. Managers can
+     * read the audit log and a file can turn HR-only later, so a title is never written.
+     */
+    public function auditLabel(): string
+    {
+        return $this->employee->name.' · file #'.$this->id;
+    }
+
     /** The owner put this file in their own folder. */
     public function uploadedByOwner(): bool
     {

@@ -261,24 +261,33 @@ class StaffDocumentFolderTest extends TestCase
         $this->assertSame(1, AuditLog::where('action', 'Downloaded HR-only document')->count());
     }
 
-    public function test_audit_log_never_names_an_hr_only_file(): void
+    /** A title written while a file is visible to staff would stay readable after it turns HR-only, so none is ever written. */
+    public function test_audit_log_names_person_and_file_id_never_the_title(): void
     {
         $hr = $this->emp('Aisyah HR', 'hr');
-        $this->as($hr)->post('/app/documents', ['employee_id' => $this->staff->id, 'files' => [UploadedFile::fake()->create('Laporan disiplin.pdf', 16, 'application/pdf')]]);
+        // Uploaded as staff-visible, then made HR-only, retyped, downloaded and deleted.
+        $this->as($hr)->post('/app/documents', ['employee_id' => $this->staff->id, 'visibility' => ['staff'], 'files' => [UploadedFile::fake()->create('Laporan disiplin.pdf', 16, 'application/pdf')]])->assertRedirect();
         $doc = EmployeeDocument::firstOrFail();
+        $this->assertSame('staff', $doc->visibility);
+        $this->as($hr)->post("/app/documents/{$doc->id}/update", ['visibility' => 'hr', 'doc_type' => 'official'])->assertRedirect();
         $this->as($hr)->get("/app/documents/{$doc->id}/download")->assertOk();
-        $shared = $this->doc($this->staff, 'Kontrak kongsi', $hr);
-        $this->as($hr)->post("/app/documents/{$shared->id}/update", ['visibility' => 'hr']);
-        $this->as($hr)->post("/app/documents/{$doc->id}/delete");
+        $this->as($hr)->post("/app/documents/{$doc->id}/delete")->assertRedirect();
+        // Staff's own upload and a Welcome wizard certificate.
+        $this->as($this->staff)->post('/app/documents', ['employee_id' => $this->staff->id, 'files' => [UploadedFile::fake()->create('Lesen memandu.pdf', 16, 'application/pdf')]])->assertRedirect();
+        $this->as($this->staff)->post('/app/welcome/certificate', ['title' => 'Sijil peribadi', 'file' => UploadedFile::fake()->create('sijil.pdf', 16, 'application/pdf')])->assertRedirect();
 
-        $targets = AuditLog::pluck('target')->implode("\n");
-        $this->assertStringNotContainsString('Laporan disiplin', $targets);
-        $this->assertStringNotContainsString('Kontrak kongsi', $targets);
-        $this->assertStringContainsString('HR-only file #'.$doc->id, $targets);
+        $rows = AuditLog::whereIn('action', ['Uploaded document', 'Changed document visibility', 'Changed document type', 'Downloaded HR-only document', 'Deleted document', 'Uploaded certificate'])->get();
+        $this->assertSame(['Uploaded document', 'Changed document visibility', 'Changed document type', 'Downloaded HR-only document', 'Deleted document', 'Uploaded document', 'Uploaded certificate'], $rows->pluck('action')->all());
+        $targets = $rows->pluck('target')->implode("\n");
+        foreach (['Laporan disiplin', 'Lesen memandu', 'Sijil peribadi'] as $title) {
+            $this->assertStringNotContainsString($title, $targets);
+        }
+        $this->assertStringStartsWith('Nurul Demo · file #'.$doc->id, $rows->first()->target);
+        $this->assertSame(7, substr_count($targets, 'Nurul Demo · file #'));
 
         $manager = $this->emp('Faizal Manager', 'manager');
         $this->staff->update(['reports_to_id' => $manager->id]);
-        $this->as($manager)->get('/app/audit')->assertOk()->assertDontSee('Laporan disiplin')->assertDontSee('Kontrak kongsi');
+        $this->as($manager)->get('/app/audit')->assertOk()->assertDontSee('Laporan disiplin')->assertDontSee('Lesen memandu')->assertDontSee('Sijil peribadi');
     }
 
     /** @return array<string, array{string}> */

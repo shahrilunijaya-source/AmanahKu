@@ -157,7 +157,7 @@ class DocumentController extends Controller
                 'uploaded_by_employee_id' => $employee->id,
             ]);
 
-            AuditLog::record('Uploaded document', $this->auditLabel($document).' · '.$visibility);
+            AuditLog::record('Uploaded document', $document->auditLabel().' · '.$visibility);
         }
 
         if ($request->expectsJson()) {
@@ -183,8 +183,7 @@ class DocumentController extends Controller
             throw ValidationException::withMessages(['visibility' => 'A file the staff member uploaded stays visible to them.']);
         }
 
-        // Name the file by its title only if it is visible to staff both before and after.
-        $label = $this->auditLabel($document, ($data['visibility'] ?? null) === EmployeeDocument::HR_ONLY);
+        $label = $document->auditLabel();
         if (isset($data['visibility']) && $data['visibility'] !== $document->visibility) {
             AuditLog::record('Changed document visibility', $label.' · '.$document->visibility.' → '.$data['visibility']);
             $document->visibility = $data['visibility'];
@@ -206,7 +205,7 @@ class DocumentController extends Controller
         abort_unless(Storage::disk(self::DISK)->exists($document->file_path), 404);
 
         if ($privileged && $document->isHrOnly()) {
-            AuditLog::record('Downloaded HR-only document', $this->auditLabel($document));
+            AuditLog::record('Downloaded HR-only document', $document->auditLabel());
         }
 
         return Storage::disk(self::DISK)->download($document->file_path, $document->original_name);
@@ -220,7 +219,7 @@ class DocumentController extends Controller
         }
 
         Storage::disk(self::DISK)->delete($document->file_path);
-        $label = $this->auditLabel($document);
+        $label = $document->auditLabel();
         $document->delete();
 
         AuditLog::record('Deleted document', $label);
@@ -245,15 +244,6 @@ class DocumentController extends Controller
         abort_if($document->isHrOnly(), 404);
 
         return false;
-    }
-
-    /**
-     * Audit target for a file. Managers can read the audit log, so an HR-only file is
-     * named by its id, never its title.
-     */
-    private function auditLabel(EmployeeDocument $document, bool $hrOnly = false): string
-    {
-        return $document->employee->name.' · '.($hrOnly || $document->isHrOnly() ? 'HR-only file #'.$document->id : $document->title);
     }
 
     private function assertTenant(EmployeeDocument $document): void
