@@ -1724,12 +1724,6 @@ class PayrollController extends Controller
             };
             $pulledOvertimeGroups = $this->overtimeGroups($overtimeRequests);
             $pulledOvertimeHours = round($overtimeRequests->sum(fn (OvertimeRequest $o) => (float) $o->hours), 2);
-            $unpaidLeaveRequests = match (true) {
-                $recheck => LeaveRequest::whereIn('id', $payslip->unpaid_leave_request_ids ?? [])->get(),
-                ! $payslip->payrollRun->pulls('unpaid') => collect(),
-                default => $this->pullableUnpaidLeaveFor($payslip->employee, $payslip->payrollRun->period, $this->usedUnpaidLeaveIds($payslip->id)),
-            };
-            $pulledUnpaidDays = round($unpaidLeaveRequests->sum(fn (LeaveRequest $l) => (float) $l->days), 2);
             // Confirmed days without clock in stay, unless one stopped being a candidate (e.g. leave approved since).
             $absentDates = $payslip->absent_dates ?? [];
             if ($absentDates !== []) {
@@ -1737,8 +1731,18 @@ class PayrollController extends Controller
                 $candidate = app(AbsentDays::class)->candidates(collect([$payslip->employee]), $period, $payslip->payroll_run_id, null,
                     $payslip->payrollRun->isFinal() ? $this->lastWorkingDayFor($payslip->employee, $period)?->toDateString() : null)[$payslip->employee_id] ?? null;
                 [$absentDates, $absentDropped] = AbsentDays::confirm($candidate, $absentDates);
-                $pulledUnpaidDays += count($absentDates);
             }
+            $pullableUnpaid = fn () => $this->pullableUnpaidLeaveFor($payslip->employee, $payslip->payrollRun->period, $this->usedUnpaidLeaveIds($payslip->id));
+            $unpaidLeaveRequests = match (true) {
+                ! $payslip->payrollRun->pulls('unpaid') => $recheck ? LeaveRequest::whereIn('id', $payslip->unpaid_leave_request_ids ?? [])->get() : collect(),
+                // A dropped day that is now approved unpaid leave moves to that leave, as a normal save would pull it;
+                // unrelated leave approved since stays out of a recheck.
+                $recheck => LeaveRequest::whereIn('id', $payslip->unpaid_leave_request_ids ?? [])->get()->merge($pullableUnpaid()->filter(
+                    fn (LeaveRequest $l) => collect($absentDropped)->contains(fn (string $d) => $d >= $l->date_from->toDateString() && $d <= $l->date_to->toDateString())
+                ))->unique('id')->values(),
+                default => $pullableUnpaid(),
+            };
+            $pulledUnpaidDays = round($unpaidLeaveRequests->sum(fn (LeaveRequest $l) => (float) $l->days), 2) + count($absentDates);
 
             $baseInputs = [
                 'basic' => $basicOverridden ? (float) $rawBasic : $payslip->basic,
@@ -1985,7 +1989,7 @@ class PayrollController extends Controller
             AuditLog::record('Recalculated payslips for days no longer without clock in', $run->label.' · '.implode('; ', $done));
         }
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
             ->with('ok', $done === [] ? 'Nothing to recalculate.' : 'Recalculated, these days are no longer cut: '.implode('; ', $done).'. Finalize when ready.');
     }
 
@@ -2186,7 +2190,7 @@ class PayrollController extends Controller
             // A confirmed day without clock in that has since gained leave or a clock in must not be cut.
             // Refuse and change nothing: HR recalculates those payslips first (recheckAbsentDays).
             if (($stale = app(AbsentDays::class)->staleForRun($locked, $this->absentCapFor($locked))) !== []) {
-                throw new HttpResponseException(redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])
+                throw new HttpResponseException(redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
                     ->with('absentStale', [$run->id => $stale])
                     ->withErrors(['absent_stale' => 'Not finalized: '.collect($stale)->map(fn (array $s) => $s['name'].': '.collect($s['dates'])->pluck(0)->implode(', '))->implode('; ').'. Recalculate these payslips first.']));
             }
@@ -2255,13 +2259,13 @@ class PayrollController extends Controller
         // Spec F13: staff see nothing until the run is published. HR may do both at once.
         if ($request->boolean('publish_now')) {
             if (! $this->publish($run)) {
-                return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized. It was already published, so nobody was notified again.');
+                return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payroll finalized. It was already published, so nobody was notified again.');
             }
 
-            return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized, payslips published and employees notified in the app and by email.');
+            return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payroll finalized, payslips published and employees notified in the app and by email.');
         }
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized. Publish it when staff should see their payslips.');
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payroll finalized. Publish it when staff should see their payslips.');
     }
 
     /**
@@ -2460,7 +2464,7 @@ class PayrollController extends Controller
 
         AuditLog::record('UNLOCKED FINALIZED PAYROLL RUN', $run->label.' ('.$run->period.') · '.$data['reason']);
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
             ->with('ok', $run->label.' unlocked. Edit the payslips, then finalize and publish it again.');
     }
 

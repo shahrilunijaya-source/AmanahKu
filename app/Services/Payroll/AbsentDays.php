@@ -9,6 +9,7 @@ use App\Models\LeaveRequest;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Models\PublicHoliday;
+use App\Models\Shift;
 use App\Support\WorkWeek;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -34,7 +35,7 @@ final class AbsentDays
      * @param  Collection<int, Employee>  $employees
      * @param  int|null  $exceptRunId  a run whose own confirmed days do not block (recalculating that run)
      * @param  string|null  $lastWorkingDay  Y-m-d cap for a leaver whose date lives on the offboarding case only
-     * @return array<int, array{days: list<array{date: string, pending: bool}>, no_clock: bool}> keyed by employee id; people without a candidate day are left out
+     * @return array<int, array{days: list<array{date: string, pending: bool}>, no_clock: bool, has_roster: bool}> keyed by employee id; people without a candidate day are left out
      */
     public function candidates(Collection $employees, string $period, ?int $exceptRunId = null, ?CarbonImmutable $today = null, ?string $lastWorkingDay = null): array
     {
@@ -71,6 +72,9 @@ final class AbsentDays
             ->get(['employee_id', 'absent_dates'])
             ->groupBy('employee_id')->map(fn ($slips) => $slips->flatMap(fn (Payslip $p) => $p->absent_dates ?? [])->all());
         $clockedIn = $records->whereNotNull('clock_in')->pluck('employee_id')->unique()->flip();
+        // LedgerBuilder reads the company work week, not roster shifts: flag rostered people so HR checks before ticking.
+        $rostered = Shift::query()->whereIn('employee_id', $ids)->where('status', '!=', 'cancelled')
+            ->where('date', '>=', $from)->where('date', '<', $dayAfterMonth->toDateString())->pluck('employee_id')->unique()->flip();
         $undecided = $leave->whereIn('status', self::UNDECIDED);
         $byId = $employees->keyBy('id');
 
@@ -89,6 +93,7 @@ final class AbsentDays
                     && $date >= $l->date_from->toDateString() && $date <= $l->date_to->toDateString()),
             ];
             $out[$id]['no_clock'] = ! isset($clockedIn[$id]);
+            $out[$id]['has_roster'] = isset($rostered[$id]);
         }
 
         return $out;
@@ -97,7 +102,7 @@ final class AbsentDays
     /**
      * Of the dates HR ticked, the ones that are still cuttable now, and the ones that are not.
      *
-     * @param  array{days: list<array{date: string, pending: bool}>, no_clock: bool}|null  $candidate
+     * @param  array{days: list<array{date: string, pending: bool}>, no_clock: bool, has_roster: bool}|null  $candidate
      * @param  list<string>  $ticked
      * @return array{0: list<string>, 1: list<string>} [cut, refused]
      */

@@ -17,6 +17,7 @@ use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Models\PublicHoliday;
 use App\Models\SalaryStructure;
+use App\Models\Shift;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WorkDayRule;
@@ -647,6 +648,164 @@ class PayrollAbsentUnpaidTest extends TestCase
 
         $this->actingHr()->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-12-10'])->assertSessionHasErrors('absent_stale');
         $this->assertSame('draft', $run->fresh()->status);
+    }
+
+    // ── Fix 2: unpaid leave approved for a confirmed day moves the day to that leave ──
+
+    private function recheck(PayrollRun $run): TestResponse
+    {
+        return $this->actingHr()->post(route('payroll.runs.recheck-absent', $run));
+    }
+
+    /** @return array<string, mixed> */
+    private function money(): array
+    {
+        $slip = $this->slip();
+
+        return ['unpaid_days' => (float) $slip->unpaid_days, 'pulled' => $slip->pulled_unpaid_days, 'deduction' => (float) $slip->unpaid_deduction,
+            'net' => (float) $slip->net_pay, 'absent' => $slip->absent_dates, 'leave' => $slip->unpaid_leave_request_ids];
+    }
+
+    /** A normal open-and-save of the payslip gives the same figures as the recheck did. */
+    private function assertSameAsANormalSave(): void
+    {
+        $after = $this->money();
+        $this->actingHr()->post("/app/payroll/payslips/{$this->slip()->id}", ['unpaid_days' => $this->slip()->unpaid_days_overridden ? $this->slip()->unpaid_days : ''])->assertRedirect();
+        $this->assertSame($after, $this->money());
+    }
+
+    public function test_unpaid_leave_approved_for_one_of_two_confirmed_days_is_pulled_and_the_day_still_cut_through_finalize_unlock_finalize(): void
+    {
+        $run = $this->runWithTwoDays();
+        $leave = $this->leave($this->worker, '2026-12-17', '2026-12-17', unpaid: true);
+
+        $this->finalize($run)->assertSessionHasErrors('absent_stale');
+        $this->recheck($run)->assertSessionHasNoErrors();
+
+        $this->assertSame(['unpaid_days' => 2.0, 'pulled' => 2.0, 'deduction' => 200.0], array_intersect_key($this->money(), array_flip(['unpaid_days', 'pulled', 'deduction'])));
+        $this->assertSame(['2026-12-03'], $this->slip()->absent_dates);
+        $this->assertSame([$leave->id], $this->slip()->unpaid_leave_request_ids);
+        $this->assertSameAsANormalSave();
+
+        $this->finalize($run)->assertSessionHasNoErrors();
+        $this->assertNotNull($leave->fresh()->paid_at);
+        $this->actingHr()->post("/app/payroll/runs/{$run->id}/unlock", ['reason' => 'Check'])->assertRedirect();
+        $this->finalize($run)->assertSessionHasNoErrors();
+        $this->assertEqualsWithDelta(200.00, (float) $this->slip()->unpaid_deduction, 0.001);
+        $this->assertNotNull($leave->fresh()->paid_at);
+    }
+
+    public function test_unpaid_leave_covering_more_days_than_confirmed_counts_each_day_once(): void
+    {
+        $run = $this->runWithTwoDays();
+        // 16 to 18 Dec: 16 and 18 were worked (clocked in), 17 was confirmed absent. The normal pull counts the request's 3 days.
+        $leave = $this->leave($this->worker, '2026-12-16', '2026-12-18', unpaid: true);
+        $leave->forceFill(['days' => 3])->save();
+
+        $this->recheck($run)->assertSessionHasNoErrors();
+
+        // 3 Dec absent + the 3-day leave = 4, never 5 (17 Dec is not counted twice).
+        $this->assertEqualsWithDelta(4.0, (float) $this->slip()->unpaid_days, 0.001);
+        $this->assertEqualsWithDelta(400.00, (float) $this->slip()->unpaid_deduction, 0.001);
+        $this->assertSameAsANormalSave();
+    }
+
+    public function test_half_day_paid_leave_on_a_confirmed_day_drops_it_without_any_unpaid_pull(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17', half: 'AM');
+
+        $this->recheck($run)->assertSessionHasNoErrors();
+
+        $this->assertEqualsWithDelta(1.0, (float) $this->slip()->unpaid_days, 0.001);
+        $this->assertNull($this->slip()->unpaid_leave_request_ids);
+        $this->assertSameAsANormalSave();
+    }
+
+    public function test_half_day_unpaid_leave_on_a_full_absent_day_cuts_what_the_leave_says(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17', unpaid: true, half: 'PM');
+
+        $this->recheck($run)->assertSessionHasNoErrors();
+
+        // As a normal save: approved leave of any kind ends the absent day, the leave itself counts 0.5.
+        $this->assertEqualsWithDelta(1.5, (float) $this->slip()->unpaid_days, 0.001);
+        $this->assertEqualsWithDelta(150.00, (float) $this->slip()->unpaid_deduction, 0.001);
+        $this->assertSameAsANormalSave();
+    }
+
+    public function test_unpaid_leave_is_pulled_on_a_locked_payslip_and_unrelated_leave_stays_out(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->actingHr()->post(route('payroll.payslips.lock', $this->slip()))->assertRedirect();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17', unpaid: true);
+        $unrelated = $this->leave($this->worker, '2026-12-22', '2026-12-22', unpaid: true);
+
+        $this->recheck($run)->assertSessionHasNoErrors();
+
+        $this->assertEqualsWithDelta(2.0, (float) $this->slip()->unpaid_days, 0.001);
+        $this->assertNotContains($unrelated->id, $this->slip()->unpaid_leave_request_ids);
+        $this->assertNotNull($this->slip()->locked_at);
+    }
+
+    public function test_unpaid_leave_held_by_another_payslip_is_not_pulled_twice(): void
+    {
+        $other = $this->employee('Holder');
+        $this->clockAllExcept($other);
+        $run = $this->runWithTwoDays();
+        $leave = $this->leave($this->worker, '2026-12-17', '2026-12-17', unpaid: true);
+        // Another payslip already reserves the request (as a parallel run would).
+        $this->slip($other)->forceFill(['unpaid_leave_request_ids' => [$leave->id]])->save();
+
+        $this->recheck($run)->assertSessionHasNoErrors();
+
+        $this->assertNull($this->slip()->unpaid_leave_request_ids);
+        $this->assertSame(['2026-12-03'], $this->slip()->absent_dates);
+        $this->assertEqualsWithDelta(1.0, (float) $this->slip()->unpaid_days, 0.001);
+    }
+
+    public function test_an_hr_override_of_unpaid_days_still_wins_when_unpaid_leave_is_pulled(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->actingHr()->post("/app/payroll/payslips/{$this->slip()->id}", ['unpaid_days' => 5])->assertRedirect();
+        $leave = $this->leave($this->worker, '2026-12-17', '2026-12-17', unpaid: true);
+
+        $this->recheck($run)->assertSessionHasNoErrors();
+
+        $this->assertEqualsWithDelta(5.0, (float) $this->slip()->unpaid_days, 0.001);
+        $this->assertSame([$leave->id], $this->slip()->unpaid_leave_request_ids);
+        $this->assertSame(['2026-12-03'], $this->slip()->absent_dates);
+        $this->finalize($run)->assertSessionHasNoErrors();
+        $this->actingHr()->post("/app/payroll/runs/{$run->id}/unlock", ['reason' => 'Check'])->assertRedirect();
+        $this->finalize($run)->assertSessionHasNoErrors();
+        $this->assertEqualsWithDelta(500.00, (float) $this->slip()->unpaid_deduction, 0.001);
+    }
+
+    public function test_the_refusal_and_the_recheck_land_on_the_run_s_year_in_january(): void
+    {
+        // setUp travels to 4 Jan 2027; the run is December 2026.
+        $run = $this->runWithTwoDays();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+        $payout = route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => '2026', 'run' => $run->id]);
+
+        $this->finalize($run)->assertRedirect($payout);
+        $this->recheck($run)->assertRedirect($payout);
+        $this->finalize($run)->assertRedirect($payout);
+    }
+
+    public function test_someone_with_a_shift_roster_this_month_is_flagged(): void
+    {
+        $this->clockAllExcept($this->worker, ['2026-12-03']);
+        Shift::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'date' => '2026-12-05',
+            'start_time' => '08:00', 'end_time' => '17:00', 'location' => 'HQ', 'status' => 'scheduled']);
+        $plain = $this->employee('Plain');
+        $this->clockAllExcept($plain, ['2026-12-04']);
+        $this->actingHr();
+
+        $people = collect($this->getJson(route('payroll.absent-days', ['period' => '2026-12', 'kind' => 'monthly']))->json('people'))->keyBy('name');
+        $this->assertTrue($people['Worker']['has_roster']);
+        $this->assertFalse($people['Plain']['has_roster']);
     }
 
     public function test_a_role_without_payroll_rights_cannot_recalculate(): void
