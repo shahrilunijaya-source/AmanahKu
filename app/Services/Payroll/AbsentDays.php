@@ -119,16 +119,17 @@ final class AbsentDays
      * The days a payslip should cut by HR's current decisions (PayrollAbsentDecision): its confirmed
      * days minus those since marked Paid, plus those since marked Unpaid when its run pulls absent
      * days. A day without a decision row keeps its old behaviour, so older payslips recalculate
-     * unchanged. confirm() still decides which of these AbsentDays allows.
+     * unchanged. confirm() still decides which of these AbsentDays allows. $mayAdd is false for a locked
+     * payslip or an approved run: there a later decision may only lower the cut, never raise it.
      *
      * @param  list<string>  $dates
      * @return list<string>
      */
-    public static function decidedDates(int $employeeId, PayrollRun $run, array $dates): array
+    public static function decidedDates(int $employeeId, PayrollRun $run, array $dates, bool $mayAdd = true): array
     {
         $decided = PayrollAbsentDecision::forMonth([$employeeId], $run->period)[$employeeId] ?? [];
         $keep = array_filter($dates, fn (string $d) => ($decided[$d]['decision'] ?? null) !== 'paid');
-        $added = ($run->pull_options['absent'] ?? false) ? array_keys(array_filter($decided, fn (array $d) => $d['decision'] === 'unpaid')) : [];
+        $added = $mayAdd && ($run->pull_options['absent'] ?? false) ? array_keys(array_filter($decided, fn (array $d) => $d['decision'] === 'unpaid')) : [];
 
         return collect($keep)->merge($added)->unique()->sort()->values()->all();
     }
@@ -154,7 +155,7 @@ final class AbsentDays
         $dropped = [];
         foreach ($slips as $slip) {
             $held = $slip->absent_dates ?? [];
-            [$cut, $gone] = self::confirm($candidates[$slip->employee_id] ?? null, self::decidedDates($slip->employee_id, $run, $held));
+            [$cut, $gone] = self::confirm($candidates[$slip->employee_id] ?? null, self::decidedDates($slip->employee_id, $run, $held, self::mayAddCut($slip, $run)));
             // A day since marked Paid drops; a day since marked Unpaid (and still cuttable) is added on recalculation.
             $gone = collect($gone)->intersect($held)->merge(array_diff($held, $cut))->merge(array_diff($cut, $held))->unique()->sort()->values()->all();
             if ($gone !== []) {
@@ -205,6 +206,12 @@ final class AbsentDays
         }
 
         return $out;
+    }
+
+    /** A later Unpaid decision may raise the cut only on an unlocked payslip of a draft run; elsewhere it can only drop days. */
+    public static function mayAddCut(Payslip $slip, PayrollRun $run): bool
+    {
+        return $slip->locked_at === null && $run->status === 'draft';
     }
 
     /** The last day of $period that can be counted (yesterday at the latest), or null if none can. */

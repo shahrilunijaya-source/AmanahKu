@@ -87,7 +87,7 @@
          x-text="blockers().length + ' ' + t('switched-on employees have a red gap. Fix their profile, or switch them off to leave them out of this run.', 'pekerja yang dihidupkan ada jurang merah. Betulkan profil mereka, atau matikan untuk mengecualikan daripada run ini.')"></div>
 
     {{-- Pull Absent As Unpaid: days with no clock in, minus leave and holidays. Only ticked days are cut; the server checks each again on submit. --}}
-    <section x-show="absentWanted()" x-data="absentLeave(@js(route('payroll.absent-days.leave', ['employee' => '__ID__'])), @js(route('payroll.absent-days.decide')))" style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;" aria-labelledby="pw-absent-title">
+    <section x-show="absentWanted()" x-data="absentLeave(@js(route('payroll.absent-days.leave', ['employee' => '__ID__'])), @js(route('payroll.absent-days.decide')))" :style="absentChosen().length ? { paddingBottom: '140px' } : {}" style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;" aria-labelledby="pw-absent-title">
         @include('partials.payroll.process.absent-leave-popup')
         <template x-for="p in absent.people" :key="'a' + p.id">
             <div><template x-for="d in p.days" :key="d.date"><template x-if="absentDecision(p, d)?.decision === 'unpaid' && ! d.pending && includedIds().includes(p.id)"><input type="hidden" :name="'absent_days[' + p.id + '][]'" :value="d.date"></template></template></div>

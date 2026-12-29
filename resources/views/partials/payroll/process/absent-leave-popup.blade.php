@@ -10,8 +10,12 @@ function absentLeave(leaveUrl, decideUrl) {
         init() {
             if (! Alpine.store('absentGate')) Alpine.store('absentGate', { left: 0 });
             this.$watch(() => this.absentLeft(), n => { Alpine.store('absentGate').left = n; });
-            this.$watch(() => this.absentChosen().length > 0, on => this.guideFold(on));
+            this.$watch(() => this.absentChosen().length > 0, on => { this.guideFold(on); this.placeBar(); });
+            window.addEventListener('resize', () => this.placeBar());
         },
+        barRect: { left: 0, width: 0 },
+        /** The fixed bar spans the absent section's width. */
+        placeBar() { const r = this.$root.getBoundingClientRect(); this.barRect = { left: Math.max(8, r.left), width: Math.min(r.width, window.innerWidth - 16) }; },
         guideWas: null,
         /** While days are chosen the setup guide folds to its pill, so the bar sits at the bottom of the window (as !183 does). */
         guideFold(fold) {

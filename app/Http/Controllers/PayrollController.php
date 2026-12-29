@@ -1855,7 +1855,7 @@ class PayrollController extends Controller
             // Confirmed days without clock in stay, unless one stopped being a candidate (e.g. leave approved since).
             $absentDates = $payslip->absent_dates ?? [];
             // HR's current Unpaid / Paid decisions, both ways: a day since marked Paid drops, one since marked Unpaid is cut.
-            $absentWanted = AbsentDays::decidedDates($payslip->employee_id, $payslip->payrollRun, $absentDates);
+            $absentWanted = AbsentDays::decidedDates($payslip->employee_id, $payslip->payrollRun, $absentDates, AbsentDays::mayAddCut($payslip, $payslip->payrollRun));
             if ($absentDates !== [] || $absentWanted !== []) {
                 $period = $payslip->payrollRun->period;
                 $candidate = app(AbsentDays::class)->candidates(collect([$payslip->employee]), $period, $payslip->payroll_run_id, null,

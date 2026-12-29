@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\PayrollAbsentDecision;
+use App\Models\Payslip;
 use App\Services\Payroll\AbsentDays;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
@@ -85,8 +86,13 @@ class PayrollAbsentController extends Controller
         $candidates = $absentDays->candidates($employees, $data['period']);
 
         $days = collect($data['days'])->map(fn (array $d) => ['employee_id' => (int) $d['employee_id'], 'date' => (string) $d['date']])->unique(fn (array $d) => $d['employee_id'].'|'.$d['date']);
+        // A day already held on a payslip of a run not yet finalized can still change (recalculation then follows it).
+        $heldOnDraft = Payslip::query()->whereIn('employee_id', $ids)->whereNotNull('absent_dates')
+            ->whereHas('payrollRun', fn ($q) => $q->where('status', '!=', 'finalized'))->get(['employee_id', 'absent_dates'])
+            ->flatMap(fn (Payslip $p) => array_map(fn (string $d) => $p->employee_id.'|'.$d, $p->absent_dates ?? []))->flip();
         foreach ($days as $d) {
-            $listed = collect($candidates[$d['employee_id']]['days'] ?? [])->firstWhere('date', $d['date']);
+            $listed = collect($candidates[$d['employee_id']]['days'] ?? [])->firstWhere('date', $d['date'])
+                ?? (isset($heldOnDraft[$d['employee_id'].'|'.$d['date']]) ? ['date' => $d['date'], 'pending' => false] : null);
             if ($listed === null) {
                 return response()->json(['message' => 'A chosen day is no longer a day without clock in. Reload the list.'], 422);
             }
@@ -114,7 +120,7 @@ class PayrollAbsentController extends Controller
 
         $label = ['unpaid' => 'Unpaid', 'paid' => 'Paid', 'clear' => 'Cleared'][$data['decision']];
         AuditLog::record('Decided days without clock in', $label.' · '.$days->count().' days for '.$days->pluck('employee_id')->unique()->count().' staff · '.$data['period']
-            .($data['decision'] === 'paid' ? ' · '.trim((string) $data['remark']) : ''));
+            .($data['decision'] === 'paid' ? ' · with remark' : ''));
 
         return response()->json(['decisions' => (object) collect(PayrollAbsentDecision::forMonth($ids->all(), $data['period']))->map(fn (array $d) => (object) $d)->all()]);
     }
