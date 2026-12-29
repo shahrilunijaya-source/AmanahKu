@@ -42,6 +42,7 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
             const attSync = () => { if (attKey()) { this.attLoad(); if (this.attTab !== 'absent') this.attLoad(this.attTab); } };
             this.$watch(attKey, attSync); attSync();
             this.$watch(() => this.absentLeft(), n => { Alpine.store('absentGate').left = n; });
+            this.$watch(() => this.absentFor, () => { this.absentReopen = {}; });
             this.$watch(() => this.absentChosen().length > 0, on => { this.guideFold(on); this.placeBar(); });
             window.addEventListener('resize', () => this.placeBar());
         },
@@ -66,7 +67,25 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         absentByDecision(people, kind) { return people.reduce((n, p) => n + p.days.filter(d => (this.absentDecision(p, d)?.decision || 'none') === kind).length, 0); },
         /** "days to cut" is now the Unpaid decisions, not the ticks (shadows the wizard's own). */
         absentCount(p) { return p.days.filter(d => this.absentDecision(p, d)?.decision === 'unpaid' && ! d.pending).length; },
-        absentChosen() { return this.absentPeople().flatMap(p => p.days.filter(d => this.absentOn[this.absentKey(p, d)]).map(d => ({ p, d }))); },
+        /** Days opened with Change: a decided day shows a box again only while it is in here. */
+        absentReopen: {},
+        /** A day takes a tick only while undecided or opened with Change, so no bulk action can overwrite an earlier decision. */
+        absentIsOpen(p, d) { return ! this.absentDecision(p, d) || !! this.absentReopen[this.absentKey(p, d)]; },
+        absentOpenDays(p) { return (p.days || []).filter(d => this.absentIsOpen(p, d)); },
+        /** Change: the decided day comes back ticked for a new decision through the same bar; Cancel puts the old one back. */
+        absentChange(p, d, el) {
+            const k = this.absentKey(p, d);
+            this.absentReopen[k] = true; this.absentOn[k] = true;
+            const box = el.closest('[data-day]');
+            this.$nextTick(() => box?.querySelector('input[type=checkbox]')?.focus());
+        },
+        absentCloseReopen(keys) { keys.forEach(k => { delete this.absentReopen[k]; this.absentOn[k] = false; }); },
+        /** The bar's Cancel: untick the chosen days and put every reopened day back to its saved decision. */
+        absentCancel() { this.absentCloseReopen([...this.absentChosen().map(c => this.absentKey(c.p, c.d)), ...Object.keys(this.absentReopen)]); this.bar.paidOpen = false; },
+        /** Every day decided and none opened again: the person shows ✓ Done and no Select all. */
+        absentDone(p) { return this.absentOpenDays(p).length === 0; },
+        absentDecidedCount(p) { return p.days.filter(d => this.absentDecision(p, d)).length; },
+        absentChosen() { return this.absentPeople().flatMap(p => p.days.filter(d => this.absentOn[this.absentKey(p, d)] && this.absentIsOpen(p, d)).map(d => ({ p, d }))); },
         absentChosenHasPending() { return this.absentChosen().some(c => c.d.pending); },
         absentJumpFirst() {
             this.absentFilter = 'undecided';
@@ -82,7 +101,7 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
                 .then(r => r.json().then(j => r.ok ? j : Promise.reject(j)))
                 .then(j => {
                     this.absent.people.forEach(p => { if (chosen.some(c => c.p.id === p.id)) p.decisions = j.decisions[p.id] || {}; });
-                    chosen.forEach(c => { this.absentOn[this.absentKey(c.p, c.d)] = false; });
+                    this.absentCloseReopen(chosen.map(c => this.absentKey(c.p, c.d)));
                     this.bar = { remark: '', paidOpen: false, saving: false, error: '' };
                 })
                 .catch(j => { this.bar.saving = false; this.bar.error = (j && j.message) || this.t('Could not save. Try again.', 'Tidak dapat disimpan. Cuba lagi.'); });
@@ -102,11 +121,12 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         absentMatches(p, d, f) { return f === 'undecided' ? ! this.absentDecision(p, d) : this.absentDayGroup(p, d) === f; },
         absentShown() { return this.absentPeople().filter(p => this.absentShownDays(p).length); },
         absentFilterCount(f) { return this.absentPeople().reduce((n, p) => n + (f === 'all' ? p.days.length : p.days.filter(d => this.absentMatches(p, d, f)).length), 0); },
-        /** Select all acts only on the days the filter shows: these three shadow the wizard's own for this section. */
-        absentShownTickable(p) { return this.absentShownDays(p); },
-        absentEveryone() { return this.absentShown().filter(p => ! p.no_clock); },
-        absentTickAll(people, value) { people.forEach(p => this.absentShownTickable(p).forEach(d => { this.absentOn[this.absentKey(p, d)] = value; })); },
-        absentAllOn(people) { const keys = people.flatMap(p => this.absentShownTickable(p).map(d => this.absentKey(p, d))); return keys.length > 0 && keys.every(k => this.absentOn[k]); },
+        /** Select all acts only on open days the filter shows (popup: all open days): these shadow the wizard's own for this section. */
+        absentShownTickable(p) { return this.absentShownDays(p).filter(d => this.absentIsOpen(p, d)); },
+        absentEveryone() { return this.absentShown().filter(p => ! p.no_clock && this.absentShownTickable(p).length); },
+        absentTickAll(people, value, days = p => this.absentShownTickable(p)) { people.forEach(p => days(p).forEach(d => { this.absentOn[this.absentKey(p, d)] = value; })); },
+        absentAllOn(people, days = p => this.absentShownTickable(p)) { const keys = people.flatMap(p => days(p).map(d => this.absentKey(p, d))); return keys.length > 0 && keys.every(k => this.absentOn[k]); },
+        absentTickCount(people, days = p => this.absentShownTickable(p)) { return people.reduce((n, p) => n + days(p).length, 0); },
         absentLeaveLabel(p, d) {
             const l = this.absentDayLeave(p, d);
             if (! l) return this.t('No request', 'Tiada permohonan');
@@ -132,7 +152,9 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
     };
 }
 </script>
-<style>.pw-absent-name:hover > span:first-child, .pw-absent-name:focus-visible > span:first-child { text-decoration: underline; }</style>
+<style>.pw-absent-name:hover > span:first-child, .pw-absent-name:focus-visible > span:first-child { text-decoration: underline; }
+.pw-fbtn[data-closed]:hover { border-color: var(--hairline); color: var(--ink); }
+.pw-absent-change { background: none; padding: 2px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink); text-decoration: underline; cursor: pointer; }</style>
 
 <template x-teleport="body">
     <div x-show="popup.open" x-cloak class="uj-dialog-overlay" @keydown.escape.window="popup.open && closeLeave()"
@@ -168,14 +190,16 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
                 </div>
                 <div x-show="popupPerson()" style="border-top:1px solid var(--hairline);padding-top:12px;">
                     <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;" x-text="t('Days without clock in, ', 'Hari tanpa clock in, ') + periodLabel()"></div>
+                    <div x-show="popupPerson()?.days?.length" style="display:flex;align-items:center;gap:10px;margin-bottom:8px;font-size:12px;">
+                        <span x-show="absentDone(popupPerson() || {})" class="uj-stamp" data-tone="success" x-text="'✓ ' + t('Done', 'Selesai')"></span>
+                        <label x-show="! absentDone(popupPerson() || {})" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
+                            <input type="checkbox" :checked="popupPerson() && absentAllOn([popupPerson()], p => absentOpenDays(p))" @change="absentTickAll([popupPerson()], $event.target.checked, p => absentOpenDays(p))" style="accent-color:var(--red);">
+                            <span x-text="t('Select all', 'Pilih semua') + ' (' + absentOpenDays(popupPerson() || {}).length + ')'"></span>
+                        </label>
+                    </div>
                     <div style="display:flex;flex-wrap:wrap;gap:6px;">
                         <template x-for="d in (popupPerson()?.days || [])" :key="'pd' + d.date">
-                            <label class="pw-fbtn" style="width:auto;height:auto;min-height:32px;margin:0;padding:4px 10px;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;cursor:pointer;">
-                                <input type="checkbox" x-model="absentOn[absentKey(popupPerson(), d)]" style="accent-color:var(--red);">
-                                <span x-text="absentDay(d.date)"></span>
-                                <span class="uj-stamp" :data-tone="absentDecisionTone(popupPerson(), d)" style="font-size:10.5px;" x-text="absentDecisionIcon(popupPerson(), d) + ' ' + absentDecisionLabel(popupPerson(), d)"></span>
-                                <span class="uj-stamp" :data-tone="absentLeaveTone(popupPerson(), d)" style="font-size:10.5px;" x-text="absentLeaveLabel(popupPerson(), d)"></span>
-                            </label>
+                            @include('partials.payroll.process.absent-day', ['person' => 'popupPerson()'])
                         </template>
                     </div>
                 </div>
