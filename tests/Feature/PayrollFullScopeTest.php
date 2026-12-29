@@ -83,6 +83,7 @@ class PayrollFullScopeTest extends TestCase
             'payroll.payslips.remark' => [route('payroll.payslips.remark', $slip), ['remark' => 'x']],
             'payroll.payslips.release-hold' => [route('payroll.payslips.release-hold', $slip), []],
             'payroll.payslips.carry-forward' => [route('payroll.payslips.carry-forward', $slip), []],
+            'payroll.payslips.consent' => [route('payroll.payslips.consent', $slip), []],
             'payroll.absent-days.decide' => [route('payroll.absent-days.decide'), ['period' => '2026-12', 'decision' => 'paid', 'remark' => 'x',
                 'days' => [['employee_id' => $slip->employee_id, 'date' => '2026-12-03']]]],
         ];
@@ -92,14 +93,14 @@ class PayrollFullScopeTest extends TestCase
     private function snapshot(): array
     {
         return [PayrollRun::query()->orderBy('id')->get(['id', 'status', 'totals'])->toArray(),
-            Payslip::query()->orderBy('id')->get(['id', 'net_pay', 'gross_pay', 'pcb', 'locked_at', 'remark'])->toArray(), PayrollAbsentDecision::count()];
+            Payslip::query()->orderBy('id')->get(['id', 'net_pay', 'gross_pay', 'pcb', 'locked_at', 'remark', 'deduction_consent_confirmed'])->toArray(), PayrollAbsentDecision::count()];
     }
 
     public function test_every_limited_scope_is_refused_on_every_write_route_and_nothing_changes(): void
     {
         $run = $this->draftRun();
         $routes = $this->writeRoutes($run);
-        $this->assertCount(16, $routes);
+        $this->assertCount(17, $routes);
         $before = $this->snapshot();
 
         foreach (['own', 'team', 'department', 'branch'] as $scope) {
@@ -150,10 +151,11 @@ class PayrollFullScopeTest extends TestCase
     {
         $run = $this->draftRun();
         $slip = Payslip::query()->where('payroll_run_id', $run->id)->firstOrFail();
+        $slip->forceFill(['deduction_cap_exceeded' => true, 'deduction_consent_confirmed' => true])->save();
         $review = '/app/payroll-review?run='.$run->id;
         $payment = '/app/payroll-payment?year=2026';
         $draftActions = [route('payroll.runs.approve', $run), route('payroll.runs.finalize', $run), route('payroll.runs.delete', $run)];
-        $slipActions = [route('payroll.payslips.lock', $slip), route('payroll.payslips.unlock', $slip), route('payroll.payslips.reset', $slip), route('payroll.payslips.remark', $slip)];
+        $slipActions = [route('payroll.payslips.lock', $slip), route('payroll.payslips.unlock', $slip), route('payroll.payslips.reset', $slip), route('payroll.payslips.remark', $slip), route('payroll.payslips.consent', $slip)];
 
         $this->member('hr')->get($payment)->assertOk()->assertSee($draftActions);
         $this->member('hr')->get($review)->assertOk()->assertSee($slipActions)->assertSee('Save & recalculate', false);
@@ -179,5 +181,19 @@ class PayrollFullScopeTest extends TestCase
         foreach ($finalActions as $url) {
             $page->assertDontSee($url);
         }
+    }
+
+    public function test_deduction_consent_is_refused_for_every_limited_scope_and_works_for_company_scope(): void
+    {
+        $slip = Payslip::query()->where('payroll_run_id', $this->draftRun()->id)->firstOrFail();
+        $slip->forceFill(['deduction_cap_exceeded' => true, 'deduction_consent_confirmed' => false])->save();
+
+        foreach (['own', 'team', 'department', 'branch'] as $scope) {
+            $this->member('hr', $scope)->post(route('payroll.payslips.consent', $slip))->assertForbidden();
+        }
+        $this->assertFalse($slip->fresh()->deduction_consent_confirmed);
+
+        $this->member('hr')->post(route('payroll.payslips.consent', $slip))->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertTrue($slip->fresh()->deduction_consent_confirmed);
     }
 }

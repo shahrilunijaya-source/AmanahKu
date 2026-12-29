@@ -179,7 +179,9 @@
                 {{-- Spec F4 flags: s.24 deduction cap, negative net and the 104-hour overtime limit. --}}
                                 @if ($p->deduction_cap_exceeded || $p->net_pay < 0 || $p->carried_forward_amount > 0 || $p->pulled_overtime_hours > \App\Services\Payroll\PayrollCalculator::OVERTIME_HOURS_CAP)
                                     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 22px 12px 64px;">
-                                        @if ($p->deduction_cap_exceeded)
+                                        @if ($p->deduction_cap_exceeded && ! $canProcess)
+                                            <span class="uj-pill" style="background:{{ $p->deduction_consent_confirmed ? 'var(--red-tint)' : '#fff7e6' }};color:{{ $p->deduction_consent_confirmed ? 'var(--success)' : 'var(--amber)' }};font-size:10.5px;" x-text="$store.ui.lang==='en' ? 'Deductions over 50% (s.24)' : 'Potongan melebihi 50% (s.24)'">Deductions over 50% (s.24)</span>
+                                        @elseif ($p->deduction_cap_exceeded)
                                             <form method="post" action="{{ route('payroll.payslips.consent', $p) }}" style="display:flex;align-items:center;gap:6px;">@csrf
                                                 <span class="uj-pill" style="background:{{ $p->deduction_consent_confirmed ? 'var(--red-tint)' : '#fff7e6' }};color:{{ $p->deduction_consent_confirmed ? 'var(--success)' : 'var(--amber)' }};font-size:10.5px;" x-text="$store.ui.lang==='en' ? 'Deductions over 50% (s.24)' : 'Potongan melebihi 50% (s.24)'">Deductions over 50% (s.24)</span>
                                                 @if ($activeRun->status !== 'finalized')

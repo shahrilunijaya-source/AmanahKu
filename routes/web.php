@@ -801,7 +801,7 @@ Route::middleware('auth')->group(function () {
             Route::post('/app/payroll/payslips/{payslip}/reset', [PayrollController::class, 'resetPayslip'])->middleware('payroll.full-scope')->name('payroll.payslips.reset');
             Route::post('/app/payroll/payslips/{payslip}/remark', [PayrollController::class, 'updatePayslipRemark'])->middleware('payroll.full-scope')->name('payroll.payslips.remark');
             Route::post('/app/payroll/payslips/{payslip}/acknowledge', [PayrollController::class, 'acknowledgePayslip'])->name('payroll.payslips.acknowledge');
-            Route::post('/app/payroll/payslips/{payslip}/consent', [PayrollController::class, 'confirmDeductionConsent'])->name('payroll.payslips.consent');
+            Route::post('/app/payroll/payslips/{payslip}/consent', [PayrollController::class, 'confirmDeductionConsent'])->middleware('payroll.full-scope')->name('payroll.payslips.consent');
             Route::post('/app/payroll/payslips/{payslip}/release-hold', [PayrollController::class, 'releaseHold'])->middleware('payroll.full-scope')->name('payroll.payslips.release-hold');
             Route::post('/app/payroll/payslips/{payslip}/carry-forward', [PayrollController::class, 'carryForward'])->middleware('payroll.full-scope')->name('payroll.payslips.carry-forward');
             Route::post('/app/payroll/cp38', [PayrollCp38Controller::class, 'update'])->name('payroll.cp38.update');
