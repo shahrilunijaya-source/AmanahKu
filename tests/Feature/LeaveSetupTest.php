@@ -392,8 +392,8 @@ class LeaveSetupTest extends TestCase
 
         // Apply form: "9 of 12 left", not the type's default 18.
         $leave = $this->actingAs($this->employee)->withSession($session)->get('/app/leave')->assertOk()->getContent();
-        $this->assertStringContainsString('of 12 left', $leave);
-        $this->assertStringNotContainsString('of 18 left', $leave);
+        // This year's cell; next year's column may show the type's own 18.
+        $this->assertMatchesRegularExpression('/<b>9<\/b>\s*<small x-text="[^"]*of 12 days/', $leave);
 
         // Dashboard leave card: balance over the person's own total.
         $this->actingAs($this->employee)->withSession($session)->get('/app/dash')->assertOk()

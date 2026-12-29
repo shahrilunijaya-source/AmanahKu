@@ -100,7 +100,7 @@
     // rather than in a ten-row dropdown that buries the common case. Matched without a
     // trailing "leave": a company that calls it "Annual Leave" must still see it up front.
     $primarySlugs = ['annual', 'medical', 'emergency', 'replacement'];
-    $primary = $leaveTypes->filter(fn ($t) => in_array(strtolower(\App\Models\LeaveType::bareName($t->name)), $primarySlugs, true));
+    $primary = $leaveTypes->filter(fn ($t) => in_array(\App\Models\LeaveType::slug($t->name), $primarySlugs, true));
     $primary = $primary->isEmpty() ? $leaveTypes->take(4) : $primary;
     $rest = $leaveTypes->reject(fn ($t) => $primary->contains('id', $t->id));
 
@@ -397,10 +397,27 @@
                       x-text="$store.ui.lang==='en' ? 'Change' : 'Tukar'">Change</span>
             </button>
             <div class="uj-lv-fold"><div><div class="uj-lv-fold-in">
-                <div class="uj-lv-types">
+                @php
+                    // Column years: this year's balance and, while it matters (December, or leave
+                    // booked into next year), next year's beside it, headed once above the list.
+                    $colYear = $balByType->first(fn ($b) => $b->year)?->year ?? now()->year;
+                    $twoCols = ($showNextYear ?? false) && collect($applyYears)->contains(fn ($y) => isset($y[$colYear + 1]));
+                    $colYears = $twoCols ? [$colYear, $colYear + 1] : [$colYear];
+                    $fmtDays = fn ($v) => rtrim(rtrim(number_format((float) $v, 1), '0'), '.');
+                @endphp
+                <div class="uj-lv-types uj-lv-types-yr" style="--cols:{{ count($colYears) }};">
+                    <div class="uj-lv-yr-head" aria-hidden="true">
+                        <span style="flex:1;"></span>
+                        <span class="uj-lv-yr-cols">
+                            @foreach ($colYears as $i => $y)
+                                <span @if ($i) data-next @endif x-text="$store.ui.lang==='en' ? '{{ $y }} balance' : 'Baki {{ $y }}'">{{ $y }} balance</span>
+                            @endforeach
+                        </span>
+                        <span class="uj-lv-yr-tick"></span>
+                    </div>
                     @foreach ($primary->concat($rest) as $t)
                         @php
-                            $slug = strtolower($bareName($t->name));
+                            $slug = \App\Models\LeaveType::slug($t->name);
                             $m = $leaveMeta[$slug] ?? [null, '#8a8f98', '#eef0f2', 'Company leave type.', 'Jenis cuti syarikat.'];
                             $isRest = $rest->contains('id', $t->id);
                             $balTypeId = $t->deducts_from_leave_type_id ?: $t->id;
@@ -410,6 +427,15 @@
                             $deductsName = $t->deducts_from_leave_type_id
                                 ? ($leaveTypes->firstWhere('id', $t->deducts_from_leave_type_id)?->name ?? 'Annual')
                                 : null;
+                            // One cell per year with a quota: [year, left, quota].
+                            $cells = [];
+                            if ($bal && ! $t->deducts_from_leave_type_id && ! $t->is_hr_granted_only) {
+                                $cells[] = [$bal->year ?: $colYear, (float) $bal->balance, $bal->effectiveEntitlement()];
+                                $next = $twoCols && $bal->year ? ($applyYears[$balTypeId][$bal->year + 1] ?? null) : null;
+                                if ($next) {
+                                    $cells[] = [$bal->year + 1, (float) $next['left'], $next['quota']];
+                                }
+                            }
                         @endphp
                         <button type="button" class="uj-lv-type" :aria-pressed="sel === {{ $t->id }}"
                                 @click="pick({{ $t->id }})"
@@ -421,43 +447,35 @@
                                 <span class="uj-lv-type-n" x-text="$store.ui.lang==='en' ? @js($bareName($t->name).' leave') : @js(\App\Models\LeaveType::malayName($t->name))">{{ $bareName($t->name) }} leave</span>
                                 <span class="uj-lv-type-d" x-text="$store.ui.lang==='en' ? @js($m[3]) : @js($m[4])">{{ $m[3] }}</span>
                             </span>
-                            <span class="uj-lv-type-bal"
-                                  @if ($t->deducts_from_leave_type_id) data-none
-                                  @elseif ($bal && $bal->balance <= 3) data-low @endif>
+                            <span class="uj-lv-yr-cols">
                                 @if ($t->deducts_from_leave_type_id && ! $bal)
                                     {{-- No row for the quota it spends: the days are unpaid, so say that
                                          rather than pointing at a balance this person does not have. --}}
-                                    <b x-text="$store.ui.lang==='en' ? 'As needed' : 'Ikut perlu'">As needed</b>
-                                    <span x-text="$store.ui.lang==='en' ? 'unpaid' : 'tanpa gaji'">unpaid</span>
-                                @elseif ($t->is_unplanned && $t->deducts_from_leave_type_id)
-                                    <b x-text="$store.ui.lang==='en' ? 'As needed' : 'Ikut perlu'">As needed</b>
-                                    <span x-text="$store.ui.lang==='en' ? 'off {{ $deductsName }}' : 'dari {{ $deductsName }}'"></span>
+                                    <span class="uj-lv-yr-txt" x-text="$store.ui.lang==='en' ? 'As needed, unpaid' : 'Ikut perlu, tanpa gaji'">As needed, unpaid</span>
+                                @elseif ($t->deducts_from_leave_type_id)
+                                    <span class="uj-lv-yr-txt" x-text="$store.ui.lang==='en' ? @js('Uses '.$deductsName) : @js('Ikut '.mb_strtolower(\App\Models\LeaveType::malayName($deductsName)))">Uses {{ $deductsName }}</span>
                                 @elseif ($t->is_hr_granted_only && $bal)
                                     {{-- Ad-hoc HR-granted quota (Replacement): entitlement is 0 by
-                                         design, so "of X left" would read as "of 0 left". The
-                                         balance itself is the only meaningful number here. --}}
-                                    <b>{{ rtrim(rtrim(number_format((float) $bal->balance, 1), '0'), '.') }}</b>
-                                    <span x-text="$store.ui.lang==='en' ? 'granted' : 'diberi'"></span>
-                                @elseif ($bal)
-                                    @php
-                                        $fmtDays = fn ($v) => rtrim(rtrim(number_format((float) $v, 1), '0'), '.');
-                                        $yearLabel = $bal->year ? ' · '.$bal->year : '';
-                                        $next = $bal->year && ($showNextYear ?? false) ? ($applyYears[$balTypeId][$bal->year + 1] ?? null) : null;
-                                    @endphp
-                                    <b>{{ $fmtDays($bal->balance) }}</b>
-                                    <span x-text="$store.ui.lang==='en' ? 'of {{ $fmtDays($bal->effectiveEntitlement()) }} left{{ $yearLabel }}' : 'dari {{ $fmtDays($bal->effectiveEntitlement()) }} baki{{ $yearLabel }}'"></span>
-                                    @if ($bal->carriedDays() > 0)
-                                        {{-- One pool: the split says where the total came from, not which days go first. --}}
-                                        <span class="uj-lv-type-next uj-lv-type-carry"
-                                              x-text="$store.ui.lang==='en' ? '{{ $fmtDays($bal->yearEntitlement()) }} for {{ $bal->year }} + {{ $fmtDays($bal->carriedDays()) }} carried from {{ $bal->year - 1 }}' : '{{ $fmtDays($bal->yearEntitlement()) }} untuk {{ $bal->year }} + {{ $fmtDays($bal->carriedDays()) }} dibawa dari {{ $bal->year - 1 }}'"></span>
-                                    @endif
-                                    @if ($next)
-                                        {{-- December: next year's balance sits beside this one, since a request can reach into it. --}}
-                                        <span class="uj-lv-type-next" style="display:block;margin-top:2px;"
-                                              x-text="$store.ui.lang==='en' ? '{{ $fmtDays($next['left']) }} of {{ $fmtDays($next['quota']) }} · {{ $bal->year + 1 }}' : '{{ $fmtDays($next['left']) }} dari {{ $fmtDays($next['quota']) }} · {{ $bal->year + 1 }}'"></span>
-                                    @endif
+                                         design, so "of X" would read as "of 0". The balance is the only number. --}}
+                                    <span class="uj-lv-yr-txt" x-text="$store.ui.lang==='en' ? '{{ $fmtDays($bal->balance) }} days granted' : '{{ $fmtDays($bal->balance) }} hari diberi'">{{ $fmtDays($bal->balance) }} days granted</span>
+                                @elseif ($cells)
+                                    @foreach ($cells as $i => [$y, $left, $quota])
+                                        <span class="uj-lv-yr-cell" @if ($i) data-next @endif @if ($left <= 0) data-zero @elseif ($left <= 3) data-low @endif>
+                                            <i x-text="$store.ui.lang==='en' ? '{{ $y }} balance' : 'Baki {{ $y }}'">{{ $y }} balance</i>
+                                            <b>{{ $fmtDays($left) }}</b>
+                                            <small x-text="$store.ui.lang==='en' ? 'of {{ $fmtDays($quota) }} days' : 'daripada {{ $fmtDays($quota) }} hari'">of {{ $fmtDays($quota) }} days</small>
+                                            @if ($left <= 0)
+                                                <small class="uj-lv-yr-none" x-text="$store.ui.lang==='en' ? 'None left' : 'Tiada baki'">None left</small>
+                                            @endif
+                                            @if (! $i && $bal->carriedDays() > 0)
+                                                {{-- One pool: the split says where the total came from, not which days go first. --}}
+                                                <small class="uj-lv-type-carry"
+                                                       x-text="$store.ui.lang==='en' ? '{{ $fmtDays($bal->yearEntitlement()) }} for {{ $bal->year }} + {{ $fmtDays($bal->carriedDays()) }} carried from {{ $bal->year - 1 }}' : '{{ $fmtDays($bal->yearEntitlement()) }} untuk {{ $bal->year }} + {{ $fmtDays($bal->carriedDays()) }} dibawa dari {{ $bal->year - 1 }}'"></small>
+                                            @endif
+                                        </span>
+                                    @endforeach
                                 @else
-                                    <b x-text="$store.ui.lang==='en' ? 'No quota' : 'Tiada kuota'">No quota</b>
+                                    <span class="uj-lv-yr-txt" x-text="$store.ui.lang==='en' ? 'No quota' : 'Tiada kuota'">No quota</span>
                                 @endif
                             </span>
                             <svg class="uj-lv-tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>

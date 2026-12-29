@@ -236,7 +236,7 @@ class LeaveYearChargingTest extends TestCase
         LeaveBalance::create(['employee_id' => $staff->id, 'leave_type_id' => $this->emergency->id, 'year' => 2026, 'balance' => 5]);
 
         $this->assertSame([$this->annual->id], $staff->leaveBalances()->pluck('leave_type_id')->all());
-        $this->as($staff)->get('/app/leave')->assertOk()->assertDontSee('of 5 left');
+        $this->as($staff)->get('/app/leave')->assertOk()->assertDontSee('of 5 days');
     }
 
     public function test_an_old_five_day_emergency_quota_shows_nowhere(): void
@@ -249,7 +249,7 @@ class LeaveYearChargingTest extends TestCase
         $this->as($staff)->get('/app/dash')->assertOk()
             ->assertSee('<span class="t">Annual</span>', false)
             ->assertDontSee('<span class="t">Emergency</span>', false);
-        $this->as($staff)->get('/app/leave')->assertOk()->assertDontSee('of 5 left');
+        $this->as($staff)->get('/app/leave')->assertOk()->assertDontSee('of 5 days');
     }
 
     public function test_the_apply_form_script_reaches_the_split_code_whole(): void
@@ -382,8 +382,10 @@ class LeaveYearChargingTest extends TestCase
             ->assertSee('Cuti tahunan 2026', false)
             // 2027 by the rules; the carry is added once 2026 is over.
             ->assertSee('2027: 15 of 15', false)
-            ->assertSee('of 15 left · 2026', false)
-            ->assertSee('15 of 15 · 2027', false)
+            // The type picker: one column per year, headed once.
+            ->assertSee('2026 balance', false)
+            ->assertSee('2027 balance', false)
+            ->assertSee('of 15 days', false)
             ->getContent();
 
         Carbon::setTestNow('2026-11-10 09:00:00');
