@@ -114,15 +114,16 @@ final class AbsentDays
      * approved since, a clock in recorded later, ...), with the reason per date in EN and BM.
      * A handful of queries per run, never one per person.
      *
+     * @param  string|null  $lastWorkingDay  a final run's last working day, the cap createRun() used
      * @return array<int, array{payslip_id: int, name: string, dates: array<string, array{0: string, 1: string}>}> keyed by payslip id
      */
-    public function staleForRun(PayrollRun $run): array
+    public function staleForRun(PayrollRun $run, ?string $lastWorkingDay = null): array
     {
         $slips = $run->payslips()->whereNotNull('absent_dates')->with('employee')->get()->filter(fn (Payslip $p) => $p->employee !== null && $p->absent_dates !== []);
         if ($slips->isEmpty()) {
             return [];
         }
-        $candidates = $this->candidates($slips->pluck('employee'), $run->period, $run->id);
+        $candidates = $this->candidates($slips->pluck('employee'), $run->period, $run->id, null, $lastWorkingDay);
 
         $dropped = [];
         foreach ($slips as $slip) {

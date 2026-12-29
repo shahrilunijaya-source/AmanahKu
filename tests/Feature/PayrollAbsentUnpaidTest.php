@@ -10,6 +10,8 @@ use App\Models\Employee;
 use App\Models\EmploymentType;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Models\OffboardingCase;
+use App\Models\OvertimeRequest;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
@@ -597,6 +599,54 @@ class PayrollAbsentUnpaidTest extends TestCase
         $this->assertSame('approved', $run->fresh()->status);
         $this->finalize($run)->assertSessionHasNoErrors();
         $this->assertSame('finalized', $run->fresh()->status);
+    }
+
+    public function test_recalculate_ignores_anything_smuggled_in_the_query_string_on_a_locked_payslip(): void
+    {
+        $run = $this->runWithTwoDays();
+        $slip = $this->slip();
+        $this->actingHr()->post(route('payroll.payslips.lock', $slip))->assertRedirect();
+        $before = $slip->fresh()->only(['basic', 'bonus', 'pcb_override', 'epf_employee_override']);
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+
+        $this->actingHr()->post(route('payroll.runs.recheck-absent', $run).'?basic=9999&bonus=500&pcb_override=1&epf_employee_override=1&tx_known_ids[]=0')->assertRedirect();
+
+        $slip->refresh();
+        $this->assertSame($before, $slip->only(['basic', 'bonus', 'pcb_override', 'epf_employee_override']));
+        $this->assertSame(['2026-12-03'], $slip->absent_dates);
+        $this->assertEqualsWithDelta(100.00, (float) $slip->unpaid_deduction, 0.001);
+        $this->assertNotNull($slip->locked_at);
+        $this->assertStringContainsString('net RM', AuditLog::where('action', 'Recalculated payslips for days no longer without clock in')->firstOrFail()->target);
+    }
+
+    public function test_recalculate_does_not_pull_overtime_approved_since(): void
+    {
+        $run = $this->runWithTwoDays();
+        OvertimeRequest::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'ot_date' => '2026-12-15',
+            'hours' => 4, 'rate_multiplier' => 1.5, 'reason' => 'Backlog', 'status' => 'approved']);
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+
+        $this->actingHr()->post(route('payroll.runs.recheck-absent', $run))->assertRedirect();
+
+        $this->assertEqualsWithDelta(0.0, (float) $this->slip()->overtime_amount, 0.001);
+        $this->assertNull($this->slip()->overtime_request_ids);
+    }
+
+    public function test_finalize_uses_the_offboarding_last_day_for_a_final_run(): void
+    {
+        $leaver = $this->employee('Leaver');
+        $case = OffboardingCase::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $leaver->id, 'reason' => 'resignation',
+            'last_day' => '2026-12-10', 'status' => 'in_progress']);
+        $this->clockAllExcept($leaver, ['2026-12-08'], '2026-12-10');
+        $this->actingHr()->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id, 'payment_date' => '2026-12-10',
+            'pull_absent' => '1', 'absent_days' => [$leaver->id => ['2026-12-08']]])->assertSessionHasNoErrors();
+        $this->assertSame(['2026-12-08'], $this->slip($leaver)->absent_dates);
+        $run = PayrollRun::where('kind', 'final')->firstOrFail();
+        // The last day moves earlier: 8 Dec is now after it and must not be cut.
+        $case->forceFill(['last_day' => '2026-12-07'])->save();
+
+        $this->actingHr()->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-12-10'])->assertSessionHasErrors('absent_stale');
+        $this->assertSame('draft', $run->fresh()->status);
     }
 
     public function test_a_role_without_payroll_rights_cannot_recalculate(): void
