@@ -202,6 +202,7 @@
                                     </div>
                                 @endif
 
+                <div style="padding:0 22px;">@include('partials.payroll.pull-remarks', ['notes' => collect($activeRun->pull_remarks ?? [])->map(fn ($byEmployee) => array_intersect_key($byEmployee, [$p->employee_id => true]))->filter()->all(), 'names' => []])</div>
                 <form method="post" action="{{ route('payroll.payslips.update', $p) }}">
                     @csrf
                     {{-- Earnings (left) and Deductions (right); stacks on a phone. --}}
