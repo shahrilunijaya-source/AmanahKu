@@ -161,6 +161,29 @@ class ClaimMileageFormTest extends TestCase
         $this->assertStringNotContainsString('Rejected', $html);
     }
 
+    public function test_pdf_header_shows_a_range_when_the_months_trips_used_different_rates(): void
+    {
+        $employee = $this->member('employee', 'Azman');
+        $trip = fn (string $date, float $rate, string $vehicle = 'car') => $employee->claims()->create(['tenant_id' => $this->tenant->id, 'type' => 'mileage', 'title' => 'Trip '.$date,
+            'amount' => round(100 * $rate, 2), 'vehicle' => $vehicle, 'distance_km' => 100, 'mileage_rate' => $rate, 'date' => $date, 'status' => 'approved']);
+        $trip('2026-09-02', 0.60);
+        $trip('2026-09-20', 0.80);
+        $trip('2026-09-21', 0.60);
+        $trip('2026-09-22', 0.30, 'motorcycle');
+        $render = fn () => view('pdf.claim-form', ['employee' => $employee, 'claims' => $employee->claims()->orderBy('date')->get(),
+            'month' => now()->setDate(2026, 9, 1), 'rates' => Claim::MILEAGE_RATES])->render();
+
+        $html = $render();
+
+        $this->assertStringContainsString('Kereta : RM0.60 – RM0.80/KM (ikut perjalanan)', $html);
+        $this->assertStringContainsString('Motosikal : RM0.30/KM', $html);
+        // Each row keeps its own rate and amount.
+        foreach (['60.00', '80.00', '30.00', '230.00'] as $amount) {
+            $this->assertStringContainsString($amount, $html);
+        }
+        $this->assertSame(230.0, (float) $employee->claims()->sum('amount'));
+    }
+
     public function test_pdf_prints_the_company_logo_when_one_is_uploaded(): void
     {
         Storage::fake('public');

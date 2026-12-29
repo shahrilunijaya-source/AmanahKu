@@ -13,6 +13,7 @@ use App\Services\DataScope;
 use App\Services\Payroll\AbsentDays;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +34,10 @@ class PayrollAbsentController extends Controller
             'employee_id' => ['nullable', 'integer'],
         ]);
 
-        $employees = $this->runPeople($data);
+        $runPeople = $this->runPeople($data);
+        $employees = $this->inScope($request, $runPeople);
+        // A leaver outside the viewer's data scope is refused, not shown as an empty list.
+        abort_if($employees->count() !== $runPeople->count() && $data['kind'] === 'final', 403);
 
         $candidates = $absentDays->candidates($employees, $data['period']);
         $byId = $employees->keyBy('id');
@@ -76,9 +80,7 @@ class PayrollAbsentController extends Controller
             'lens' => ['nullable', Rule::in(self::READING_LENSES)],
         ]);
 
-        // The attendance report's data scope: a branch/department-restricted viewer reads only their slice (AK-AUTHZ-01).
-        $visible = app(DataScope::class)->visibleEmployeeIds($request->attributes->get('tenantScope', 'company'), $request->attributes->get('employee'));
-        $employees = $this->runPeople($data)->when($visible !== null, fn (Collection $e) => $e->whereIn('id', $visible)->values());
+        $employees = $this->inScope($request, $this->runPeople($data));
         $rows = $absentDays->ledgerRows($employees, $data['period']);
         $staffIds = $employees->pluck('staff_id', 'id');
         $last = $absentDays->lastDayCounted($data['period']);
@@ -108,6 +110,19 @@ class PayrollAbsentController extends Controller
 
     /** The attendance report lenses shown as reading tabs beside the absent list. */
     private const READING_LENSES = ['late', 'short', 'miss', 'remark'];
+
+    /**
+     * The attendance report's data scope: a branch/department-restricted viewer reads only their slice (AK-AUTHZ-01).
+     *
+     * @param  Collection<int, Employee>  $employees
+     * @return Collection<int, Employee>
+     */
+    private function inScope(Request $request, Collection $employees): Collection
+    {
+        $visible = app(DataScope::class)->visibleEmployeeIds($request->attributes->get('tenantScope', 'company'), $request->attributes->get('employee'));
+
+        return $visible === null ? $employees : $employees->whereIn('id', $visible)->values();
+    }
 
     /**
      * Tenant-scoped (BelongsToTenant), the same people createRun() can pay.
@@ -144,6 +159,7 @@ class PayrollAbsentController extends Controller
         $ids = collect($data['days'])->pluck('employee_id')->map(fn ($id) => (int) $id)->unique()->values();
         $employees = Employee::query()->whereIn('id', $ids)->get();
         abort_if($employees->count() !== $ids->count(), 404);
+        abort_if($this->inScope($request, $employees)->count() !== $employees->count(), 403);
         $candidates = $absentDays->candidates($employees, $data['period']);
 
         $days = collect($data['days'])->map(fn (array $d) => ['employee_id' => (int) $d['employee_id'], 'date' => (string) $d['date']])->unique(fn (array $d) => $d['employee_id'].'|'.$d['date']);
@@ -151,18 +167,20 @@ class PayrollAbsentController extends Controller
         $heldOnDraft = Payslip::query()->whereIn('employee_id', $ids)->whereNotNull('absent_dates')
             ->whereHas('payrollRun', fn ($q) => $q->where('status', '!=', 'finalized'))->get(['employee_id', 'absent_dates'])
             ->flatMap(fn (Payslip $p) => array_map(fn (string $d) => $p->employee_id.'|'.$d, $p->absent_dates ?? []))->flip();
+        // Leave still waiting on a held day blocks Unpaid there too, as AbsentDays marks it on a listed day.
+        $waiting = $this->monthRequests($ids->all(), $data['period'], ['submitted', 'verified']);
         foreach ($days as $d) {
             $listed = collect($candidates[$d['employee_id']]['days'] ?? [])->firstWhere('date', $d['date'])
-                ?? (isset($heldOnDraft[$d['employee_id'].'|'.$d['date']]) ? ['date' => $d['date'], 'pending' => false] : null);
+                ?? (isset($heldOnDraft[$d['employee_id'].'|'.$d['date']]) ? ['date' => $d['date'], 'pending' => self::dayStatus($waiting->where('employee_id', $d['employee_id']), $d['date']) !== null] : null);
             if ($listed === null) {
                 return response()->json(['message' => 'A chosen day is no longer a day without clock in. Reload the list.'], 422);
             }
             if ($data['decision'] === 'unpaid' && $listed['pending']) {
-                return response()->json(['message' => 'A day under leave waiting for a decision cannot be Unpaid. Decide the leave first, or mark it Paid.'], 422);
+                return response()->json(['message' => 'A day under leave waiting for a decision cannot be Unpaid. Decide the leave first, or mark it Paid. / Hari dengan cuti yang belum diputuskan tidak boleh Tanpa gaji. Putuskan cuti dahulu, atau tandakan Bergaji.'], 422);
             }
         }
 
-        DB::transaction(function () use ($days, $data, $request) {
+        $save = function () use ($days, $data, $request) {
             foreach ($days as $d) {
                 $match = ['employee_id' => $d['employee_id'], 'date' => $d['date']];
                 if ($data['decision'] === 'clear') {
@@ -177,7 +195,13 @@ class PayrollAbsentController extends Controller
                     'decided_by_id' => $request->user()?->id,
                 ])->save();
             }
-        });
+        };
+        try {
+            DB::transaction($save);
+        } catch (UniqueConstraintViolationException) {
+            // Another save of the same day won the insert: run again, which now updates that row.
+            DB::transaction($save);
+        }
 
         $label = ['unpaid' => 'Unpaid', 'paid' => 'Paid', 'clear' => 'Cleared'][$data['decision']];
         AuditLog::record('Decided days without clock in', $label.' · '.$days->count().' days for '.$days->pluck('employee_id')->unique()->count().' staff · '.$data['period']
@@ -195,6 +219,7 @@ class PayrollAbsentController extends Controller
         $this->authorizeTenantRole($request, ['management', 'hr']);
         // Resolved here, not by route binding, so the tenant scope is on: another company's person is a 404.
         $employee = Employee::query()->findOrFail($employee);
+        abort_if($this->inScope($request, new Collection([$employee]))->isEmpty(), 403);
         $period = $request->validate(['period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/']])['period'];
         $monthStart = CarbonImmutable::parse($period.'-01');
         $from = $monthStart->startOfYear()->toDateString();
