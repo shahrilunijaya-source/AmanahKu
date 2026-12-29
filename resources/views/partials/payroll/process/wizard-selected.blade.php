@@ -12,6 +12,14 @@
         <div><template x-for="id in includedIds()" :key="id"><input type="hidden" name="include_employee_ids[]" :value="id"></template></div>
     </template>
 
+    {{-- Spec A0: a box left unticked with something waiting this month. Warns only; the boxes stay unticked by default. --}}
+    <div x-show="untickedWaiting().length" x-cloak class="pw-out" role="status" data-unticked style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;padding:10px 16px;">
+        <span x-text="untickedLine()"></span>
+        <span style="display:flex;align-items:center;gap:12px;">
+            <button type="button" class="pw-fixlink" style="background:none;border:0;padding:0;cursor:pointer;" @click="step = 1" x-text="t('Back to Month', 'Kembali ke Bulan')">Back to Month</button>
+            <button type="button" class="pw-pillbtn" @click="tickWaiting()" x-text="t('Include all', 'Masukkan semua')">Include all</button>
+        </span>
+    </div>
     <div class="pw-sumbar">
         <button type="button" class="pw-pillbtn" style="padding:0 26px;" @click="step = 1" x-text="t('Back', 'Kembali')">Back</button>
         <div style="text-align:center;">

@@ -6,6 +6,7 @@ namespace App\Services\Payroll;
 
 use App\Models\Claim;
 use App\Models\Employee;
+use App\Models\FixedTransaction;
 use App\Models\LeaveRequest;
 use App\Models\OffboardingCase;
 use App\Models\OvertimeRequest;
@@ -38,7 +39,7 @@ final class FinaliseCheck
         $today = ($today ?? CarbonImmutable::today())->startOfDay();
         $from = CarbonImmutable::parse($run->period.'-01');
         $to = $from->endOfMonth()->startOfDay();
-        $slips = $run->payslips()->with('employee:id,name,joined_at,resigned_at,last_working_day')->get();
+        $slips = $run->payslips()->with('employee')->get();
         $ids = $slips->pluck('employee_id')->all();
         $names = $slips->pluck('employee.name', 'employee_id');
         $review = route('app.screen', ['screen' => 'payroll-review', 'tab' => 'individual', 'run' => $run->id]);
@@ -55,26 +56,46 @@ final class FinaliseCheck
         $overlaps = fn ($q) => $q->where('date_from', '<=', $to->toDateString())->where('date_to', '>=', $from->toDateString());
         $used = fn (string $column) => Payslip::whereNotNull($column)->pluck($column)->flatten()->filter()->unique()->all();
 
+        // What this month has waiting that no payslip holds: approved, unpaid claims due by the cut-off, overtime, unpaid leave.
+        $waiting = [
+            'claims' => Claim::whereIn('employee_id', $ids)->where('status', 'approved')->whereNull('paid_at')
+                ->whereNotIn('id', $used('claim_ids'))->where($dueByCutoff)->get(['employee_id']),
+            'overtime' => $inPeriod(OvertimeRequest::whereIn('employee_id', $ids)->where('status', 'approved')->whereNull('paid_at')
+                ->whereNotIn('id', $used('overtime_request_ids')), 'ot_date')->get(['employee_id']),
+            'unpaid' => $overlaps(LeaveRequest::whereIn('employee_id', $ids)->where('status', 'approved')->whereNull('paid_at')
+                ->whereHas('leaveType', fn ($q) => $q->where('is_unpaid', true))->whereNotIn('id', $used('unpaid_leave_request_ids')))->get(['employee_id']),
+        ];
+
+        // 9. Made without a box that has records waiting: only a new draft with the box ticked takes them.
+        $absentPulled = (bool) ($run->pull_options['absent'] ?? false);
+        $skipped = collect([
+            'fixed' => $run->pulls('fixed') ? collect() : FixedTransaction::whereIn('employee_id', $ids)->activeDuring($run->period)->get(['employee_id']),
+            'claims' => $run->pulls('claims') ? collect() : $waiting['claims'],
+            'overtime' => $run->pulls('overtime') ? collect() : $waiting['overtime'],
+            'unpaid' => $run->pulls('unpaid') ? collect() : $waiting['unpaid'],
+            'absent' => $absentPulled ? collect() : collect(array_keys($this->absent->candidates($slips->pluck('employee')->filter(), $run->period, $run->id, $today)))
+                ->map(fn (int $id) => (object) ['employee_id' => $id]),
+        ])->map($who)->filter();
+        if ($skipped->isNotEmpty()) {
+            $labels = ['fixed' => ['Monthly allowance/deduction', 'Elaun/Potongan bulanan'], 'claims' => ['Claims', 'Tuntutan'], 'overtime' => ['Overtime', 'Lebih masa'],
+                'unpaid' => ['Unpaid leave', 'Cuti tanpa gaji'], 'absent' => ['Days without clock in', 'Hari tanpa clock in']];
+            $list = fn (int $i, string $staff) => $skipped->map(fn (array $people, string $src) => $labels[$src][$i].' ('.count($people).' '.$staff.')')->implode(', ');
+            $points[] = ['key' => 'unticked', 'url' => route('app.screen', ['screen' => 'payroll-process', 'tab' => 'monthly']),
+                'names' => $skipped->flatten()->unique()->sort()->values()->all(),
+                'en' => 'This draft was made without: '.$list(0, 'staff').'. To include them, delete this draft and process again with the box ticked.',
+                'ms' => 'Draf ini dibuat tanpa: '.$list(1, 'staf').'. Untuk memasukkannya, padam draf ini dan proses semula dengan kotak ditanda.'];
+        }
+
         // 1. Approved since the draft was made: every approved, unpaid claim due this month that no payslip holds.
         if ($run->pulls('claims')) {
-            $add('claims_late', $who(Claim::whereIn('employee_id', $ids)->where('status', 'approved')->whereNull('paid_at')
-                ->whereNotIn('id', $used('claim_ids'))->where($dueByCutoff)->get(['employee_id'])),
+            $add('claims_late', $who($waiting['claims']),
                 'approved claims due this month are not in this draft. They go into next month, or delete this draft and process it again.',
                 'tuntutan diluluskan yang patut dibayar bulan ini tiada dalam draf ini. Ia masuk bulan depan, atau padam draf ini dan proses semula.',
                 route('app.screen', 'claims-all'));
         }
 
         // 2. Approved since a payslip was calculated: a save on that payslip pulls them.
-        $late = collect();
-        if ($run->pulls('overtime')) {
-            $late = $late->merge($inPeriod(OvertimeRequest::whereIn('employee_id', $ids)->where('status', 'approved')->whereNull('paid_at')
-                ->whereNotIn('id', $used('overtime_request_ids')), 'ot_date')->get(['employee_id']));
-        }
-        if ($run->pulls('unpaid')) {
-            $late = $late->merge($overlaps(LeaveRequest::whereIn('employee_id', $ids)->where('status', 'approved')->whereNull('paid_at')
-                ->whereHas('leaveType', fn ($q) => $q->where('is_unpaid', true))->whereNotIn('id', $used('unpaid_leave_request_ids')))->get(['employee_id']));
-        }
-        $add('recalculate', $who($late),
+        $add('recalculate', $who(collect()->merge($run->pulls('overtime') ? $waiting['overtime'] : [])->merge($run->pulls('unpaid') ? $waiting['unpaid'] : [])),
             'payslips miss overtime or unpaid leave approved after they were calculated. Open the payslip, Save & recalculate.',
             'slip belum ambil kira lebih masa atau cuti tanpa gaji yang diluluskan selepas ia dikira. Buka slip, Simpan & kira semula.',
             $review);
@@ -100,7 +121,7 @@ final class FinaliseCheck
         }
 
         // 5. Days without clock in nobody has decided, when this run pulls absent days.
-        if ($run->pull_options['absent'] ?? false) {
+        if ($absentPulled) {
             $decided = PayrollAbsentDecision::forMonth($ids, $run->period);
             $held = $slips->pluck('absent_dates', 'employee_id');
             $open = collect($this->absent->candidates($slips->pluck('employee')->filter(), $run->period, $run->id, $today))

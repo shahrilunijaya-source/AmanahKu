@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Models\AttendanceRecord;
 use App\Models\Claim;
 use App\Models\Employee;
+use App\Models\FixedTransaction;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\OffboardingCase;
@@ -52,6 +53,8 @@ class PayrollFinaliseCheckTest extends TestCase
     {
         $e = Employee::create(['tenant_id' => $this->tenant->id, 'name' => $name, 'staff_id' => 'AC-'.$name, 'status' => 'active', 'workload' => 'green',
             'nric' => '880101-14-5500', 'date_of_birth' => '1988-01-01', 'joined_at' => $joined, 'salary' => $salary]);
+        // No clock in expected, so a month without attendance has no days to decide; the absent test switches it back.
+        $e->forceFill(['payroll_only' => true])->save();
         SalaryStructure::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $e->id, 'basic_salary' => $salary,
             'bank_name' => 'Maybank', 'bank_code' => 'MBBEMYKL', 'bank_account_no' => '1', 'epf_no' => '1', 'socso_no' => '1', 'tax_no' => 'SG1']);
 
@@ -193,6 +196,7 @@ class PayrollFinaliseCheckTest extends TestCase
 
     public function test_days_without_clock_in_not_decided_when_the_run_pulls_absent_days(): void
     {
+        $this->worker->forceFill(['payroll_only' => false])->save();
         for ($d = CarbonImmutable::parse('2026-12-01'); $d->toDateString() <= '2026-12-28'; $d = $d->addDay()) {
             if ($d->isWeekday() && ! in_array($d->toDateString(), ['2026-12-03'], true)) {
                 AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'date' => $d->toDateString(),
@@ -215,6 +219,48 @@ class PayrollFinaliseCheckTest extends TestCase
             PayrollAbsentDecision::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'date' => $date, 'decision' => 'paid', 'remark' => 'Site visit']);
         }
         $this->assertArrayNotHasKey('absent_open', $this->points($run));
+    }
+
+    public function test_a_draft_made_without_a_box_that_has_records_waiting(): void
+    {
+        $item = PayrollItem::where('code', 'staff-loan')->firstOrFail();
+        FixedTransaction::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'payroll_item_id' => $item->id,
+            'amount' => 100, 'start_period' => '2026-01', 'prorate' => false]);
+        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'type' => 'expense',
+            'title' => 'Taxi', 'amount' => 40, 'status' => 'approved', 'date' => '2026-12-10', 'created_at' => '2026-12-10 10:00']);
+        $this->post(route('payroll.runs.create'), ['period' => '2026-12', 'payment_date' => '2026-12-31',
+            'pull_fixed' => '0', 'pull_claims' => '0', 'pull_overtime' => '0', 'pull_unpaid' => '0'])->assertSessionHasNoErrors();
+
+        $points = $this->points(PayrollRun::firstOrFail());
+
+        $this->assertSame(['Worker'], $points['unticked']['names']);
+        $this->assertSame('Draf ini dibuat tanpa: Elaun/Potongan bulanan (1 staf), Tuntutan (1 staf). Untuk memasukkannya, padam draf ini dan proses semula dengan kotak ditanda.', $points['unticked']['ms']);
+        // Claims not pulled at all are this point, not "approved after the draft".
+        $this->assertArrayNotHasKey('claims_late', $points);
+    }
+
+    public function test_a_draft_with_every_box_ticked_has_no_unticked_point(): void
+    {
+        $item = PayrollItem::where('code', 'staff-loan')->firstOrFail();
+        FixedTransaction::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'payroll_item_id' => $item->id,
+            'amount' => 100, 'start_period' => '2026-01', 'prorate' => false]);
+
+        $this->assertArrayNotHasKey('unticked', $this->points($this->makeRun()));
+    }
+
+    public function test_wizard_review_warns_about_unticked_boxes_and_include_all_ticks_the_same_boxes(): void
+    {
+        $html = $this->get('/app/payroll-process?tab=monthly')->assertOk()->getContent();
+
+        // The line shows only while a source is unticked and its Lihat count is above zero.
+        $this->assertStringContainsString('x-show="untickedWaiting().length"', $html);
+        $this->assertStringContainsString('filter(([src]) => ! this.pulls[src] && this.pvCount(src) > 0)', $html);
+        // "Masukkan semua" sets the same pulls.* the step 1 boxes are bound to (x-model), so the post is the same as ticking by hand.
+        $this->assertStringContainsString('@click="tickWaiting()"', $html);
+        $this->assertStringContainsString('tickWaiting() { this.untickedWaiting().forEach(w => { this.pulls[w.src] = true; }); }', $html);
+        foreach (['fixed', 'claims', 'overtime', 'unpaid', 'absent'] as $src) {
+            $this->assertStringContainsString('name="pull_'.$src.'" value="1" x-model="pulls.'.$src.'"', $html);
+        }
     }
 
     public function test_a_finalized_run_has_no_panel(): void
