@@ -347,9 +347,10 @@ class PayrollNavigationTest extends TestCase
         $run->forceFill(['status' => 'draft', 'finalized_at' => null])->save();
 
         $this->acting($this->hr)->post(route('payroll.runs.approve', $run))
-            ->assertRedirect(route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id]));
+            ->assertRedirect(route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => '2026', 'run' => $run->id]));
+        // The run's own year, so a December run still shows when HR works in January.
         $this->acting($this->hr)->post(route('payroll.runs.delete', $run))
-            ->assertRedirect(route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout']));
+            ->assertRedirect(route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => '2026']));
     }
 
     public function test_form_screen_links_form_e_and_profile_links_my_payroll(): void

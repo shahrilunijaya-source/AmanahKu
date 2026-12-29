@@ -1969,7 +1969,7 @@ class PayrollController extends Controller
         abort_unless($run->isEditable(), 422, 'This payroll run is finalized and locked.');
 
         // No pay figures in the audit line: line managers can read Audit Logs.
-        $done = [];
+        $done = $byHand = [];
         foreach (app(AbsentDays::class)->staleForRun($run, $this->absentCapFor($run)) as $item) {
             $payslip = $run->payslips()->with(['payrollRun', 'employee'])->findOrFail($item['payslip_id']);
             // Only these four values reach updatePayslip: the query string is cleared too, so nothing else posted
@@ -1984,13 +1984,17 @@ class PayrollController extends Controller
             $request->attributes->set('absent_recheck', true);
             $this->updatePayslip($request, $payslip);
             $done[] = $item['name'].': '.implode(', ', array_keys($item['dates']));
+            foreach ($item['unpaid_by_hand'] as [$hintEn, $hintMs]) {
+                $byHand[] = $item['name'].': '.$hintEn.' / '.$hintMs;
+            }
         }
         if ($done !== []) {
             AuditLog::record('Recalculated payslips for days no longer without clock in', $run->label.' · '.implode('; ', $done));
         }
 
         return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
-            ->with('ok', $done === [] ? 'Nothing to recalculate.' : 'Recalculated, these days are no longer cut: '.implode('; ', $done).'. Finalize when ready.');
+            ->with('ok', $done === [] ? 'Nothing to recalculate.' : 'Recalculated, these days are no longer cut: '.implode('; ', $done).'.'
+                .($byHand === [] ? ' Finalize when ready.' : ' '.implode(' ', $byHand)));
     }
 
     /** A final run's last working day (also from the offboarding case), the same cap createRun and updatePayslip use. */
@@ -2143,7 +2147,7 @@ class PayrollController extends Controller
         });
         AuditLog::record('Approved payroll run', $run->label);
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll approved. Finalize to issue payslips.');
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payroll approved. Finalize to issue payslips.');
     }
 
     public function finalizeRun(Request $request, PayrollRun $run): RedirectResponse
@@ -2283,7 +2287,7 @@ class PayrollController extends Controller
         // Checked again under a row lock inside publish(): two requests at once publish once.
         abort_unless($this->publish($run), 422, 'This run has already been published.');
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payslips published and employees notified in the app and by email.');
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payslips published and employees notified in the app and by email.');
     }
 
     /**
@@ -2413,7 +2417,7 @@ class PayrollController extends Controller
             $label.' ('.$period.')'.($wasFinalized ? ' · claims/overtime/unpaid-leave reversed to unpaid' : ''),
         );
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout'])->with('ok', $label.' payroll run deleted.');
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($period, 0, 4)])->with('ok', $label.' payroll run deleted.');
     }
 
     /**

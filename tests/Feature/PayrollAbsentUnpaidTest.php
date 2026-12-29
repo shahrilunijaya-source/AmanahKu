@@ -794,6 +794,67 @@ class PayrollAbsentUnpaidTest extends TestCase
         $this->finalize($run)->assertRedirect($payout);
     }
 
+    // ── Fix 3 ─────────────────────────────────────────────────────────
+
+    private function runWithoutUnpaidPull(): PayrollRun
+    {
+        $this->clockAllExcept($this->worker, ['2026-12-03', '2026-12-17']);
+        $this->createRun([$this->worker->id => ['2026-12-03', '2026-12-17']], extra: ['pull_unpaid' => '0'])->assertSessionHasNoErrors();
+
+        return PayrollRun::firstOrFail();
+    }
+
+    public function test_unpaid_leave_in_a_run_that_does_not_pull_it_tells_hr_to_type_the_days(): void
+    {
+        $run = $this->runWithoutUnpaidPull();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17', unpaid: true);
+        $hintMs = 'Cuti tanpa gaji diluluskan untuk 17 Dis. Run ini tidak menarik cuti tanpa gaji: isi Hari Tanpa Gaji pada slip selepas kira semula.';
+        $hintEn = 'Unpaid leave approved for 17 Dec. This run does not pull unpaid leave: enter the unpaid days on the payslip after recalculating.';
+
+        $this->finalize($run)->assertSessionHas('absentStale', fn (array $st) => $st[$run->id][$this->slip()->id]['dates'] === ['2026-12-17' => [$hintEn, $hintMs]]);
+        $this->actingHr()->get(route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => 2026]))->assertSee($hintMs);
+
+        $this->recheck($run)->assertSessionHas('ok', fn (string $m) => str_contains($m, $hintEn) && str_contains($m, $hintMs));
+        // No change to how pulls work: the day leaves the cut and nothing pulls the leave.
+        $this->assertSame(['2026-12-03'], $this->slip()->absent_dates);
+        $this->assertNull($this->slip()->unpaid_leave_request_ids);
+        $this->assertEqualsWithDelta(1.0, (float) $this->slip()->unpaid_days, 0.001);
+    }
+
+    public function test_the_type_it_in_hint_is_left_out_when_hr_already_overrode_unpaid_days(): void
+    {
+        $run = $this->runWithoutUnpaidPull();
+        $this->actingHr()->post("/app/payroll/payslips/{$this->slip()->id}", ['unpaid_days' => 2])->assertRedirect();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17', unpaid: true);
+
+        $this->finalize($run)->assertSessionHas('absentStale', fn (array $st) => $st[$run->id][$this->slip()->id]['dates'] === ['2026-12-17' => ['Leave approved for 17 Dec', 'Cuti diluluskan untuk 17 Dis']]);
+        $this->recheck($run)->assertSessionHas('ok', fn (string $m) => ! str_contains($m, 'does not pull unpaid leave') && str_contains($m, 'Finalize when ready'));
+        $this->assertEqualsWithDelta(2.0, (float) $this->slip()->unpaid_days, 0.001);
+    }
+
+    public function test_paid_leave_in_a_run_that_does_not_pull_unpaid_leave_gets_no_hint(): void
+    {
+        $run = $this->runWithoutUnpaidPull();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+
+        $this->finalize($run)->assertSessionHas('absentStale', fn (array $st) => $st[$run->id][$this->slip()->id]['unpaid_by_hand'] === []);
+    }
+
+    public function test_approve_publish_and_delete_land_on_the_run_s_year(): void
+    {
+        $run = $this->runWithTwoDays();
+        $payout = fn (bool $withRun = true) => route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => '2026'] + ($withRun ? ['run' => $run->id] : []));
+
+        $this->actingHr()->post(route('payroll.runs.approve', $run))->assertRedirect($payout());
+        $this->finalize($run)->assertRedirect($payout());
+        $this->actingHr()->post(route('payroll.runs.publish', $run))->assertRedirect($payout());
+
+        $draft = $this->employee('Second');
+        $this->actingHr()->post(route('payroll.runs.create'), ['period' => '2026-11', 'kind' => 'monthly', 'payment_date' => '2026-11-30', 'include_employee_ids' => [$draft->id]])->assertSessionHasNoErrors();
+        $november = PayrollRun::where('period', '2026-11')->firstOrFail();
+        $this->actingHr()->post(route('payroll.runs.delete', $november))->assertRedirect(route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => '2026']));
+    }
+
     public function test_someone_with_a_shift_roster_this_month_is_flagged(): void
     {
         $this->clockAllExcept($this->worker, ['2026-12-03']);

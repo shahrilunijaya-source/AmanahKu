@@ -120,7 +120,7 @@ final class AbsentDays
      * A handful of queries per run, never one per person.
      *
      * @param  string|null  $lastWorkingDay  a final run's last working day, the cap createRun() used
-     * @return array<int, array{payslip_id: int, name: string, dates: array<string, array{0: string, 1: string}>}> keyed by payslip id
+     * @return array<int, array{payslip_id: int, name: string, dates: array<string, array{0: string, 1: string}>, unpaid_by_hand: list<array{0: string, 1: string}>}> keyed by payslip id
      */
     public function staleForRun(PayrollRun $run, ?string $lastWorkingDay = null): array
     {
@@ -146,7 +146,7 @@ final class AbsentDays
         $clocked = AttendanceRecord::query()->whereIn('employee_id', $ids)->whereNotNull('clock_in')
             ->where('date', '>=', $dates->min())->where('date', '<', CarbonImmutable::parse($dates->max())->addDay()->toDateString())->get();
         $leave = LeaveRequest::query()->whereIn('employee_id', $ids)->whereIn('status', ['approved', ...self::UNDECIDED])
-            ->where('date_from', '<', CarbonImmutable::parse($dates->max())->addDay()->toDateString())->where('date_to', '>=', $dates->min())->get();
+            ->where('date_from', '<', CarbonImmutable::parse($dates->max())->addDay()->toDateString())->where('date_to', '>=', $dates->min())->with('leaveType')->get();
         $holidays = PublicHoliday::query()->where('date', '>=', $dates->min())->where('date', '<', CarbonImmutable::parse($dates->max())->addDay()->toDateString())
             ->pluck('date')->map(fn ($d) => $d->toDateString())->all();
 
@@ -158,7 +158,13 @@ final class AbsentDays
                 [$en, $ms] = [$day->locale('en')->translatedFormat('j M'), $day->locale('ms')->translatedFormat('j M')];
                 $covering = $leave->first(fn (LeaveRequest $l) => $l->employee_id === $slip->employee_id
                     && $date >= $l->date_from->toDateString() && $date <= $l->date_to->toDateString());
+                // Unpaid leave HR must type in by hand: this run does not pull it, and no unpaid-days override is set yet.
+                $unpaidByHand = $covering?->status === 'approved' && $covering->leaveType?->is_unpaid && ! $run->pulls('unpaid') && ! $slip->unpaid_days_overridden;
                 $reasons[$date] = match (true) {
+                    $unpaidByHand => [
+                        'Unpaid leave approved for '.$en.'. This run does not pull unpaid leave: enter the unpaid days on the payslip after recalculating.',
+                        'Cuti tanpa gaji diluluskan untuk '.$ms.'. Run ini tidak menarik cuti tanpa gaji: isi Hari Tanpa Gaji pada slip selepas kira semula.',
+                    ],
                     $covering?->status === 'approved' => ['Leave approved for '.$en, 'Cuti diluluskan untuk '.$ms],
                     $clocked->contains(fn (AttendanceRecord $r) => $r->employee_id === $slip->employee_id && $r->date->toDateString() === $date) => ['Clocked in on '.$en, 'Ada clock in pada '.$ms],
                     $covering !== null => ['Leave waiting for a decision on '.$en, 'Cuti belum diputuskan pada '.$ms],
@@ -166,7 +172,9 @@ final class AbsentDays
                     default => ['No longer a day without clock in: '.$en, 'Bukan lagi hari tanpa clock in: '.$ms],
                 };
             }
-            $out[$slipId] = ['payslip_id' => $slipId, 'name' => $slip->employee->name, 'dates' => $reasons];
+            $out[$slipId] = ['payslip_id' => $slipId, 'name' => $slip->employee->name, 'dates' => $reasons, 'unpaid_by_hand' => array_values(array_filter(
+                $reasons, fn (array $r) => str_starts_with($r[0], 'Unpaid leave approved for ')
+            ))];
         }
 
         return $out;
