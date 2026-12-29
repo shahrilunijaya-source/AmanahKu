@@ -1,0 +1,100 @@
+{{-- Absent list, leave cross-check (spec SPEC-20261229-absent-leave-popup). Runs as a nested Alpine scope on the
+     absent section of wizard-selected, so it reads the wizard's absent, absentOn, period and t(). Read only: the
+     filter and popup never change which days are listed or cuttable (AbsentDays decides that). --}}
+<script>
+function absentLeave(leaveUrl) {
+    return {
+        absentFilter: 'all',
+        popup: { open: false, person: null, loading: false, error: false, month: [], year: [], approvalsUrl: '', showYear: false, opener: null },
+        /** none = no request; decided = rejected or cancelled; waiting = still waiting for a decision. */
+        absentDayLeave(p, d) { return (p.leave || {})[d.date] || null; },
+        absentDayGroup(p, d) { const l = this.absentDayLeave(p, d); return ! l ? 'none' : (l.status === 'waiting' ? 'waiting' : 'decided'); },
+        absentShownDays(p) { return this.absentFilter === 'all' ? p.days : p.days.filter(d => this.absentDayGroup(p, d) === this.absentFilter); },
+        absentShown() { return this.absentPeople().filter(p => this.absentShownDays(p).length); },
+        absentFilterCount(f) { return this.absentPeople().reduce((n, p) => n + (f === 'all' ? p.days.length : p.days.filter(d => this.absentDayGroup(p, d) === f).length), 0); },
+        /** Select all acts only on the days the filter shows: these three shadow the wizard's own for this section. */
+        absentShownTickable(p) { return this.absentShownDays(p).filter(d => ! d.pending); },
+        absentEveryone() { return this.absentShown().filter(p => ! p.no_clock); },
+        absentTickAll(people, value) { people.forEach(p => this.absentShownTickable(p).forEach(d => { this.absentOn[this.absentKey(p, d)] = value; })); },
+        absentAllOn(people) { const keys = people.flatMap(p => this.absentShownTickable(p).map(d => this.absentKey(p, d))); return keys.length > 0 && keys.every(k => this.absentOn[k]); },
+        absentLeaveLabel(p, d) {
+            const l = this.absentDayLeave(p, d);
+            if (! l) return this.t('No request', 'Tiada permohonan');
+            const word = { waiting: ['waiting', 'menunggu'], rejected: ['rejected', 'ditolak'], cancelled: ['cancelled', 'dibatalkan'] }[l.status] || [l.status, l.status];
+            return this.t(l.type.en + ' ' + word[0], l.type.ms + ' ' + word[1]);
+        },
+        absentLeaveTone(p, d) { const l = this.absentDayLeave(p, d); return ! l ? null : (l.status === 'waiting' ? 'amber' : 'red'); },
+        leaveStatusLabel(s) { return { approved: this.t('Approved', 'Diluluskan'), waiting: this.t('Waiting', 'Menunggu'), rejected: this.t('Rejected', 'Ditolak'), cancelled: this.t('Cancelled', 'Dibatalkan') }[s] || s; },
+        leaveStatusTone(s) { return ({ approved: 'success', waiting: 'amber', rejected: 'red' })[s] || null; },
+        leaveDate(date) { return new Date(date + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { day: 'numeric', month: 'short', year: 'numeric' }); },
+        leaveRange(r) { return r.from === r.to ? this.leaveDate(r.from) : this.leaveDate(r.from) + ' – ' + this.leaveDate(r.to); },
+        periodLabel() { return this.period ? new Date(this.period + '-01T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { month: 'short', year: 'numeric' }) : ''; },
+        popupPerson() { return this.absent.people.find(p => p.id === this.popup.person) || null; },
+        openLeave(p, el) {
+            this.popup = { open: true, person: p.id, loading: true, error: false, month: [], year: [], approvalsUrl: '', showYear: false, opener: el };
+            this.$nextTick(() => this.$refs.leaveClose?.focus());
+            fetch(leaveUrl.replace('__ID__', p.id) + '?' + new URLSearchParams({ period: this.period }), { headers: { Accept: 'application/json' } })
+                .then(r => r.ok ? r.json() : Promise.reject(r))
+                .then(d => { if (this.popup.person === p.id) Object.assign(this.popup, { loading: false, month: d.month, year: d.year, approvalsUrl: d.approvals_url }); })
+                .catch(() => { if (this.popup.person === p.id) Object.assign(this.popup, { loading: false, error: true }); });
+        },
+        closeLeave() { const el = this.popup.opener; this.popup.open = false; this.popup.person = null; el?.focus(); },
+    };
+}
+</script>
+<style>.pw-absent-name:hover > span:first-child, .pw-absent-name:focus-visible > span:first-child { text-decoration: underline; }</style>
+
+<template x-teleport="body">
+    <div x-show="popup.open" x-cloak class="uj-dialog-overlay" @keydown.escape.window="popup.open && closeLeave()"
+         style="position:fixed;inset:0;z-index:200;padding:20px;background:rgba(31,30,26,.55);backdrop-filter:blur(2px);">
+        <div @click.outside="closeLeave()" class="uj-slide" role="dialog" aria-modal="true" aria-labelledby="pw-leave-title"
+             style="width:100%;max-width:620px;margin:auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 24px 70px rgba(31,30,26,.30);display:flex;flex-direction:column;max-height:88vh;">
+            <div style="padding:18px 22px;border-bottom:1px solid var(--hairline);display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+                <div style="min-width:0;">
+                    <h2 id="pw-leave-title" style="font-size:17px;font-weight:600;color:var(--ink);margin:0;" x-text="(popupPerson()?.name || '') + ' · ' + t('Leave', 'Cuti')"></h2>
+                    <div style="font-size:12px;color:var(--muted);margin-top:2px;" x-text="[popupPerson()?.staff_id, popupPerson()?.department].filter(Boolean).join(' · ')"></div>
+                </div>
+                <button type="button" x-ref="leaveClose" @click="closeLeave()" :aria-label="t('Close', 'Tutup')"
+                        style="width:30px;height:30px;border-radius:8px;flex-shrink:0;color:var(--muted);background:var(--canvas);font-size:17px;line-height:1;">×</button>
+            </div>
+            <div style="padding:16px 22px;overflow-y:auto;display:flex;flex-direction:column;gap:14px;">
+                <div x-show="popup.loading" style="font-size:12.5px;color:var(--muted);" x-text="t('Loading leave...', 'Memuatkan cuti...')"></div>
+                <div x-show="popup.error" style="font-size:12.5px;color:var(--error);" x-text="t('Could not load leave. Try again.', 'Cuti tidak dapat dimuatkan. Cuba lagi.')"></div>
+                <div x-show="! popup.loading && ! popup.error">
+                    <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;" x-text="t('Leave requests in ', 'Permohonan cuti dalam ') + periodLabel()"></div>
+                    <div x-show="! popup.month.length" style="font-size:13px;color:var(--muted);padding:6px 0;" x-text="t('No leave requests in ', 'Tiada permohonan cuti dalam ') + periodLabel()"></div>
+                    <template x-for="r in popup.month" :key="'m' + r.id">
+                        @include('partials.payroll.process.absent-leave-row')
+                    </template>
+                    <div x-show="popup.year.length" style="margin-top:10px;">
+                        <button type="button" @click="popup.showYear = ! popup.showYear" :aria-expanded="popup.showYear" style="font-size:12.5px;font-weight:600;color:var(--accent, var(--ink));background:none;"
+                                x-text="(popup.showYear ? '▾ ' : '▸ ') + t('Rest of the year', 'Selebihnya tahun ini') + ' (' + popup.year.length + ')'"></button>
+                        <div x-show="popup.showYear">
+                            <template x-for="r in popup.year" :key="'y' + r.id">
+                                @include('partials.payroll.process.absent-leave-row')
+                            </template>
+                        </div>
+                    </div>
+                </div>
+                <div x-show="popupPerson()" style="border-top:1px solid var(--hairline);padding-top:12px;">
+                    <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;" x-text="t('Days without clock in, ', 'Hari tanpa clock in, ') + periodLabel()"></div>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                        <template x-for="d in (popupPerson()?.days || [])" :key="'pd' + d.date">
+                            <label class="pw-fbtn" style="width:auto;height:auto;min-height:32px;margin:0;padding:4px 10px;display:inline-flex;align-items:center;gap:6px;"
+                                   :style="d.pending ? { cursor: 'not-allowed', background: 'var(--canvas)', color: 'var(--muted)' } : { cursor: 'pointer' }">
+                                <input type="checkbox" x-model="absentOn[absentKey(popupPerson(), d)]" :disabled="d.pending" style="accent-color:var(--red);">
+                                <span x-text="absentDay(d.date)"></span>
+                                <span class="uj-stamp" :data-tone="absentLeaveTone(popupPerson(), d)" style="font-size:10.5px;" x-text="absentLeaveLabel(popupPerson(), d)"></span>
+                            </label>
+                        </template>
+                    </div>
+                </div>
+            </div>
+            <div style="padding:12px 22px;border-top:1px solid var(--hairline);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <a x-show="popup.approvalsUrl" :href="popup.approvalsUrl" target="_blank" rel="noopener" style="font-size:13px;font-weight:500;color:var(--ink);text-decoration:underline;"
+                   x-text="t('Open in Leave › Approvals ↗', 'Buka di Cuti › Kelulusan ↗')"></a>
+                <button type="button" class="uj-btn" @click="closeLeave()" x-text="t('Done', 'Selesai')"></button>
+            </div>
+        </div>
+    </div>
+</template>
