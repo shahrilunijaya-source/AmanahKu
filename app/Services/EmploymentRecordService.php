@@ -213,6 +213,56 @@ final class EmploymentRecordService
         };
     }
 
+    /**
+     * Enter or correct the confirmation date of staff who are no longer on probation (often
+     * imported as active, with no Confirmed row). Only confirmed_at and the Timeline move:
+     * status, salary and every other field stay as they are. The latest Confirmed row of the
+     * current employment moves with it; without one, a Confirmed row is added. Throws before
+     * writing anything.
+     */
+    public function correctConfirmationDate(Employee $e, string $confirmedOn, ?Employee $by = null): void
+    {
+        $problem = $this->confirmationDateProblem($e, $confirmedOn);
+        if ($problem !== null) {
+            throw new EmploymentTransitionException($problem);
+        }
+
+        DB::transaction(function () use ($e, $confirmedOn, $by) {
+            $was = $e->confirmed_at?->toDateString();
+            $hire = $this->hireRow($e);
+            // Only a row after the current hire: a rehire's earlier employment keeps its own confirmation.
+            $row = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')
+                ->when($hire, fn ($q) => $q->where('id', '>', $hire->id))->orderByDesc('id')->first();
+            $e->forceFill(['confirmed_at' => $confirmedOn])->save();
+            $row
+                ? $row->forceFill(['effective_on' => $confirmedOn])->save()
+                : $this->record($e, 'confirmed', $confirmedOn, app()->isLocale('ms') ? 'Tarikh pengesahan direkodkan pada profil.' : 'Confirmation date recorded on the profile.', $by, null);
+            AuditLog::change($e, 'confirmed_at', $was, $confirmedOn);
+        });
+    }
+
+    /**
+     * Why $confirmedOn (Y-m-d) cannot be this person's confirmation date, or null when it can.
+     * The one rule for the profile edit and the bulk Excel update. A future date is allowed,
+     * as Progression > Confirmation allows it. $joinedOn is the joined date it is checked
+     * against when that changes in the same save.
+     */
+    public function confirmationDateProblem(Employee $e, string $confirmedOn, ?string $joinedOn = null): ?string
+    {
+        $show = fn (string $date) => CarbonImmutable::parse($date)->format('d M Y');
+        $joinedOn ??= $e->joined_at?->toDateString();
+        $leftOn = ($e->last_working_day ?? $e->resigned_at)?->toDateString();
+        $ms = app()->isLocale('ms');
+
+        return match (true) {
+            $e->status === 'probation' => $ms ? 'Staf ini masih dalam percubaan. Sahkan mereka melalui Kemajuan Kerjaya > Pengesahan.' : 'This person is still on probation. Confirm them through Progression > Confirmation.',
+            $confirmedOn < self::EARLIEST_JOINED_ON => ($ms ? 'Tarikh pengesahan tidak boleh sebelum ' : 'Confirmation date cannot be before ').$show(self::EARLIEST_JOINED_ON).'.',
+            $joinedOn !== null && $confirmedOn < $joinedOn => ($ms ? 'Tarikh pengesahan tidak boleh sebelum tarikh mula kerja (' : 'Confirmation date cannot be before the joined date (').$show($joinedOn).').',
+            $leftOn !== null && $confirmedOn > $leftOn => ($ms ? 'Tarikh pengesahan tidak boleh selepas tarikh berhenti (' : 'Confirmation date cannot be after the leaving date (').$show($leftOn).').',
+            default => null,
+        };
+    }
+
     /** The Hired or Rehired row that set the current joined date. */
     private function hireRow(Employee $e): ?EmployeeProgression
     {

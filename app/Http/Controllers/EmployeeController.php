@@ -113,6 +113,7 @@ class EmployeeController extends Controller
                 ...($employee->user_id ? [Rule::unique('users', 'email')->ignore($employee->user_id)] : [])],
             'staff_id' => ['nullable', 'string', 'max:50', $this->activeUnique('staff_id', $tenantId, $employee->id)],
             'joined_at' => ['nullable', 'date', 'before_or_equal:today'],
+            'confirmed_at' => ['nullable', 'date'],
             'date_of_birth' => ['nullable', 'date', 'before:today'],
             'position_id' => ['nullable', 'integer', $this->inTenant('positions', $tenantId)],
             'salary' => ['nullable', 'numeric', 'min:0', 'max:10000000'],
@@ -155,12 +156,26 @@ class EmployeeController extends Controller
             // today, matching store() / import(). A changed date also moves the Hired timeline
             // row; it runs first because it can refuse the date before anything is written.
             $joinedOn = $data['joined_at'] ?? $employee->joined_at?->toDateString() ?? now()->toDateString();
+            // Confirmation date: checked against the new joined date before anything is written.
+            // Clearing one is refused: it would orphan the Confirmed timeline row, and a wrong
+            // date is corrected, not erased. Absent (probation staff see it disabled) = unchanged.
+            $confirmedOn = isset($data['confirmed_at']) ? Carbon::parse($data['confirmed_at'])->toDateString() : null;
+            if ($request->has('confirmed_at') && $confirmedOn === null && $employee->confirmed_at !== null) {
+                return ['confirmed_at', app()->isLocale('ms') ? 'Tarikh pengesahan tidak boleh dikosongkan. Betulkan kepada tarikh lain.' : 'The confirmation date cannot be cleared. Correct it to another date instead.'];
+            }
+            $confirmedOn = $confirmedOn === $employee->confirmed_at?->toDateString() ? null : $confirmedOn;
+            if ($confirmedOn !== null && ($problem = app(EmploymentRecordService::class)->confirmationDateProblem($employee, $confirmedOn, Carbon::parse($joinedOn)->toDateString())) !== null) {
+                return ['confirmed_at', $problem];
+            }
             if ($joinedOn !== $employee->joined_at?->toDateString()) {
                 try {
                     app(EmploymentRecordService::class)->correctJoinedDate($employee, Carbon::parse($joinedOn)->toDateString());
                 } catch (EmploymentTransitionException $ex) {
                     return ['joined_at', $ex->getMessage()];
                 }
+            }
+            if ($confirmedOn !== null) {
+                app(EmploymentRecordService::class)->correctConfirmationDate($employee, $confirmedOn, $request->attributes->get('employee'));
             }
 
             $employee->update([
@@ -407,12 +422,12 @@ class EmployeeController extends Controller
         ]);
     }
 
-    /** Excel template for the bulk joined date update: every current staff member and their joined date today. */
+    /** Excel template for the bulk joined and confirmation date update: every current staff member and their dates today. */
     public function joinedDatesTemplate(JoinedDateBulkUpdate $bulk): BinaryFileResponse
     {
         $this->authorizePermission('staff.update');
         $path = Xlsx::write('Joined dates', JoinedDateBulkUpdate::HEADER, $bulk->templateRows(app(CurrentTenant::class)->id(), $this->joinedDateStaffIds(request())),
-            textColumns: [JoinedDateBulkUpdate::NEW_DATE_COLUMN], blankRows: JoinedDateBulkUpdate::BLANK_ROWS);
+            textColumns: [JoinedDateBulkUpdate::NEW_DATE_COLUMN, JoinedDateBulkUpdate::NEW_CONFIRMATION_COLUMN], blankRows: JoinedDateBulkUpdate::BLANK_ROWS);
 
         return response()->download($path, 'amanahku-joined-dates.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
     }
@@ -449,7 +464,7 @@ class EmployeeController extends Controller
 
         [$applied, $skipped] = $bulk->apply($plan['changes'], $tenantId, $this->joinedDateStaffIds($request));
         $ms = app()->isLocale('ms');
-        $msg = $ms ? $applied.' tarikh mula kerja dikemas kini.' : $applied.' joined '.($applied === 1 ? 'date' : 'dates').' updated.';
+        $msg = $ms ? 'Tarikh '.$applied.' staf dikemas kini.' : 'Dates updated for '.$applied.' staff.';
 
         return $skipped === []
             ? back()->with('ok', $msg)
