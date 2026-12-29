@@ -853,4 +853,20 @@ class LeaveScreenTabsTest extends TestCase
             ->assertSee($needle, false)
             ->assertSee('overflows() { const m = this.t(); return !!(m && m.unplanned); }', false);
     }
+
+    public function test_annual_leave_is_never_behind_the_show_more_button_whatever_it_is_called(): void
+    {
+        // Live calls it "Annual Leave"; an exact match on "annual" hid it behind "Show the other 2 types".
+        $this->annual->update(['name' => 'Annual Leave']);
+        $others = collect(['Medical', 'Emergency', 'Replacement', 'Compassionate', 'Marriage'])
+            ->map(fn (string $name) => LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => $name, 'entitlement' => 5]));
+        $staff = $this->member('employee', 'Staff');
+        $others->each(fn (LeaveType $type) => LeaveBalance::create(['employee_id' => $staff->id, 'leave_type_id' => $type->id, 'balance' => 5]));
+
+        $html = $this->screenAs($staff)->assertOk()->getContent();
+
+        $this->assertMatchesRegularExpression('/@click="pick\('.$this->annual->id.'\)"\s*>/', $html, 'Annual Leave is always shown.');
+        $this->assertMatchesRegularExpression('/@click="pick\('.$others[3]->id.'\)"\s*x-show="showAll"/', $html, 'Compassionate stays behind the button.');
+        $this->assertStringContainsString('Show the other 2 types', $html);
+    }
 }
