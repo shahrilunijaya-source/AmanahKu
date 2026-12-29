@@ -270,8 +270,10 @@
                 foreach ($editableTypes as $t) {
                     $bal = $row?->get($t->id);
                     // def: what the rules give this person this year (length-of-service tier or flat).
+                    // cf: days carried in from last year, part of the total but never typed here.
                     $gridCells[$e->id.'_'.$t->id] = ['on' => $bal !== null, 'bal' => $bal, 'ent' => $entRow?->get($t->id),
-                        'def' => \App\Services\LeaveLedger::ruleEntitlement($e, $t, now()->year)];
+                        'def' => \App\Services\LeaveLedger::ruleEntitlement($e, $t, now()->year),
+                        'cf' => (float) ($e->leaveBalances->firstWhere('leave_type_id', $t->id)?->carriedDays() ?? 0)];
                     $rowKeys[$e->id][] = $e->id.'_'.$t->id;
                 }
             }
@@ -287,6 +289,8 @@
             .lbx-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--surface, #fff); box-shadow: inset 0 -1px 0 var(--hairline); }
             .lbx-scroll thead th:first-child { left: 0; z-index: 3; }
             .lbx-scroll tbody td { border-bottom: 1px solid var(--hairline-soft); }
+            /* Phone: the sticky staff column was wider than the screen and hid every type column. */
+            @media (max-width: 640px) { .lbx-scroll td[role=rowheader] { padding-left: 12px !important; padding-right: 8px !important; } .lbx-scroll td[role=rowheader] > div { max-width: 112px; overflow: hidden; text-overflow: ellipsis; } }
             .lbx-cell { scroll-margin: 84px 0 0 240px; cursor: pointer; outline: none; transition: background-color 120ms ease; }
             @media (hover: hover) and (pointer: fine) { .lbx-cell:hover { background: var(--canvas); } }
             .lbx-cell:focus-visible, .lbx-cell.is-sel { background: var(--canvas); box-shadow: inset 0 0 0 1.5px var(--red); }
@@ -307,7 +311,8 @@
                   cells: @js((object) $gridCells), orig: @js((object) $gridCells),
                   fmt(v) { return v === null || v === '' || isNaN(v) ? '0' : String(Number(Number(v).toFixed(1))); },
                   tid(k) { return k.split('_')[1]; },
-                  tot(k) { const c = this.cells[k]; return c.ent !== null ? c.ent : c.def; },
+                  own(k) { const c = this.cells[k]; return c.ent !== null ? c.ent : c.def; },
+                  tot(k) { return this.own(k) + (this.cells[k].cf || 0); },
                   pct(k) { const t = this.tot(k); return t > 0 ? Math.max(0, Math.min(1, (this.cells[k].bal || 0) / t)) : 0; },
                   low(k) { const c = this.cells[k], t = this.tot(k); return c.on && t > 0 && (c.bal || 0) / t <= 0.25; },
                   changed(k, f) { return this.cells[k][f] !== this.orig[k][f]; },
@@ -372,7 +377,7 @@
                     <button type="button" class="lbx-btn" :class="f === 'custom' && 'on'" @click="f = 'custom'" x-text="$store.ui.lang==='en' ? 'Custom total' : 'Jumlah khas'">Custom total</button>
                 </div>
                 <div style="margin-left:auto;display:flex;align-items:center;gap:14px;font-size:11.5px;color:var(--muted);">
-                    <span><b style="font-family:var(--font-mono);color:var(--ink);font-weight:600;">9</b><span style="font-family:var(--font-mono);"> / 14</span> = <span x-text="$store.ui.lang==='en' ? 'days left / entitled this year' : 'baki hari / kelayakan tahun ini'">days left / entitled this year</span></span>
+                    <span><b style="font-family:var(--font-mono);color:var(--ink);font-weight:600;">9</b><span style="font-family:var(--font-mono);"> / 14</span> = <span x-text="$store.ui.lang==='en' ? 'days left / entitled this year, +N carried from last year' : 'baki hari / kelayakan tahun ini, +N dibawa dari tahun lepas'">days left / entitled this year, +N carried from last year</span></span>
                     <span style="display:flex;align-items:center;gap:5px;"><span style="width:6px;height:6px;border-radius:50%;background:var(--red);"></span><span x-text="$store.ui.lang==='en' ? 'custom total' : 'jumlah khas'">custom total</span></span>
                 </div>
             </div>
@@ -398,7 +403,7 @@
                                         {{-- Not an entitlement — salary not paid for a day not worked. No quota
                                              to open, and open to everyone, so there is nothing to tick. --}}
                                         <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;"
-                                             x-text="$store.ui.lang==='en' ? 'no quota, open to all' : 'tiada kuota, untuk semua'">no quota, open to all</div>
+                                             x-text="$store.ui.lang==='en' ? 'no quota · days used {{ now()->year }}' : 'tiada kuota · hari digunakan {{ now()->year }}'">no quota · days used {{ now()->year }}</div>
                                     @elseif ($type->deducts_from_leave_type_id)
                                         {{-- Spends another type's balance, so there is nothing to open here. --}}
                                         <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;"
@@ -425,7 +430,7 @@
                             @php $row = $balanceMatrix->get($e->id); @endphp
                             <tr x-show="hit({{ $loop->index }})">
                                 <td role="rowheader" style="position:sticky;left:0;z-index:1;background:var(--surface,#fff);padding:9px 16px;">
-                                    <div style="font-weight:600;color:var(--ink);white-space:nowrap;">{{ $e->display_name }}</div>
+                                    <div style="font-weight:600;color:var(--ink);white-space:nowrap;" title="{{ $e->display_name }}">{{ $e->display_name }}</div>
                                     <div style="font-size:11px;color:var(--muted);white-space:nowrap;">{{ $e->position ?? '—' }}@if ($e->display_name !== $e->name) · {{ $e->name }}@endif</div>
                                 </td>
                                 @foreach ($leaveTypes as $type)
@@ -434,7 +439,8 @@
                                         {{-- Read-only: the balance is the sum of the grants, not something typed here. --}}
                                         <td style="padding:9px 12px;font-size:12.5px;color:var(--muted);font-family:var(--font-mono);">{{ $cell === null ? '—' : $days($cell) }}</td>
                                     @elseif ($type->is_unpaid)
-                                        <td style="padding:9px 12px;font-size:12.5px;color:var(--muted);font-family:var(--font-mono);">—</td>
+                                        {{-- Read-only count of approved Unpaid days this year: no input, never saved. --}}
+                                        <td data-k="unpaid-used" style="padding:9px 12px;font-size:12.5px;color:var(--ink);font-family:var(--font-mono);font-weight:600;">{{ $days($unpaidUsed[$e->id] ?? 0) ?: '0' }}</td>
                                     @elseif ($type->deducts_from_leave_type_id)
                                         @php $src = $row?->get($type->deducts_from_leave_type_id); @endphp
                                         <td style="padding:9px 12px;font-size:12.5px;color:var(--muted);font-family:var(--font-mono);">{{ $src === null ? '—' : $days($src) }}</td>
@@ -452,7 +458,10 @@
                                             <div x-show="cells['{{ $k }}'].on" @if ($cell === null) style="display:none;" @endif>
                                                 <div style="font-family:var(--font-mono);white-space:nowrap;display:flex;align-items:center;gap:4px;">
                                                     <span style="font-weight:600;color:var(--ink);" x-text="fmt(cells['{{ $k }}'].bal)">{{ $days($cell) }}</span>
-                                                    <span style="font-size:11.5px;color:var(--muted);">/ <span x-text="fmt(tot('{{ $k }}'))">{{ $days($entitlementMatrix->get($e->id)?->get($type->id) ?? ($gridCells[$k]['def'] ?? $type->entitlement)) }}</span></span>
+                                                    <span style="font-size:11.5px;color:var(--muted);">/ <span x-text="fmt(own('{{ $k }}'))">{{ $days($entitlementMatrix->get($e->id)?->get($type->id) ?? ($gridCells[$k]['def'] ?? $type->entitlement)) }}</span></span>
+                                                    @if (($gridCells[$k]['cf'] ?? 0) > 0)
+                                                        <span style="font-size:11px;color:var(--info);" :title="$store.ui.lang==='en' ? '{{ $days($gridCells[$k]['cf']) }} carried from {{ now()->year - 1 }}' : '{{ $days($gridCells[$k]['cf']) }} dibawa dari {{ now()->year - 1 }}'">+{{ $days($gridCells[$k]['cf']) }}<span class="sr-only" x-text="$store.ui.lang==='en' ? ' carried from {{ now()->year - 1 }}' : ' dibawa dari {{ now()->year - 1 }}'"> carried from {{ now()->year - 1 }}</span></span>
+                                                    @endif
                                                     <span x-show="custom('{{ $k }}')" x-cloak style="width:5px;height:5px;border-radius:50%;background:var(--red);" :title="$store.ui.lang==='en' ? 'Custom total' : 'Jumlah khas'"><span class="sr-only" x-text="$store.ui.lang==='en' ? 'custom total' : 'jumlah khas'"></span></span>
                                                     <span x-show="dirty('{{ $k }}')" x-cloak style="width:5px;height:5px;border-radius:50%;background:#a8670b;" :title="$store.ui.lang==='en' ? 'Not saved yet' : 'Belum disimpan'"><span class="sr-only" x-text="$store.ui.lang==='en' ? 'not saved yet' : 'belum disimpan'"></span></span>
                                                 </div>
@@ -513,12 +522,16 @@
                                     <span style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;" x-text="$store.ui.lang==='en' ? 'Days left' : 'Baki hari'"></span>
                                     <input type="number" step="0.5" min="0" max="9999" :value="cells[sel].bal ?? ''" @input="if ($event.target.value !== '') cells[sel].bal = num($event.target.value)" x-ref="daysLeft"
                                            style="width:100%;height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:7px;font-size:13px;font-family:var(--font-mono);background:#fff;color:var(--ink);outline:none;" />
-                                    <span style="display:block;font-size:11px;color:var(--muted);margin-top:4px;" x-text="$store.ui.lang==='en' ? 'Includes days carried forward' : 'Termasuk hari dibawa ke hadapan'"></span>
+                                    <span style="display:block;font-size:11px;color:var(--muted);margin-top:4px;" x-text="cells[sel].cf > 0
+                                        ? ($store.ui.lang==='en' ? 'Includes ' + fmt(cells[sel].cf) + ' days carried from {{ now()->year - 1 }}' : 'Termasuk ' + fmt(cells[sel].cf) + ' hari dibawa dari {{ now()->year - 1 }}')
+                                        : ($store.ui.lang==='en' ? 'Includes days carried forward' : 'Termasuk hari dibawa ke hadapan')"></span>
                                 </label>
                                 <div style="background:var(--canvas);border-radius:8px;padding:9px 12px;">
                                     <div style="font-size:11.5px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'Used so far' : 'Telah digunakan'"></div>
                                     <div style="font-family:var(--font-mono);font-size:18px;font-weight:600;color:var(--ink);margin-top:1px;"><span x-text="fmt(Math.max(0, tot(sel) - (cells[sel].bal || 0)))"></span><span style="font-size:11px;color:var(--muted);font-weight:400;" x-text="$store.ui.lang==='en' ? ' days' : ' hari'"></span></div>
-                                    <div style="font-size:11px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'Entitled minus days left' : 'Kelayakan tolak baki'"></div>
+                                    <div style="font-size:11px;color:var(--muted);" x-text="cells[sel].cf > 0
+                                        ? ($store.ui.lang==='en' ? fmt(own(sel)) + ' for {{ now()->year }} + ' + fmt(cells[sel].cf) + ' carried, minus days left' : fmt(own(sel)) + ' untuk {{ now()->year }} + ' + fmt(cells[sel].cf) + ' dibawa, tolak baki')
+                                        : ($store.ui.lang==='en' ? 'Entitled minus days left' : 'Kelayakan tolak baki')"></div>
                                 </div>
                             </div></div>
                             <p x-show="cells[sel].on && (cells[sel].bal === null || cells[sel].bal < 0 || (cells[sel].ent !== null && cells[sel].ent < 0))" style="margin:8px 0 0;font-size:12px;color:var(--red);" x-text="$store.ui.lang==='en' ? 'Enter a number of 0 or more.' : 'Masukkan nombor 0 atau lebih.'"></p>

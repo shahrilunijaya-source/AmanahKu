@@ -92,7 +92,7 @@ class LeaveSetupTest extends TestCase
         // Unpaid is not an entitlement — it is salary not paid for a day not worked, so
         // there is no running total to open and everyone can take it.
         $this->assertDatabaseMissing('leave_balances', ['leave_type_id' => $unpaid->id]);
-        $this->asHr()->get('/app/leave-setup')->assertOk()->assertSee('no quota, open to all');
+        $this->asHr()->get('/app/leave-setup')->assertOk()->assertSee('no quota · days used');
 
         // Nor can an entitlement be typed back onto the type itself.
         $this->asHr()->post("/app/leave-setup/types/{$unpaid->id}", [

@@ -97,9 +97,10 @@
         ->get(['date', 'name'])->mapWithKeys(fn ($h) => [$h->date->toDateString() => $h->name])->all();
 
     // The four types an employee actually reaches for. The other six are a click away
-    // rather than in a ten-row dropdown that buries the common case.
+    // rather than in a ten-row dropdown that buries the common case. Matched without a
+    // trailing "leave": a company that calls it "Annual Leave" must still see it up front.
     $primarySlugs = ['annual', 'medical', 'emergency', 'replacement'];
-    $primary = $leaveTypes->filter(fn ($t) => in_array(strtolower($t->name), $primarySlugs, true));
+    $primary = $leaveTypes->filter(fn ($t) => in_array(strtolower(\App\Models\LeaveType::bareName($t->name)), $primarySlugs, true));
     $primary = $primary->isEmpty() ? $leaveTypes->take(4) : $primary;
     $rest = $leaveTypes->reject(fn ($t) => $primary->contains('id', $t->id));
 
@@ -445,6 +446,11 @@
                                     @endphp
                                     <b>{{ $fmtDays($bal->balance) }}</b>
                                     <span x-text="$store.ui.lang==='en' ? 'of {{ $fmtDays($bal->effectiveEntitlement()) }} left{{ $yearLabel }}' : 'dari {{ $fmtDays($bal->effectiveEntitlement()) }} baki{{ $yearLabel }}'"></span>
+                                    @if ($bal->carriedDays() > 0)
+                                        {{-- One pool: the split says where the total came from, not which days go first. --}}
+                                        <span class="uj-lv-type-next uj-lv-type-carry"
+                                              x-text="$store.ui.lang==='en' ? '{{ $fmtDays($bal->yearEntitlement()) }} for {{ $bal->year }} + {{ $fmtDays($bal->carriedDays()) }} carried from {{ $bal->year - 1 }}' : '{{ $fmtDays($bal->yearEntitlement()) }} untuk {{ $bal->year }} + {{ $fmtDays($bal->carriedDays()) }} dibawa dari {{ $bal->year - 1 }}'"></span>
+                                    @endif
                                     @if ($next)
                                         {{-- December: next year's balance sits beside this one, since a request can reach into it. --}}
                                         <span class="uj-lv-type-next" style="display:block;margin-top:2px;"

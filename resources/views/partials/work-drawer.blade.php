@@ -243,7 +243,7 @@
                         </span>
 
                         <span class="wd-plabel" data-tip-below data-tip-start data-tip-wrap :data-tip="$store.ui.lang==='en' ? 'Helper does part of the work. FYI only watches.' : 'Pembantu buat sebahagian kerja. FYI hanya lihat.'" x-text="$store.ui.lang==='en' ? 'People' : 'Orang'">People</span>
-                        <span class="wd-pval">
+                        <span class="wd-pval" style="position:relative;">
                             <span class="wd-chiprow">
                                 <template x-if="!drawer.locked">
                                     <template x-for="p in drawer.card.participants" :key="p.id">
@@ -269,12 +269,12 @@
                                 <template x-if="!drawer.card.participants.length">
                                     <span class="wd-inline wd-inline--empty" style="margin:0;padding-left:0;" x-text="$store.ui.lang==='en' ? 'Just you' : 'Anda sahaja'"></span>
                                 </template>
-                                <span style="position:relative;display:inline-block;" x-show="!drawer.locked && availablePeople.length">
+                                <span style="display:inline-block;" x-show="!drawer.locked && availablePeople.length">
                                     <button type="button" class="wd-add" @click="drawer.peopleQuery = ''; drawer.peopleMenuOpen = !drawer.peopleMenuOpen; if (drawer.peopleMenuOpen) $nextTick(() => $refs.peopleSearch.focus())"
                                             aria-haspopup="menu" :aria-expanded="drawer.peopleMenuOpen ? 'true' : 'false'">
                                         <span x-text="$store.ui.lang==='en' ? '+ Add someone' : '+ Tambah orang'"></span>
                                     </button>
-                                    <div class="wd-menu" x-show="drawer.peopleMenuOpen" x-cloak @click.outside="drawer.peopleMenuOpen = false" role="menu" style="top:28px;left:0;right:auto;width:300px;max-width:calc(100vw - 32px);max-height:220px;overflow:auto;transform-origin:top left;">
+                                    <div class="wd-menu" x-show="drawer.peopleMenuOpen" x-cloak @click.outside="drawer.peopleMenuOpen = false" role="menu" style="top:100%;left:0;right:0;margin-top:4px;transform-origin:top left;max-height:220px;overflow-x:hidden;overflow-y:auto;">
                                         <input type="search" class="wd-inline" style="margin:0 0 4px;width:100%;" x-ref="peopleSearch" x-model="drawer.peopleQuery"
                                                @keydown.escape.stop="drawer.peopleMenuOpen = false"
                                                :placeholder="$store.ui.lang==='en' ? 'Search name or nickname' : 'Cari nama atau gelaran'"

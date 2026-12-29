@@ -56,7 +56,20 @@
 
     // Ledger: every type the person carries a real entitlement in, with the days
     // already spent and the days still awaiting a decision.
-    $pendingByType = $pending->groupBy('leave_type_id')->map(fn ($g) => (float) $g->sum('days'));
+    // Emergency spends Annual's balance, so its pending days are counted on Annual's line.
+    // Split by year as LeaveLedger::pendingDays() does: a January request seen in December
+    // is pending on next year's balance, and a request across 31 December on both.
+    $pendingByTypeYear = [];
+    foreach ($pending as $r) {
+        $balanceTypeId = $r->leaveType?->deducts_from_leave_type_id ?: $r->leave_type_id;
+        foreach (\App\Services\LeaveLedger::daysByYear($r) as $y => $d) {
+            $pendingByTypeYear[$balanceTypeId][$y] = ($pendingByTypeYear[$balanceTypeId][$y] ?? 0.0) + $d;
+        }
+    }
+    // A line without a year (a granted quota) counts every pending day of its type.
+    $pendingFor = fn ($b) => (float) ($b->year
+        ? ($pendingByTypeYear[$b->leave_type_id][$b->year] ?? 0.0)
+        : array_sum($pendingByTypeYear[$b->leave_type_id] ?? []));
     // A granted type (Replacement) carries no yearly entitlement: its quota is the sum of
     // what HR has granted, so that sum is the denominator its line counts against.
     $myGrants = $myLeaveGrants ?? collect();
@@ -161,6 +174,12 @@
                     <span x-text="$store.ui.lang==='en'
                         ? 'Balances count approved days only. Days still awaiting a decision show in amber.'
                         : 'Baki mengira hari yang diluluskan sahaja. Hari yang masih menunggu keputusan ditunjukkan dalam warna amber.'"></span>
+                    @if ($ledger->contains(fn ($b) => $b->carriedDays() > 0))
+                        {{-- One pool: nothing records whether carried or new days go first, so nothing here says so. --}}
+                        <span x-text="$store.ui.lang==='en'
+                            ? 'Days carried from {{ now()->year - 1 }} join this year\'s days in one balance.'
+                            : 'Hari yang dibawa dari {{ now()->year - 1 }} digabung dengan hari tahun ini dalam satu baki.'"></span>
+                    @endif
                 </p>
                 <div class="uj-card">
                     @foreach ($ledger as $b)
@@ -169,10 +188,14 @@
                             $m = $leaveMeta[$slug] ?? [null, '#8a8f98', '#eef0f2', '', ''];
                             $quota = $quotaFor($b);
                             $usedDays = max(0, $quota - (float) $b->balance);
-                            $pendDays = $pendingByType->get($b->leave_type_id, 0.0);
+                            $carried = $b->carriedDays();
+                            $own = $quota - $carried;
+                            $over = max(0, -(float) $b->balance);
+                            $granted = (bool) $b->leaveType?->is_hr_granted_only;
+                            $pendDays = $pendingFor($b);
                             $w = fn ($v) => $quota > 0 ? min(100, $v / $quota * 100) : 0;
                         @endphp
-                        <div class="uj-lv-led">
+                        <div class="uj-lv-led" style="--acc:{{ $m[1] }};">
                             <span class="uj-lv-led-ico" style="background:{{ $m[2] }};">
                                 @include('partials.leave-type-icon', ['slug' => $slug, 'accent' => $m[1]])
                             </span>
@@ -189,19 +212,58 @@
                                            x-text="$store.ui.lang==='en' ? '{{ $b->year + 1 }}: {{ $num($ledNext['left']) }} of {{ $num($ledNext['quota']) }}' : '{{ $b->year + 1 }}: {{ $num($ledNext['left']) }} dari {{ $num($ledNext['quota']) }}'"></small>
                                 @endif
                             </span>
-                            <span class="uj-lv-led-bar">
-                                <i data-k="used" style="width:{{ $w($usedDays) }}%;"></i>
+                            @php
+                                // One bar, full width = the year's days + carried. Taken, pending, then what is
+                                // left in the type colour with the carried part hatched at the right end; that
+                                // part shrinks only when fewer days are left than were carried.
+                                $leftDays = max(0, (float) $b->balance - $pendDays);
+                                $carryLeft = min($carried, $leftDays);
+                            @endphp
+                            <span class="uj-lv-led-bar" aria-hidden="true">
+                                @if ($usedDays > 0)<i data-k="used" style="width:{{ $w($usedDays) }}%;"></i>@endif
                                 @if ($pendDays > 0)<i data-k="pend" style="width:{{ $w($pendDays) }}%;"></i>@endif
+                                @if ($leftDays - $carryLeft > 0)<i data-k="own" style="width:{{ $w($leftDays - $carryLeft) }}%;"></i>@endif
+                                @if ($carryLeft > 0)<i data-k="carry" style="width:{{ $w($carryLeft) }}%;"></i>@endif
                             </span>
-                            <span class="uj-lv-led-v">
+                            <span class="uj-lv-led-v" @if ($over > 0) data-over @endif>
                                 <b>{{ $num($b->balance) }}</b>
-                                <span x-text="$store.ui.lang==='en' ? 'of {{ $num($quota) }}' : 'dari {{ $num($quota) }}'">of {{ $num($quota) }}</span>
+                                <span x-text="$store.ui.lang==='en' ? 'days left' : 'hari lagi'">days left</span>
+                            </span>
+                            <span class="uj-lv-led-key">
+                                @if ($granted)
+                                    <span><i data-k="own"></i><span x-text="$store.ui.lang==='en' ? '{{ $num($quota) }} days granted' : '{{ $num($quota) }} hari diberi'">{{ $num($quota) }} days granted</span></span>
+                                @else
+                                    <span><i data-k="own"></i><span x-text="$store.ui.lang==='en' ? '{{ $num($own) }} days for {{ $b->year }}' : '{{ $num($own) }} hari untuk {{ $b->year }}'">{{ $num($own) }} days for {{ $b->year }}</span></span>
+                                @endif
+                                @if ($carried > 0)
+                                    <span><i data-k="carry"></i><span x-text="$store.ui.lang==='en' ? '+ {{ $num($carried) }} days carried from {{ $b->year - 1 }}' : '+ {{ $num($carried) }} hari dibawa dari {{ $b->year - 1 }}'">+ {{ $num($carried) }} days carried from {{ $b->year - 1 }}</span></span>
+                                @endif
+                                @if ($usedDays > 0)
+                                    <span><i data-k="used"></i><span x-text="$store.ui.lang==='en' ? '{{ $num($usedDays) }} days taken' : '{{ $num($usedDays) }} hari dah diambil'">{{ $num($usedDays) }} days taken</span></span>
+                                @endif
                                 @if ($pendDays > 0)
-                                    <em x-text="$store.ui.lang==='en' ? '{{ $num($pendDays) }} pending' : '{{ $num($pendDays) }} menunggu'"></em>
+                                    <span><i data-k="pend"></i><span x-text="$store.ui.lang==='en' ? '{{ $num($pendDays) }} pending' : '{{ $num($pendDays) }} menunggu'">{{ $num($pendDays) }} pending</span></span>
+                                @endif
+                                @if ($over > 0)
+                                    <span data-k="over" x-text="$store.ui.lang==='en' ? '{{ $num($over) }} over the balance' : 'Terlebih {{ $num($over) }} hari'">{{ $num($over) }} over the balance</span>
                                 @endif
                             </span>
                         </div>
                     @endforeach
+                    @if ($leaveTypes->contains('is_unpaid', true))
+                        {{-- A bare count, shown at 0 too: there is no quota, so no "of", bar or "left". --}}
+                        @php $unpaidMeta = $leaveMeta['unpaid']; @endphp
+                        <div class="uj-lv-led" data-k="unpaid" style="--acc:{{ $unpaidMeta[1] }};">
+                            <span class="uj-lv-led-ico" style="background:{{ $unpaidMeta[2] }};">
+                                @include('partials.leave-type-icon', ['slug' => 'unpaid', 'accent' => $unpaidMeta[1]])
+                            </span>
+                            <span class="uj-lv-led-n" x-text="$store.ui.lang==='en' ? 'Unpaid leave {{ now()->year }}' : 'Cuti tanpa gaji {{ now()->year }}'">Unpaid leave {{ now()->year }}</span>
+                            <span class="uj-lv-led-v">
+                                <b>{{ $num($myUnpaidUsed ?? 0) }}</b>
+                                <span x-text="$store.ui.lang==='en' ? 'days used' : 'hari dah digunakan'">days used</span>
+                            </span>
+                        </div>
+                    @endif
                 </div>
             </div>
         @endif
@@ -290,7 +352,16 @@
                                     </div>
                                 @endif
                                 @include('partials.leave-timeline', ['r' => $r, 'assignedVerifiers' => $leaveVerifiers])
-                                @if (in_array($r->status, ['submitted', 'verified'], true) || ($r->status === 'approved' && ! $r->paid_at && $r->date_from->isFuture()))
+                                @php
+                                    // A part a finalized payroll run already deducted: the server refuses the
+                                    // cancel, so say why instead of offering the button.
+                                    $paidPart = $r->status === 'approved' && $r->date_from->isFuture() ? $r->paidPart() : null;
+                                    $paidNote = $paidPart?->paidPayslipMessage();
+                                @endphp
+                                @if ($paidNote)
+                                    <div data-paid-note style="margin-top:11px;font-size:var(--t-sm);color:var(--muted);"
+                                         x-text="$store.ui.lang==='en' ? @js($paidNote['en']) : @js($paidNote['ms'])">{{ $paidNote['en'] }}</div>
+                                @elseif (in_array($r->status, ['submitted', 'verified'], true) || ($r->status === 'approved' && $r->date_from->isFuture()))
                                     <form method="post" action="{{ route('leave.cancel', $r) }}" style="margin-top:11px;">
                                         @csrf
                                         <button type="submit" class="uj-btn-ghost" style="height:34px;padding:0 14px;font-size:var(--t-sm);">

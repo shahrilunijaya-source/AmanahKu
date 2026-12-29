@@ -11,15 +11,34 @@ use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 /**
- * Spec F13: the email a staff member gets when the run holding their payslip is
- * published. Deliberately carries no figures beyond the net pay the in-app notice
- * already shows — the payslip itself stays behind the login.
+ * Spec F13: the email a staff member gets when HR publishes the run holding their
+ * payslip (and, for a run published before that email existed, from payroll:payslip-ready
+ * on the 5th). It names the month and links to the payslip behind the login; it carries
+ * no money amount at all (decided 29 Dec 2026). Only the payslip id and the words for the
+ * email are kept, so no amount sits in the queued job either.
  */
 class PayslipPublished extends Notification implements ShouldQueue
 {
     use Queueable;
 
-    public function __construct(private Payslip $payslip) {}
+    public readonly int $payslipId;
+
+    public readonly string $label;
+
+    /**
+     * The payment date as the email states it, or null to leave the line out: final pay
+     * held for CP22A stays out of the bank file until HR releases it, so the run's date
+     * is not true for that person.
+     */
+    public readonly ?string $paymentDate;
+
+    public function __construct(Payslip $payslip)
+    {
+        $run = $payslip->payrollRun;
+        $this->payslipId = $payslip->id;
+        $this->label = $run->label ?? 'payroll';
+        $this->paymentDate = $payslip->held_for_cp22a ? null : ($run?->payment_date?->format('j F Y') ?? 'to be confirmed');
+    }
 
     /** @return array<int, string> */
     public function via(object $notifiable): array
@@ -29,15 +48,12 @@ class PayslipPublished extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
-        $run = $this->payslip->payrollRun;
-        $label = $run !== null ? $run->label : 'payroll';
-
-        return (new MailMessage)
-            ->subject('Your '.$label.' payslip is ready')
+        $mail = (new MailMessage)
+            ->subject('Your '.$this->label.' payslip is ready')
             ->greeting('Hi '.$notifiable->name.',')
-            ->line('Your payslip for '.$label.' has been issued.')
-            ->line('Net pay: RM '.number_format((float) $this->payslip->net_pay, 2))
-            ->action('View payslip', route('app.screen', ['screen' => 'payroll-my', 'payslip' => $this->payslip->id]))
-            ->line('Payment date: '.($run?->payment_date?->format('j F Y') ?? 'to be confirmed').'.');
+            ->line('Your payslip for '.$this->label.' has been issued.')
+            ->action('View payslip', route('app.screen', ['screen' => 'payroll-my', 'payslip' => $this->payslipId]));
+
+        return $this->paymentDate === null ? $mail : $mail->line('Payment date: '.$this->paymentDate.'.');
     }
 }

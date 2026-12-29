@@ -197,4 +197,88 @@ class PayrollRunUnlockTest extends TestCase
         $this->assertNotNull($ot->fresh()->paid_at);
         $this->assertNotNull($leave->fresh()->paid_at);
     }
+
+    /**
+     * Another request changes the run row after this request's route binding loaded it
+     * but before it writes: only the row in the database knows, the bound model is stale.
+     *
+     * @param  array<string, mixed>  $columns
+     */
+    private function changedRightAfterLoad(PayrollRun $run, array $columns): void
+    {
+        $done = false;
+        PayrollRun::retrieved(function (PayrollRun $loaded) use ($run, $columns, &$done) {
+            if (! $done && $loaded->id === $run->id) {
+                $done = true;
+                PayrollRun::whereKey($run->id)->toBase()->update($columns);
+            }
+        });
+    }
+
+    public function test_unlock_at_the_same_moment_as_a_publish_still_leaves_an_unpublished_draft(): void
+    {
+        $run = $this->createRun();
+        $this->actingHr()->post("/app/payroll/runs/{$run->id}/finalize")->assertRedirect();
+        $this->changedRightAfterLoad($run, ['published_at' => now()]);
+
+        $this->unlock($run)->assertRedirect();
+
+        $run->refresh();
+        $this->assertSame('draft', $run->status);
+        $this->assertNull($run->published_at);
+    }
+
+    public function test_unlock_of_a_run_unlocked_in_the_meantime_is_rejected(): void
+    {
+        $run = $this->finalizedRun();
+        $this->changedRightAfterLoad($run, ['status' => 'draft', 'finalized_at' => null, 'published_at' => null]);
+
+        $this->unlock($run)->assertStatus(422);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'UNLOCKED FINALIZED PAYROLL RUN']);
+    }
+
+    public function test_unlock_of_a_run_marked_paid_in_the_meantime_is_rejected(): void
+    {
+        $run = $this->finalizedRun();
+        $this->changedRightAfterLoad($run, ['paid_at' => now()]);
+
+        $this->unlock($run)->assertStatus(422);
+        $this->assertSame('finalized', $run->fresh()->status);
+    }
+
+    public function test_mark_paid_on_a_run_unlocked_in_the_meantime_is_rejected(): void
+    {
+        $run = $this->finalizedRun();
+        $this->changedRightAfterLoad($run, ['status' => 'draft', 'finalized_at' => null, 'published_at' => null]);
+
+        $this->actingHr()->post("/app/payroll/runs/{$run->id}/mark-paid")->assertStatus(422);
+        $this->assertNull($run->fresh()->paid_at);
+    }
+
+    public function test_approve_of_a_run_finalized_in_the_meantime_is_rejected(): void
+    {
+        $run = $this->createRun();
+        $this->changedRightAfterLoad($run, ['status' => 'finalized', 'finalized_at' => now(), 'published_at' => now()]);
+
+        $this->actingHr()->post("/app/payroll/runs/{$run->id}/approve")->assertStatus(422);
+        $this->assertSame('finalized', $run->fresh()->status);
+    }
+
+    public function test_finalize_of_a_run_finalized_in_the_meantime_is_rejected(): void
+    {
+        $run = $this->createRun();
+        $this->changedRightAfterLoad($run, ['status' => 'finalized', 'finalized_at' => now()]);
+
+        $this->actingHr()->post("/app/payroll/runs/{$run->id}/finalize")->assertStatus(422);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'Finalized payroll run']);
+    }
+
+    public function test_deleting_a_draft_that_was_finalized_in_the_meantime_is_rejected(): void
+    {
+        $run = $this->createRun();
+        $this->changedRightAfterLoad($run, ['status' => 'finalized', 'finalized_at' => now()]);
+
+        $this->actingHr()->post("/app/payroll/runs/{$run->id}/delete")->assertStatus(422);
+        $this->assertNotNull($run->fresh());
+    }
 }
