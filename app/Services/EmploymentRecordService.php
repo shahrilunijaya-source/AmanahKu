@@ -73,25 +73,31 @@ final class EmploymentRecordService
     }
 
     /**
-     * Null when nothing in the snapshot changed: no row, no audit entry.
+     * Null when nothing in the snapshot changed: no row, no audit entry. The exception is the
+     * 'other' type, whose typed note ($updateTypeOther) is the update itself: it always saves.
      *
      * @param  array<string, mixed>  $fields
      */
-    public function update(Employee $e, string $effectiveOn, array $fields, ?string $remark, ?Employee $by, ?string $updateType = null): ?EmployeeProgression
+    public function update(Employee $e, string $effectiveOn, array $fields, ?string $remark, ?Employee $by, ?string $updateType = null, ?string $updateTypeOther = null): ?EmployeeProgression
     {
         $this->assertStatus($e, ['active', 'probation', 'on_leave'], 'Resigned staff must be rehired before their record can change.');
         $this->assertOnOrAfterHire($e, $effectiveOn);
 
-        return DB::transaction(function () use ($e, $effectiveOn, $fields, $remark, $by, $updateType) {
+        return DB::transaction(function () use ($e, $effectiveOn, $fields, $remark, $by, $updateType, $updateTypeOther) {
             $previous = $this->snapshot($e);
             $e->fill($this->only($fields))->save();
             $e->unsetRelations();
-            if ($this->diff($previous, $this->snapshot($e)) === []) {
+            $isOther = $updateType === 'other';
+            if (! $isOther && $this->diff($previous, $this->snapshot($e)) === []) {
                 return null;
             }
-            $row = $this->record($e, 'updated', $effectiveOn, $remark, $by, $previous, $updateType ? ['update_type' => $updateType] : []);
+            $extra = $updateType ? ['update_type' => $updateType] : [];
+            if ($isOther) {
+                $extra['update_type_other'] = (string) $updateTypeOther;
+            }
+            $row = $this->record($e, 'updated', $effectiveOn, $remark, $by, $previous, $extra);
             BackPay::queue($e, (float) $previous['basic_salary'], (float) $e->salary, $effectiveOn);
-            AuditLog::record('Updated employment record', $e->name);
+            AuditLog::record('Updated employment record', $isOther ? $e->name.' · Others: '.$updateTypeOther : $e->name);
 
             return $row;
         });
@@ -185,18 +191,36 @@ final class EmploymentRecordService
         app(LifecycleNotices::class)->onJoinedDateCorrected($e);
     }
 
+    /**
+     * The status a profile save or a staff import update may set. 'resigned' is set only by
+     * Resign (or the leaver import) and is left only through Rehire: a resigned person keeps
+     * it whatever is posted, and a current person cannot be made resigned without one.
+     */
+    public static function editableStatus(string $current, string $posted): string
+    {
+        if ($current === 'resigned') {
+            return 'resigned';
+        }
+
+        return $posted === 'resigned' ? $current : $posted;
+    }
+
     /** Earliest joined date accepted anywhere; older is a typo (year 0001, 1019 for 2019). */
     public const EARLIEST_JOINED_ON = '1950-01-01';
 
     /**
      * Why $joinedOn (Y-m-d) cannot be this person's joined date, or null when it can. The
-     * one rule for the profile edit and the bulk Excel update.
+     * one rule for the profile edit and the bulk Excel update. $confirmedOn is the new
+     * confirmation date when that changes in the same save; its Confirmed row moves with it,
+     * so that row is not counted as a later Timeline record.
      */
-    public function joinedDateProblem(Employee $e, string $joinedOn): ?string
+    public function joinedDateProblem(Employee $e, string $joinedOn, ?string $confirmedOn = null): ?string
     {
         $show = fn (string $date) => CarbonImmutable::parse($date)->format('d M Y');
         $hire = $this->hireRow($e);
-        $nextRecord = $hire ? EmployeeProgression::where('employee_id', $e->id)->where('id', '>', $hire->id)->min('effective_on') : null;
+        $nextRecord = $hire ? EmployeeProgression::where('employee_id', $e->id)->where('id', '>', $hire->id)
+            ->when($confirmedOn !== null, fn ($q) => $q->where('type', '!=', 'confirmed'))->min('effective_on') : null;
+        $confirmedOn ??= $e->confirmed_at?->toDateString();
         $nextRecord = $nextRecord === null ? null : CarbonImmutable::parse($nextRecord)->toDateString();
 
         $ms = app()->isLocale('ms');
@@ -209,6 +233,59 @@ final class EmploymentRecordService
             $e->resigned_at && $joinedOn > $e->resigned_at->toDateString() => ($ms ? 'Tarikh mula kerja tidak boleh selepas tarikh letak jawatan (' : 'Joined date cannot be after the resignation date (').$show($e->resigned_at->toDateString()).').',
             $e->last_working_day && $joinedOn > $e->last_working_day->toDateString() => ($ms ? 'Tarikh mula kerja tidak boleh selepas hari terakhir bekerja (' : 'Joined date cannot be after the last working day (').$show($e->last_working_day->toDateString()).').',
             $nextRecord !== null && $joinedOn > $nextRecord => ($ms ? 'Tarikh mula kerja tidak boleh selepas rekod Garis Masa yang kemudian (' : 'Joined date cannot be after a later Timeline record (').$show($nextRecord).').',
+            // Checked without a Confirmed row too: a confirmation entered before the Timeline existed has none.
+            $confirmedOn !== null && $joinedOn > $confirmedOn => ($ms ? 'Tarikh mula kerja tidak boleh selepas tarikh pengesahan (' : 'Joined date cannot be after the confirmation date (').$show($confirmedOn).').',
+            default => null,
+        };
+    }
+
+    /**
+     * Enter or correct the confirmation date of staff who are no longer on probation (often
+     * imported as active, with no Confirmed row). Only confirmed_at and the Timeline move:
+     * status, salary and every other field stay as they are. The latest Confirmed row of the
+     * current employment moves with it; without one, a Confirmed row is added. Throws before
+     * writing anything. $joinedOn is the joined date it is checked against when that changes
+     * in the same save: the caller writes the confirmation first, then the joined date.
+     */
+    public function correctConfirmationDate(Employee $e, string $confirmedOn, ?Employee $by = null, ?string $joinedOn = null): void
+    {
+        $problem = $this->confirmationDateProblem($e, $confirmedOn, $joinedOn);
+        if ($problem !== null) {
+            throw new EmploymentTransitionException($problem);
+        }
+
+        DB::transaction(function () use ($e, $confirmedOn, $by) {
+            $was = $e->confirmed_at?->toDateString();
+            $hire = $this->hireRow($e);
+            // Only a row after the current hire: a rehire's earlier employment keeps its own confirmation.
+            $row = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')
+                ->when($hire, fn ($q) => $q->where('id', '>', $hire->id))->orderByDesc('id')->first();
+            $e->forceFill(['confirmed_at' => $confirmedOn])->save();
+            $row
+                ? $row->forceFill(['effective_on' => $confirmedOn])->save()
+                : $this->record($e, 'confirmed', $confirmedOn, app()->isLocale('ms') ? 'Tarikh pengesahan direkodkan pada profil.' : 'Confirmation date recorded on the profile.', $by, null);
+            AuditLog::change($e, 'confirmed_at', $was, $confirmedOn);
+        });
+    }
+
+    /**
+     * Why $confirmedOn (Y-m-d) cannot be this person's confirmation date, or null when it can.
+     * The one rule for the profile edit and the bulk Excel update. A future date is allowed,
+     * as Progression > Confirmation allows it. $joinedOn is the joined date it is checked
+     * against when that changes in the same save.
+     */
+    public function confirmationDateProblem(Employee $e, string $confirmedOn, ?string $joinedOn = null): ?string
+    {
+        $show = fn (string $date) => CarbonImmutable::parse($date)->format('d M Y');
+        $joinedOn ??= $e->joined_at?->toDateString();
+        $leftOn = ($e->last_working_day ?? $e->resigned_at)?->toDateString();
+        $ms = app()->isLocale('ms');
+
+        return match (true) {
+            $e->status === 'probation' => $ms ? 'Staf ini masih dalam percubaan. Sahkan mereka melalui Kemajuan Kerjaya > Pengesahan.' : 'This person is still on probation. Confirm them through Progression > Confirmation.',
+            $confirmedOn < self::EARLIEST_JOINED_ON => ($ms ? 'Tarikh pengesahan tidak boleh sebelum ' : 'Confirmation date cannot be before ').$show(self::EARLIEST_JOINED_ON).'.',
+            $joinedOn !== null && $confirmedOn < $joinedOn => ($ms ? 'Tarikh pengesahan tidak boleh sebelum tarikh mula kerja (' : 'Confirmation date cannot be before the joined date (').$show($joinedOn).').',
+            $leftOn !== null && $confirmedOn > $leftOn => ($ms ? 'Tarikh pengesahan tidak boleh selepas tarikh berhenti (' : 'Confirmation date cannot be after the leaving date (').$show($leftOn).').',
             default => null,
         };
     }
@@ -232,13 +309,16 @@ final class EmploymentRecordService
         return array_keys(array_filter($after, fn ($v, $k) => ($before[$k] ?? null) != $v, ARRAY_FILTER_USE_BOTH));
     }
 
+    /** Worksy's Update Type list on a progression update. */
+    public const UPDATE_TYPES = ['increment' => ['Increment', 'Kenaikan'], 'promotion' => ['Promotion', 'Kenaikan Pangkat'], 'role_transfer' => ['Role Transfer', 'Pertukaran Peranan'], 'salary_adjustment' => ['Salary Adjustment', 'Pelarasan Gaji'], 'other' => ['Others (please specify)', 'Lain-lain (nyatakan)']];
+
+    /** Longest note for the 'other' update type. */
+    public const UPDATE_TYPE_OTHER_MAX = 150;
+
     /**
      * @param  array<string, mixed>|null  $previous
      * @param  array<string, mixed>  $extra
      */
-    /** Worksy's Update Type list on a progression update. */
-    public const UPDATE_TYPES = ['increment' => ['Increment', 'Kenaikan'], 'promotion' => ['Promotion', 'Kenaikan Pangkat'], 'role_transfer' => ['Role Transfer', 'Pertukaran Peranan'], 'salary_adjustment' => ['Salary Adjustment', 'Pelarasan Gaji']];
-
     private function record(Employee $e, string $type, string $on, ?string $remark, ?Employee $by, ?array $previous, array $extra = []): EmployeeProgression
     {
         $e->unsetRelations();
@@ -250,7 +330,7 @@ final class EmploymentRecordService
             'type' => $type,
             'effective_on' => $on,
             'snapshot' => $snapshot,
-            'changed_fields' => $previous === null ? [] : array_values(array_diff($this->diff($previous, $snapshot), ['update_type'])),
+            'changed_fields' => $previous === null ? [] : array_values(array_diff($this->diff($previous, $snapshot), ['update_type', 'update_type_other'])),
             'remark' => $remark ?: null,
             'recorded_by_employee_id' => $by?->id,
         ]);

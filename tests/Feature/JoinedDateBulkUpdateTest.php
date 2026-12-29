@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Models\AuditLog;
 use App\Models\Branch;
 use App\Models\Employee;
+use App\Models\EmployeeProgression;
 use App\Models\PayrollNotice;
 use App\Models\Tenant;
 use App\Models\User;
@@ -113,7 +114,7 @@ class JoinedDateBulkUpdateTest extends TestCase
         // Preview writes nothing.
         $this->assertSame('2019-04-01', $ali->refresh()->joined_at->toDateString());
 
-        $this->get('/app/staff-load')->assertOk()->assertSee('Will change')->assertSee('Confirm and update 2 joined dates');
+        $this->get('/app/staff-load')->assertOk()->assertSee('Will change')->assertSee('Confirm and update 2 staff');
 
         $noticesBefore = PayrollNotice::count();
         $this->confirm($preview['token']);
@@ -247,7 +248,7 @@ class JoinedDateBulkUpdateTest extends TestCase
     public function test_hr_sees_the_section_on_add_and_import_staff(): void
     {
         $this->login('hr');
-        $this->get('/app/staff-load')->assertOk()->assertSee('Bulk update joined dates')->assertSee(route('employees.joined-dates.template'), false);
+        $this->get('/app/staff-load')->assertOk()->assertSee('Bulk update joined and confirmation dates')->assertSee(route('employees.joined-dates.template'), false);
     }
 
     public function test_bulk_refuses_the_same_dates_as_the_profile_edit(): void
@@ -334,5 +335,117 @@ class JoinedDateBulkUpdateTest extends TestCase
         $this->preview($this->upload([[(string) $ali->id, 'AC00002', '', '', '05/08/2018']]));
 
         $this->get('/app/staff-load')->assertSee('5 Ogs 2018')->assertSee('1 Ogs 2019')->assertSee('5 Aug 2018');
+    }
+
+    /** @param  array<int, list<mixed>>  $rows  rows of the current template, with the confirmation columns */
+    private function uploadWithConfirmation(array $rows): UploadedFile
+    {
+        return new UploadedFile(XlsxReadTest::build([JoinedDateBulkUpdate::HEADER, ...$rows]), 'joined.xlsx', null, null, true);
+    }
+
+    public function test_template_carries_the_confirmation_columns(): void
+    {
+        $this->login('hr');
+        $ali = $this->staff('Ali Ahmad', 'AC00002', '2019-04-01', ['confirmed_at' => '2019-07-01']);
+
+        $rows = array_values(Xlsx::read($this->get(route('employees.joined-dates.template'))->getFile()->getPathname(), 100));
+
+        $this->assertSame(['Current confirmation date', 'New confirmation date (day first, optional)'], array_slice($rows[0], 5));
+        $this->assertSame([(float) $ali->id, 'AC00002', 'Ali Ahmad', '01/04/2019', 5 => '01/07/2019'], $rows[1]);
+    }
+
+    public function test_confirmation_dates_round_trip_without_touching_status_or_salary(): void
+    {
+        $this->login('hr');
+        $ali = $this->staff('Ali Ahmad', 'AC00002', '2019-04-01', ['salary' => 3000]);
+        $siti = $this->staff('Siti Noor', 'AC00003', '2020-06-15', ['confirmed_at' => '2020-09-15', 'status' => 'on_leave']);
+        $both = $this->staff('Both Dates', 'AC00004', '2021-02-01');
+        $kept = $this->staff('Kept Same', 'AC00005', '2022-03-01', ['confirmed_at' => '2022-06-01']);
+        $notices = PayrollNotice::count();
+
+        $preview = $this->preview($this->uploadWithConfirmation([
+            [(string) $ali->id, 'AC00002', 'Ali Ahmad', '01/04/2019', null, '', '01/07/2019'],
+            [(string) $siti->id, 'AC00003', 'Siti Noor', '15/06/2020', null, '15/09/2020', ['date' => 44105]], // 01/10/2020
+            [(string) $both->id, 'AC00004', 'Both Dates', '01/02/2021', '01/01/2021', '', '15/01/2021'],      // valid only with the new joined date
+            [(string) $kept->id, 'AC00005', 'Kept Same', '01/03/2022', null, '01/06/2022', null],
+        ]));
+
+        $byStaff = collect($preview['rows'])->keyBy('staff_id');
+        $this->assertSame(['change', '2019-07-01'], [$byStaff['AC00002']['outcome'], $byStaff['AC00002']['new_confirmed']]);
+        $this->assertSame(['change', '2020-10-01'], [$byStaff['AC00003']['outcome'], $byStaff['AC00003']['new_confirmed']]);
+        $this->assertSame('change', $byStaff['AC00004']['outcome'], (string) $byStaff['AC00004']['reason']);
+        $this->assertSame('unchanged', $byStaff['AC00005']['outcome']);
+        $this->assertNull($ali->refresh()->confirmed_at);
+
+        $this->get('/app/staff-load')->assertSee('Confirmed: new')->assertSee('Confirm and update 3 staff');
+        $this->confirm($preview['token']);
+
+        $ali->refresh();
+        $this->assertSame(['2019-07-01', 'active', 3000.0], [$ali->confirmed_at->toDateString(), $ali->status, (float) $ali->salary]);
+        $this->assertSame(['2020-10-01', 'on_leave'], [$siti->refresh()->confirmed_at->toDateString(), $siti->status]);
+        $this->assertSame(['2021-01-01', '2021-01-15'], [$both->refresh()->joined_at->toDateString(), $both->confirmed_at->toDateString()]);
+        $this->assertSame('2022-06-01', $kept->refresh()->confirmed_at->toDateString());
+        $this->assertSame(['2019-07-01'], EmployeeProgression::where('employee_id', $ali->id)->where('type', 'confirmed')->get()->map(fn ($r) => $r->effective_on->toDateString())->all());
+        $this->assertSame(3, AuditLog::where('field', 'confirmed_at')->count());
+        $this->assertSame($notices, PayrollNotice::count());
+    }
+
+    public function test_bad_confirmation_rows_are_refused_and_never_applied(): void
+    {
+        $this->login('hr');
+        $probation = $this->staff('On Probation', 'AC00002', '2019-04-01', ['status' => 'probation']);
+        $early = $this->staff('Too Early', 'AC00003', '2020-06-15');
+        $unclear = $this->staff('Unclear', 'AC00004', '2021-02-01');
+        $mixed = $this->staff('Good Joined Bad Confirmed', 'AC00005', '2022-03-01');
+
+        $preview = $this->preview($this->uploadWithConfirmation([
+            [(string) $probation->id, 'AC00002', '', '', null, '', '01/07/2019'],
+            [(string) $early->id, 'AC00003', '', '', null, '', '01/06/2020'],
+            [(string) $unclear->id, 'AC00004', '', '', null, '', '7/1/21'],
+            [(string) $mixed->id, 'AC00005', '', '', '01/02/2022', '', '01/01/2022'],
+        ]));
+
+        $byStaff = collect($preview['rows'])->keyBy('staff_id');
+        $this->assertSame(['error'], $byStaff->pluck('outcome')->unique()->values()->all());
+        $this->assertStringContainsString('Progression > Confirmation', $byStaff['AC00002']['reason']);
+        $this->assertStringContainsString('before the joined date', $byStaff['AC00003']['reason']);
+        $this->assertStringContainsString('Unclear date', $byStaff['AC00004']['reason']);
+        $this->assertStringContainsString('before the joined date (01 Feb 2022)', $byStaff['AC00005']['reason']);
+        $this->assertSame([], session('joined_dates_plan')['changes']);
+        $this->assertSame('2022-03-01', $mixed->refresh()->joined_at->toDateString()); // the row's good half is not applied either
+    }
+
+    public function test_a_confirmation_date_changed_after_the_preview_is_not_overwritten(): void
+    {
+        $this->login('hr');
+        $ali = $this->staff('Ali Ahmad', 'AC00002', '2019-04-01');
+        $preview = $this->preview($this->uploadWithConfirmation([[(string) $ali->id, 'AC00002', '', '', null, '', '01/07/2019']]));
+
+        $ali->forceFill(['confirmed_at' => '2019-08-01'])->save();
+        $this->confirm($preview['token']);
+
+        $this->assertSame('2019-08-01', $ali->refresh()->confirmed_at->toDateString());
+    }
+
+    public function test_a_joined_date_after_the_confirmation_date_is_refused_in_both_templates(): void
+    {
+        $this->login('hr');
+        $ali = $this->staff('Ali Ahmad', 'AC00002', '2019-04-01', ['confirmed_at' => '2019-07-01']);
+        $both = $this->staff('Both Later', 'AC00003', '2019-04-01', ['confirmed_at' => '2019-07-01']);
+
+        $old = collect($this->preview($this->upload([[(string) $ali->id, 'AC00002', 'Ali Ahmad', '01/04/2019', '01/09/2019']]))['rows'])->keyBy('staff_id');
+        $this->assertSame(['error', 'Joined date cannot be after the confirmation date (01 Jul 2019).'], [$old['AC00002']['outcome'], $old['AC00002']['reason']]);
+
+        $preview = $this->preview($this->uploadWithConfirmation([
+            [(string) $ali->id, 'AC00002', 'Ali Ahmad', '01/04/2019', '01/09/2019', '01/07/2019', null],
+            [(string) $both->id, 'AC00003', 'Both Later', '01/04/2019', '01/09/2019', '01/07/2019', '01/12/2019'],
+        ]));
+        $byStaff = collect($preview['rows'])->keyBy('staff_id');
+        $this->assertSame('error', $byStaff['AC00002']['outcome']);
+        $this->assertSame('change', $byStaff['AC00003']['outcome'], (string) $byStaff['AC00003']['reason']);
+
+        $this->confirm($preview['token']);
+        $this->assertSame('2019-04-01', $ali->refresh()->joined_at->toDateString());
+        $this->assertSame(['2019-09-01', '2019-12-01'], [$both->refresh()->joined_at->toDateString(), $both->confirmed_at->toDateString()]);
     }
 }
