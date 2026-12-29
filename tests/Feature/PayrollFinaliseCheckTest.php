@@ -266,6 +266,16 @@ class PayrollFinaliseCheckTest extends TestCase
         }
     }
 
+    public function test_wizard_review_says_switched_off_staff_are_not_paid_and_cannot_be_added_later(): void
+    {
+        $html = $this->get('/app/payroll-process?tab=monthly')->assertOk()->getContent();
+
+        // Shown while anyone on the list is switched off, gone when all are on; text only, nothing posted.
+        $this->assertStringContainsString("x-show=\"kind !== 'final' && selection.filter(id => ! on[id]).length\"", $html);
+        $this->assertStringContainsString('staff switched off. They are not paid in this run and cannot be added after payroll is processed.', $html);
+        $this->assertStringContainsString('staf dimatikan. Mereka tidak dibayar dalam run ini dan tidak boleh ditambah selepas gaji diproses.', $html);
+    }
+
     public function test_a_finalized_run_has_no_panel(): void
     {
         $run = $this->makeRun();

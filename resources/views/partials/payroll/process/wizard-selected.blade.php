@@ -108,6 +108,9 @@
     </section>
     <div x-show="blockers().length" style="margin-bottom:12px;background:var(--red-tint);border:1px solid var(--red);color:var(--error);font-size:12.5px;border-radius:8px;padding:9px 12px;"
          x-text="blockers().length + ' ' + t('switched-on employees have a red gap. Fix their profile, or switch them off to leave them out of this run.', 'pekerja yang dihidupkan ada jurang merah. Betulkan profil mereka, atau matikan untuk mengecualikan daripada run ini.')"></div>
+    {{-- Switched off on this list: not paid in this run, and nobody can be added once it is processed. Text only. --}}
+    <div x-show="kind !== 'final' && selection.filter(id => ! on[id]).length" x-cloak class="pw-out" role="status" data-switched-off style="font-size:12.5px;padding:10px 16px;"
+         x-text="selection.filter(id => ! on[id]).length + ' ' + t('staff switched off. They are not paid in this run and cannot be added after payroll is processed.', 'staf dimatikan. Mereka tidak dibayar dalam run ini dan tidak boleh ditambah selepas gaji diproses.')"></div>
 
     {{-- Pull Absent As Unpaid: days with no clock in, minus leave and holidays. Only ticked days are cut; the server checks each again on submit. --}}
     <section x-show="absentWanted()" x-data="absentLeave(@js(route('payroll.absent-days.leave', ['employee' => '__ID__'])), @js(route('payroll.absent-days.decide')), @js(route('payroll.attendance')), @js(url('/app/attendance-report')))" :style="absentChosen().length ? { paddingBottom: '140px' } : {}" style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;min-width:0;" aria-labelledby="pw-absent-title">
