@@ -45,7 +45,7 @@ abstract class Controller
     protected function canSeePay(Request $request): bool
     {
         return Permissions::canSeePay($this->tenantRole($request))
-            || (in_array('director', Permissions::PAY_ROLES, true) && (bool) $request->user()?->isSuperAdmin());
+            || (bool) $request->user()?->isSuperAdmin();
     }
 
     /**
@@ -96,7 +96,7 @@ abstract class Controller
             }
             $allowed = $tenant->id === $currentTenantId
                 ? $this->canSeePay($request)
-                : Permissions::canSeePay($actor?->tenants()->where('tenants.id', $tenant->id)->first()?->pivot->role);
+                : Permissions::canSeePay($actor?->tenants()->where('tenants.id', $tenant->id)->first()?->pivot->getAttribute('role'));
             if (! $allowed) {
                 return false;
             }
