@@ -2169,17 +2169,19 @@ class PayrollController extends Controller
      *
      * The run row is locked and published_at read again inside the transaction, so of two
      * requests at the same moment exactly one publishes, notifies and emails. Returns false,
-     * having changed and sent nothing, when another request already published the run.
+     * having changed and sent nothing, when another request already published the run or
+     * it is no longer finalized (unlocked in the meantime).
      */
     private function publish(PayrollRun $run): bool
     {
-        $payslips = $run->payslips()->with('employee.user')->get();
+        $payslips = collect();
 
-        $published = DB::transaction(function () use ($run, $payslips) {
+        $published = DB::transaction(function () use ($run, &$payslips) {
             $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->first();
-            if ($locked === null || $locked->published_at !== null) {
+            if ($locked === null || $locked->status !== 'finalized' || $locked->published_at !== null) {
                 return false;
             }
+            $payslips = $run->payslips()->with('employee.user')->get();
 
             // totals is the computed cache column; the mark rides along until the run is next recalculated in draft.
             $run->forceFill(['published_at' => now(), 'totals' => [...($locked->totals ?? []), 'emailed_on_publish' => true]])->save();
