@@ -54,11 +54,19 @@
         </tr>
     </table>
 
-    {{-- The rate this month's trips were priced at; today's rate only when there is no such trip. --}}
+    {{-- The rate this month's trips were priced at; a range when the rate changed mid-month (each row keeps its own); today's rate only when there is no such trip. --}}
     @php
-        $headRate = fn (string $v) => $claims->first(fn ($c) => $c->vehicle === $v && $c->distance_km !== null)?->rateUsed() ?? $rates[$v];
+        $headRate = function (string $v) use ($claims, $rates) {
+            $used = $claims->filter(fn ($c) => $c->vehicle === $v && $c->distance_km !== null)->map(fn ($c) => $c->rateUsed())->filter(fn ($r) => $r !== null)->unique()->sort()->values();
+
+            return match ($used->count()) {
+                0 => 'RM'.number_format($rates[$v], 2).'/KM',
+                1 => 'RM'.number_format($used[0], 2).'/KM',
+                default => 'RM'.number_format($used->first(), 2).' – RM'.number_format($used->last(), 2).'/KM (ikut perjalanan)',
+            };
+        };
     @endphp
-    <div class="rates">Kereta : RM{{ number_format($headRate('car'), 2) }}/KM &nbsp;&nbsp; Motosikal : RM{{ number_format($headRate('motorcycle'), 2) }}/KM</div>
+    <div class="rates">Kereta : {{ $headRate('car') }} &nbsp;&nbsp; Motosikal : {{ $headRate('motorcycle') }}</div>
 
     <table class="grid">
         <thead>

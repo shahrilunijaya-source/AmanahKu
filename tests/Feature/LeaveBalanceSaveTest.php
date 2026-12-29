@@ -130,6 +130,24 @@ class LeaveBalanceSaveTest extends TestCase
         $this->assertSame($before, $this->snapshot());
     }
 
+    public function test_changes_that_are_not_a_json_string_are_a_validation_error_not_a_500(): void
+    {
+        $before = $this->snapshot();
+        [$a, $t] = [$this->staff[0]->id, $this->types[0]->id];
+
+        // changes[]=… and changes[balances]=… arrive as arrays; a JSON body can carry a number.
+        foreach ([['x'], ['balances' => [$a => [$t => 1]]], 5] as $bad) {
+            $this->asHr()->post(route('leave.setup.save'), ['changes' => $bad])->assertSessionHasErrors('changes');
+            $this->asHr()->postJson(route('leave.setup.save'), ['changes' => $bad])->assertUnprocessable()->assertJsonValidationErrors('changes');
+        }
+        // Readable JSON with values of the wrong kind inside is refused by the field rules.
+        foreach ([['applies' => 'x'], ['balances' => [$a => 'x']], ['balances' => [$a => [$t => ['x']]]], ['applies' => [$a => [$t => ['x']]]]] as $bad) {
+            $this->asHr()->postJson(route('leave.setup.save'), ['changes' => json_encode($bad)])->assertUnprocessable();
+        }
+
+        $this->assertSame($before, $this->snapshot());
+    }
+
     public function test_one_bad_value_refuses_the_whole_save(): void
     {
         $before = $this->snapshot();

@@ -68,7 +68,10 @@
                 </div>
             </div>
 
-            @if ($open)
+            @php $canProcess = ! \App\Http\Middleware\EnsurePayrollFullScope::limited(request()); @endphp
+            {{-- A limited data scope may read runs but not change them (EnsurePayrollFullScope): no action controls. --}}
+            @if (! $canProcess)
+            @elseif ($open)
                 @php $payDefault = old('payment_date', $r->payment_date?->toDateString() ?? $payBy->subDays(7)->toDateString()); $blocked = $fourEyes && $r->status === 'draft'; @endphp
                 <div class="uj-payout-actions">
                     <form method="post" action="{{ route('payroll.runs.delete', $r) }}" class="uj-payout-delete-form" onsubmit="return ujAsk(this, window.Alpine && Alpine.store('ui').lang==='ms' ? @js('Padam draft run '.$r->label.'? Semua payslip draf dalamnya turut dipadam. Tindakan ini tidak boleh dibatalkan.') : @js('Delete draft run '.$r->label.'? Every draft payslip in it is deleted too. This cannot be undone.'))">@csrf
@@ -147,8 +150,11 @@
                         <span class="uj-pill" style="background:#fff;border:1px solid var(--amber);color:var(--amber);font-size:10.5px;" x-text="$store.ui.lang==='en' ? 'Held · CP22A' : 'Ditahan · CP22A'">Held · CP22A</span>
                         <span style="font-size:12.5px;color:var(--ink);">{{ $held->employee?->name }}</span>
                         <span style="font-size:12px;color:var(--muted);font-family:var(--font-mono);">RM {{ number_format((float) $held->net_pay, 2) }}</span>
+                        @if ($canProcess)
                         <button type="button" @click="releasing = !releasing" class="uj-btn-ghost" style="margin-left:auto;height:30px;padding:0 12px;font-size:11.5px;" x-text="$store.ui.lang==='en' ? (releasing ? 'Cancel' : 'Release final pay…') : (releasing ? 'Batal' : 'Lepaskan gaji akhir…')">Release final pay…</button>
+                        @endif
                     </div>
+                    @if ($canProcess)
                     <div x-show="releasing" x-cloak style="margin-top:8px;">
                         <form method="post" action="{{ route('payroll.payslips.release-hold', $held) }}" style="display:flex;gap:8px;flex-wrap:wrap;">@csrf
                             <input name="reason" required maxlength="240" :placeholder="$store.ui.lang==='en' ? 'Why it can be paid now (LHDN clearance, 90 days passed…)' : 'Kenapa boleh dibayar sekarang (pelepasan LHDN, 90 hari berlalu…)'" style="flex:1;min-width:240px;height:32px;padding:0 10px;border:1px solid var(--hairline);border-radius:8px;font-size:12px;" />
@@ -156,6 +162,7 @@
                         </form>
                         @include('partials.hint', ['en' => 'Until it is released this payslip stays out of the bank file. The reason is recorded in the audit trail.', 'ms' => 'Sehingga dilepaskan, payslip ini tidak masuk fail bank. Sebab direkod dalam jejak audit.'])
                     </div>
+                    @endif
                 </div>
             @endforeach
             @foreach ($r->payslips->whereNotNull('hold_released_at') as $released)
@@ -165,7 +172,7 @@
                 </div>
             @endforeach
 
-            @if ($r->status === 'finalized' && $r->paid_at === null)
+            @if ($canProcess && $r->status === 'finalized' && $r->paid_at === null)
                 <div x-data="{ unlocking: false }" style="display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap;">
                     <button type="button" @click="unlocking = !unlocking" class="uj-btn-ghost" style="height:28px;padding:0 10px;font-size:11px;" x-text="$store.ui.lang==='en' ? (unlocking ? 'Cancel' : 'Unlock to edit…') : (unlocking ? 'Batal' : 'Buka kunci untuk sunting…')">Unlock to edit…</button>
                     <div x-show="unlocking" x-cloak><form method="post" action="{{ route('payroll.runs.unlock', $r) }}" style="display:flex;align-items:center;gap:6px;">
@@ -177,7 +184,7 @@
                 @include('partials.hint', ['tone' => 'warn', 'en' => 'Unlocking puts this run back to draft so you can edit the payslips. Staff stop seeing them, and claims/OT/unpaid leave go back to unpaid, until you finalize and publish again.', 'ms' => 'Buka kunci mengembalikan run ini ke draf supaya payslip boleh disunting. Staf tidak nampak payslip, dan tuntutan/OT/cuti tanpa gaji kembali belum dibayar, sehingga anda finalize dan terbitkan semula.'])
             @endif
 
-            @if ($r->status === 'finalized')
+            @if ($canProcess && $r->status === 'finalized')
                 <div x-data="{ deleting: false }" style="display:flex;align-items:center;gap:6px;margin-top:10px;">
                     <button type="button" @click="deleting = !deleting" class="uj-btn-ghost" style="height:28px;padding:0 10px;font-size:11px;color:var(--error);" x-text="$store.ui.lang==='en' ? (deleting ? 'Cancel' : 'Delete finalized run…') : (deleting ? 'Batal' : 'Padam run difinalize…')">Delete finalized run…</button>
                     <div x-show="deleting" x-cloak><form method="post" action="{{ route('payroll.runs.delete', $r) }}" onsubmit="return ujAsk(this, window.Alpine && Alpine.store('ui').lang==='ms' ? @js('Padam run yang telah difinalize? Ini akan menyahtandakan tuntutan yang dibayar dan permintaan OT/cuti tanpa gaji sebagai belum dibayar, supaya ia boleh diambil semula oleh run akan datang. Tidak boleh dibatalkan.') : @js('Delete a FINALIZED run? This un-marks paid claims and OT/unpaid-leave requests as unpaid again so a future run can pick them up. Cannot be undone.'))" style="display:flex;align-items:center;gap:6px;">

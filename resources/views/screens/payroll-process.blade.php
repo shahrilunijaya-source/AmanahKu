@@ -53,7 +53,11 @@
     @include('partials.payroll.tabs', ['tabs' => $tabs])
 
     <div x-show="tab === 'monthly'" x-cloak>
-        @include('partials.payroll.process.monthly')
+        @if (\App\Http\Middleware\EnsurePayrollFullScope::limited(request()))
+            @include('partials.payroll.full-scope-notice')
+        @else
+            @include('partials.payroll.process.monthly')
+        @endif
     </div>
     <div x-show="tab === 'bonus'" x-cloak>
         @include('partials.payroll.stub', ['title' => 'Bonus', 'body' => 'A separate bonus run with its own PCB treatment.', 'bodyMs' => 'Run bonus berasingan dengan layanan PCB tersendiri.', 'pill' => 'Spec F10'])
