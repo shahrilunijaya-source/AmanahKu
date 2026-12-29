@@ -332,7 +332,7 @@ class PayrollAbsentDecisionTest extends TestCase
                 && ! str_contains($m, 'now cut') && ! str_contains($m, 'kini dipotong'));
     }
 
-    /** A management user limited to one branch, who works there; the worker sits in another branch. */
+    /** An HR user limited to one branch, who works there; the worker sits in another branch. */
     private function asBranchManager(): Employee
     {
         $mk = fn (string $name) => Branch::create(['tenant_id' => $this->tenant->id, 'name' => $name, 'latitude' => 3.10, 'longitude' => 101.60,
@@ -340,7 +340,7 @@ class PayrollAbsentDecisionTest extends TestCase
         [$north, $south] = [$mk('North'), $mk('South')];
         $this->worker->forceFill(['branch_id' => $south->id])->save();
         $user = User::create(['name' => 'Branch head', 'email' => 'branch@example.com', 'password' => Hash::make('password')]);
-        $user->tenants()->attach($this->tenant->id, ['role' => 'management', 'data_scope' => 'branch']);
+        $user->tenants()->attach($this->tenant->id, ['role' => 'hr', 'data_scope' => 'branch']);
         $mine = $this->employee('Mine');
         $mine->forceFill(['branch_id' => $north->id, 'user_id' => $user->id])->save();
         $this->actingAs($user)->withSession(['current_tenant' => $this->tenant->id]);

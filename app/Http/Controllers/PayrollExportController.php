@@ -28,8 +28,6 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PayrollExportController extends Controller
 {
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     /** Keys for registerLine(), in the order it returns them. */
     public const REGISTER_KEYS = ['basic', 'allowances', 'overtime', 'bonus', 'other_earnings', 'unpaid', 'gross',
         'epf', 'socso', 'eis', 'skbbk', 'pcb', 'zakat', 'cp38', 'advance', 'other_deductions', 'total_deductions',
@@ -167,7 +165,7 @@ class PayrollExportController extends Controller
      */
     public function summary(Request $request, int $year): StreamedResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
 
         $runs = PayrollRun::where('tenant_id', app(CurrentTenant::class)->id())
             ->where('status', 'finalized')->where('period', 'like', $year.'-%')
@@ -349,7 +347,7 @@ class PayrollExportController extends Controller
     /** Payroll → Form → Zakat as CSV, for whichever authority is filtered. Carries NRICs, so audited. */
     public function zakat(Request $request, string $period): StreamedResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $authority = $request->query('authority');
         abort_unless($authority === null || $authority === ZakatMonth::NONE || array_key_exists($authority, StatutoryOptions::ZAKAT_AUTHORITIES), 404);
 
@@ -369,7 +367,7 @@ class PayrollExportController extends Controller
 
     private function authorize(Request $request, PayrollRun $run): void
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         abort_unless($run->tenant_id === app(CurrentTenant::class)->id(), 403);
         abort_unless($run->status === 'finalized', 422, 'Only finalized runs can be exported.');
     }

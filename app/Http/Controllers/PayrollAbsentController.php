@@ -27,7 +27,7 @@ class PayrollAbsentController extends Controller
 {
     public function candidates(Request $request, AbsentDays $absentDays): JsonResponse
     {
-        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $this->authorizePay($request);
         $data = $request->validate([
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'kind' => ['required', Rule::in(['monthly', 'final'])],
@@ -72,7 +72,7 @@ class PayrollAbsentController extends Controller
      */
     public function attendance(Request $request, AbsentDays $absentDays): JsonResponse
     {
-        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $this->authorizePay($request);
         $data = $request->validate([
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'kind' => ['required', Rule::in(['monthly', 'final'])],
@@ -158,7 +158,7 @@ class PayrollAbsentController extends Controller
      */
     public function decide(Request $request, AbsentDays $absentDays): JsonResponse
     {
-        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $this->authorizePay($request);
         $data = $request->validate([
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'decision' => ['required', Rule::in([...PayrollAbsentDecision::DECISIONS, 'clear'])],
@@ -260,7 +260,7 @@ class PayrollAbsentController extends Controller
      */
     public function leave(Request $request, int $employee, AbsentDays $absentDays): JsonResponse
     {
-        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $this->authorizePay($request);
         // Resolved here, not by route binding, so the tenant scope is on: another company's person is a 404.
         $employee = Employee::query()->findOrFail($employee);
         abort_if($this->inScope($request, new Collection([$employee]))->isEmpty(), 403);

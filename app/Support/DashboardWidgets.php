@@ -82,10 +82,10 @@ final class DashboardWidgets
             'title' => 'Payroll this month', 'title_ms' => 'Gaji bulan ini',
             'blurb' => 'Latest run: finalized, pay-by date and whether it is marked paid.',
             'blurb_ms' => 'Run terkini: dimuktamadkan, tarikh bayar dan sama ada sudah ditanda dibayar.',
-            // Whoever runs payroll: HR and management. Right column after 'pulse', the
-            // other management-only card there, because tests/Acceptance/CR32 pins the
+            // Whoever runs payroll: the pay roles, director and HR ('pay' => true, see
+            // forRole). Right column after 'pulse', because tests/Acceptance/CR32 pins the
             // management left column exactly.
-            'category' => 'Team', 'roles' => ['management', 'hr'], 'screen' => 'payroll-process', 'column' => 'right', 'after' => 'pulse',
+            'category' => 'Team', 'roles' => ['management', 'hr'], 'pay' => true, 'screen' => 'payroll-process', 'column' => 'right', 'after' => 'pulse',
         ],
         'calendar' => [
             'title' => 'My calendar', 'title_ms' => 'Kalendar saya',
@@ -178,13 +178,17 @@ final class DashboardWidgets
      * gating module is off for the tenant — that needs the FeatureManager, which
      * has no business being resolved from a plain value object.
      *
+     * A card marked 'pay' => true also needs $seesPay (Controller::canSeePay, the raw-role
+     * pay check), so management, which $role folds director into, does not get it.
+     *
      * @return list<string>
      */
-    public static function forRole(string $role): array
+    public static function forRole(string $role, bool $seesPay = false): array
     {
         return array_values(array_filter(
             self::ids(),
-            fn (string $id): bool => self::ALL[$id]['roles'] === null || in_array($role, self::ALL[$id]['roles'], true),
+            fn (string $id): bool => (self::ALL[$id]['roles'] === null || in_array($role, self::ALL[$id]['roles'], true))
+                && (empty(self::ALL[$id]['pay']) || $seesPay),
         ));
     }
 

@@ -20,7 +20,7 @@ final class StaffImportText
         '/^Last_working_day needs status resigned and a date as YYYY-MM-DD\.$/i' => 'last_working_day perlukan status resigned dan tarikh YYYY-MM-DD.',
         '/^(.+) still works here\. Record their resignation on their profile instead\.$/' => '$1 masih bekerja di sini. Rekodkan peletakan jawatan pada profil mereka.',
         '/^Email already used by another staff member\.$/i' => 'E-mel sudah digunakan oleh staf lain.',
-        '/^Pay details not saved: only HR or management can set pay\.$/' => 'Butiran gaji tidak disimpan: hanya HR atau pengurusan boleh menetapkan gaji.',
+        '/^Pay details not saved: only HR or a director can set pay\.$/' => 'Butiran gaji tidak disimpan: hanya HR atau pengarah boleh menetapkan gaji.',
         '/^Bank "(.*)" not recognised, so payroll still needs it picked on their profile\.$/' => 'Bank "$1" tidak dikenali, jadi bank perlu dipilih pada profil mereka untuk gaji.',
         '/^Status not changed: a resigned person returns only through Progression > Rehire\.$/' => 'Status tidak diubah: staf yang sudah berhenti hanya kembali melalui Kemajuan Kerjaya > Ambil Semula.',
         '/^Status not changed to resigned: record the resignation on their profile\.$/' => 'Status tidak diubah kepada berhenti: rekodkan peletakan jawatan pada profil mereka.',

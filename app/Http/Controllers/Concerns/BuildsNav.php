@@ -73,7 +73,11 @@ trait BuildsNav
         // Optional per-node role allowlist: a nav item/child may declare
         // 'roles' => [...] to restrict itself even when its parent is shown to all
         // (e.g. the Company Setup child under Onboarding — privileged-only).
-        $roleOk = fn (array $node) => ! isset($node['roles']) || in_array($role, $node['roles'], true);
+        // 'pay' => true marks a pay entry (payroll working screens, Audit Logs): shown only to
+        // the pay roles, matched on the raw role like every pay gate (Controller::canSeePay).
+        $seesPay = $this->canSeePay(request());
+        $roleOk = fn (array $node) => (! isset($node['roles']) || in_array($role, $node['roles'], true))
+            && (empty($node['pay']) || $seesPay);
         $items = array_values(array_filter(array_map(function (array $item) use ($allowed, $roleOk) {
             if (! empty($item['children'])) {
                 $item['children'] = array_values(array_filter($item['children'], fn ($c) => $allowed($c['id']) && $roleOk($c)));

@@ -83,6 +83,22 @@ class ExperienceRecordTest extends TestCase
         $this->post("/app/experience/language/{$theirs->id}/delete")->assertForbidden();
     }
 
+    public function test_management_neither_sees_nor_sets_a_last_drawn_salary(): void
+    {
+        $this->login('management');
+        $e = $this->emp('Adibah');
+        $row = $e->workHistories()->create(['tenant_id' => $this->tenant->id, 'company' => 'Old Co', 'last_drawn_salary' => 4321, 'salary_type' => 'monthly']);
+
+        $this->get("/app/profile?emp={$e->id}&tab=experience")->assertOk()->assertSee('Old Co')
+            ->assertDontSee('name="last_drawn_salary"', false)->assertDontSee('4321');
+        $this->post("/app/experience/work/{$row->id}", ['company' => 'Old Co Bhd', 'last_drawn_salary' => 1, 'salary_type' => 'daily'])->assertRedirect();
+
+        $row->refresh();
+        $this->assertSame('Old Co Bhd', $row->company);
+        $this->assertSame(4321.0, $row->last_drawn_salary);
+        $this->assertSame('monthly', $row->salary_type);
+    }
+
     public function test_manager_cannot_edit_report(): void
     {
         $m = $this->login('manager');

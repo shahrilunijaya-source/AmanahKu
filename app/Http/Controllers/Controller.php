@@ -36,6 +36,22 @@ abstract class Controller
             || (in_array('director', $roles, true) && (bool) $request->user()?->isSuperAdmin());
     }
 
+    /**
+     * May the acting user see and set the pay of everyone (Permissions::PAY_ROLES)? A super
+     * admin looking around a tenant keeps the director view they had through hasTenantRole.
+     */
+    protected function canSeePay(Request $request): bool
+    {
+        return Permissions::canSeePay($this->tenantRole($request))
+            || (in_array('director', Permissions::PAY_ROLES, true) && (bool) $request->user()?->isSuperAdmin());
+    }
+
+    /** 403 unless the acting user may see and process the pay of everyone (canSeePay). */
+    protected function authorizePay(Request $request): void
+    {
+        abort_unless($this->canSeePay($request), 403);
+    }
+
     /** 403 unless the acting user's tenant role is one of $roles. */
     protected function authorizeTenantRole(Request $request, array $roles): void
     {

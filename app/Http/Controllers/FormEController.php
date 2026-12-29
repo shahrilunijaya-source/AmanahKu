@@ -31,8 +31,6 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class FormEController extends Controller
 {
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     public function __construct(
         private readonly FormEData $formEData,
         private readonly Cp8dData $cp8dData,
@@ -41,7 +39,7 @@ class FormEController extends Controller
     /** HR-only preview: Form E's gaps, and the per-employee C.P.8D compulsory-field checklist. */
     public function show(Request $request, int $year): View
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tenant = app(CurrentTenant::class)->get();
         abort_if($tenant === null, 403);
 
@@ -66,7 +64,7 @@ class FormEController extends Controller
     /** Form E itself as a PDF. */
     public function pdf(Request $request, int $year): Response
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tenant = app(CurrentTenant::class)->get();
         abort_if($tenant === null, 403);
 
@@ -95,7 +93,7 @@ class FormEController extends Controller
      */
     public function cp8d(Request $request, int $year): StreamedResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tenant = app(CurrentTenant::class)->get();
         abort_if($tenant === null, 403);
         abort_if(

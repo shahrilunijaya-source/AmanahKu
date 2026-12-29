@@ -19,9 +19,6 @@ use Illuminate\Validation\Rule;
  */
 class PayrollPcbClearController extends Controller
 {
-    /** @var list<string> */
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     public function store(Request $request): RedirectResponse
     {
         [$employee, $year] = $this->target($request);
@@ -55,7 +52,7 @@ class PayrollPcbClearController extends Controller
     /** @return array{0: Employee, 1: int} */
     private function target(Request $request): array
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tid = app(CurrentTenant::class)->id();
         $data = $request->validate([
             'employee_id' => ['required', 'integer', Rule::exists('employees', 'id')->where('tenant_id', $tid)],

@@ -16,9 +16,10 @@ use Tests\TestCase;
 
 /**
  * Audit Logs list the latest rows of the whole tenant, and those rows carry pay figures of
- * named people (salary changes, allowances, back pay). So the screen has the audience of its
- * CSV export: HR and management, director included. Staff, a staff member with a direct
- * report and managers are refused on the route, and see no menu entry or oversight card.
+ * named people (salary changes, allowances, back pay). So the screen and its CSV export have
+ * the audience of pay: HR and director (Permissions::PAY_ROLES). Staff, a staff member with
+ * a direct report, managers and management are refused on the route, and see no menu entry
+ * or oversight card.
  */
 class AuditLogRolesTest extends TestCase
 {
@@ -77,6 +78,7 @@ class AuditLogRolesTest extends TestCase
             'employee' => ['employee', false],
             'employee with a direct report' => ['employee', true],
             'manager' => ['manager', false],
+            'management' => ['management', false],
         ];
     }
 
@@ -85,7 +87,6 @@ class AuditLogRolesTest extends TestCase
     {
         return [
             'hr' => ['hr'],
-            'management' => ['management'],
             'director' => ['director'],
         ];
     }
@@ -100,8 +101,8 @@ class AuditLogRolesTest extends TestCase
         $this->get('/app/audit/export')->assertForbidden();
         $this->get('/app/dash')->assertOk()->assertDontSee(route('app.screen', 'audit'), false);
 
-        // The oversight hub stays open to whoever had it (manager, or a staff member with a
-        // report) but no longer offers the Audit Logs card.
+        // The oversight hub stays open to whoever had it (manager, management, or a staff
+        // member with a report) but no longer offers the Audit Logs card.
         $oversight = $this->get('/app/oversight');
         if ($oversight->status() === 200) {
             $oversight->assertDontSee(route('app.screen', 'audit'), false);
@@ -109,7 +110,7 @@ class AuditLogRolesTest extends TestCase
     }
 
     #[DataProvider('allowed')]
-    public function test_hr_management_and_director_open_audit_logs(string $role): void
+    public function test_hr_and_director_open_audit_logs(string $role): void
     {
         $this->seedPayRow();
         $this->actAs($this->member($role));

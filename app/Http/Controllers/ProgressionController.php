@@ -39,7 +39,7 @@ class ProgressionController extends EmploymentRecordController
         $selected = $request->filled('emp') ? $staff->firstWhere('id', (int) $request->query('emp')) : null;
         $selected?->load(['progressions.recordedBy', 'reportsTo', 'branch', 'employmentType']);
         $action = in_array($request->query('action'), self::ACTIONS, true) ? $request->query('action') : 'confirmation';
-        $canBatchSalary = $this->hasTenantRole($request, ['director', 'hr']);
+        $canBatchSalary = $this->canSeePay($request);
         $batch = in_array($request->query('batch'), ['update', 'salary'], true) ? $request->query('batch') : null;
         if ($batch === 'salary' && ! $canBatchSalary) {
             $batch = null;
@@ -52,7 +52,7 @@ class ProgressionController extends EmploymentRecordController
             'staff' => $staff,
             'selected' => $selected,
             'action' => $action,
-            'canSeeSalary' => $this->hasTenantRole($request, ['director', 'hr']),
+            'canSeeSalary' => $this->canSeePay($request),
             'allDepartments' => Department::orderBy('name')->get(['id', 'name']),
             'allBranches' => Branch::orderBy('name')->get(['id', 'name']),
             'allPositions' => Position::with(['department', 'staffLevel'])->orderBy('sort')->orderBy('title')->get(),
@@ -67,7 +67,7 @@ class ProgressionController extends EmploymentRecordController
         $data = $request->validate($this->rules($employee->tenant_id, $employee) + ['confirmed_on' => ['required', 'date'], 'remark' => ['nullable', 'string', 'max:2000']]);
 
         return $this->run('confirmed_on', 'confirmation', $employee, fn () => $service->confirm(
-            $employee, $data['confirmed_on'], self::fields($data, $this->hasTenantRole($request, ['director', 'hr'])), $data['remark'] ?? null, $request->attributes->get('employee')
+            $employee, $data['confirmed_on'], self::fields($data, $this->canSeePay($request)), $data['remark'] ?? null, $request->attributes->get('employee')
         ));
     }
 
@@ -77,7 +77,7 @@ class ProgressionController extends EmploymentRecordController
         $data = $request->validate($this->rules($employee->tenant_id, $employee) + ['effective_on' => ['required', 'date'], 'remark' => ['nullable', 'string', 'max:2000']] + $this->updateTypeRules(), $this->updateTypeMessages());
 
         return $this->run('effective_on', 'update', $employee, fn () => $service->update(
-            $employee, $data['effective_on'], self::fields($data, $this->hasTenantRole($request, ['director', 'hr'])), $data['remark'] ?? null, $request->attributes->get('employee'), $data['update_type'], self::updateTypeOther($data)
+            $employee, $data['effective_on'], self::fields($data, $this->canSeePay($request)), $data['remark'] ?? null, $request->attributes->get('employee'), $data['update_type'], self::updateTypeOther($data)
         ));
     }
 
@@ -112,7 +112,7 @@ class ProgressionController extends EmploymentRecordController
         $data = $request->validate($this->rules($employee->tenant_id, $employee) + ['hired_on' => ['required', 'date'], 'remark' => ['nullable', 'string', 'max:2000']]);
 
         return $this->run('hired_on', 'rehire', $employee, fn () => $service->rehire(
-            $employee, $data['hired_on'], self::fields($data, $this->hasTenantRole($request, ['director', 'hr'])), $data['remark'] ?? null, $request->attributes->get('employee')
+            $employee, $data['hired_on'], self::fields($data, $this->canSeePay($request)), $data['remark'] ?? null, $request->attributes->get('employee')
         ));
     }
 
@@ -166,7 +166,7 @@ class ProgressionController extends EmploymentRecordController
         }
 
         $before = $progression->snapshot ?? [];
-        $snapshot = $this->applyCorrections($before, $request, $data, $this->hasTenantRole($request, ['director', 'hr']));
+        $snapshot = $this->applyCorrections($before, $request, $data, $this->canSeePay($request));
         if ($editsLastWorkingDay) {
             $snapshot['last_working_day'] = $lastWorkingDay?->toDateString();
         }
