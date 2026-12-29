@@ -178,18 +178,18 @@ class AppController extends Controller
             abort_unless(Permissions::canSeeAll($employee, $role), 403);
         }
         // Audit Logs carry pay figures (salary changes, allowances, back pay) of named
-        // people, so the screen has the same audience as its CSV export: HR and management,
-        // director included through hasTenantRole (Adri, 29 Dec). Not managers.
+        // people, so the screen has the audience of pay: director and HR (Permissions::PAY_ROLES,
+        // Adri, 29 Dec 22:41). Not management, not managers.
         if ($screen === 'audit') {
-            $this->authorizeTenantRole($request, ['management', 'hr']);
+            $this->authorizePay($request);
         }
         // Probation tracking also covers managers (their own new hires).
         if ($screen === 'probation') {
             $this->authorizeTenantRole($request, ['manager', 'management', 'hr']);
         }
-        // Payroll working screens are HR and management only; My Payroll is for everyone.
+        // Payroll working screens are for the pay roles only (director, HR); My Payroll is for everyone.
         if (in_array($screen, ['payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form'], true)) {
-            $this->authorizeTenantRole($request, ['management', 'hr']);
+            $this->authorizePay($request);
         }
         // The Claims menu under Pay & Benefits is management and HR only.
         if (in_array($screen, ['claims-approvals', 'claims-all', 'claims-settings'], true)) {
@@ -202,10 +202,10 @@ class AppController extends Controller
             abort(404);
         }
 
-        // Parent "Payroll" is a landing: HR and management start at Process, everyone
-        // else at their own payslips.
+        // Parent "Payroll" is a landing: the pay roles start at Process, everyone else
+        // (management included) at their own payslips.
         if ($screen === 'payroll') {
-            return redirect()->route('app.screen', $this->hasTenantRole($request, ['management', 'hr']) ? 'payroll-process' : 'payroll-my');
+            return redirect()->route('app.screen', $this->canSeePay($request) ? 'payroll-process' : 'payroll-my');
         }
 
         $data = $this->screenData($request, $screen, $persona, $employee);
@@ -263,6 +263,8 @@ class AppController extends Controller
             'embed' => $request->boolean('embed'),
             'persona' => $persona,
             'role' => $role,
+            // Pay roles (Permissions::PAY_ROLES): views hide pay links and cards behind this.
+            'canSeePay' => $this->canSeePay($request),
             'roleLabel' => Amanahku::roleLabel($persona),
             'tenant' => ['name' => $tenant->name, 'initials' => $tenant->initials, 'color' => $tenant->color, 'plan' => $tenant->plan],
             'nav' => $this->navModel($screen, $role, $tenant),
@@ -403,7 +405,7 @@ class AppController extends Controller
         abort_unless(DashboardWidgets::periodUnit($widget) !== null, 404);
 
         $role = Permissions::effectiveRole($request->attributes->get('tenantRole', 'employee'));
-        abort_unless(in_array($widget, DashboardWidgets::forRole($role), true), 404);
+        abort_unless(in_array($widget, DashboardWidgets::forRole($role, $this->canSeePay($request)), true), 404);
 
         $screen = DashboardWidgets::gatingScreen($widget);
         abort_unless(
@@ -441,14 +443,12 @@ class AppController extends Controller
     }
 
     /**
-     * CSV export of the tenant's audit log, newest first. Management-tier and HR only —
-     * the same tier that gets final approval on requests (Permissions::FINAL_APPROVAL_ROLES
-     * minus the distinction between them here: both may see the whole company's ledger).
+     * CSV export of the tenant's audit log, newest first. Same audience as the screen:
+     * director and HR (Permissions::PAY_ROLES), because the rows carry pay figures.
      */
     public function auditExport(Request $request): StreamedResponse
     {
-        $role = Permissions::effectiveRole($request->attributes->get('tenantRole', 'employee'));
-        abort_unless(in_array($role, ['management', 'hr'], true), 403);
+        $this->authorizePay($request);
 
         $columns = ['id', 'created_at', 'actor_name', 'action', 'target', 'subject_type', 'subject_id', 'field', 'old_value', 'new_value', 'reason', 'source'];
 

@@ -74,7 +74,7 @@ trait BuildsDashboardWidgets
         // to whole screens.
         $now = CarbonImmutable::now();
         $available = array_values(array_filter(
-            DashboardWidgets::forRole($role),
+            DashboardWidgets::forRole($role, $this->canSeePay($request)),
             function (string $id) use ($features, $tenant, $now): bool {
                 // The Friday sign-off (CR-32 slot) is a card only inside its window;
                 // outside it the card is absent, not empty, so it leaves the picker too.

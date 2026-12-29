@@ -78,15 +78,11 @@ class BatchSalaryAdjustmentTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'Batch salary band override']);
     }
 
-    public function test_management_and_director_are_allowed_manager_is_forbidden(): void
+    public function test_management_without_director_is_forbidden_director_allowed(): void
     {
         $a = $this->emp('A', ['salary' => 1000]);
-        $this->login('manager');
-        $this->post('/app/progression/batch/salary', ['employee_ids' => [$a->id], 'effective_on' => '2026-03-01', 'mode' => 'set_amount', 'value' => 1])->assertForbidden();
-        $this->assertSame(1000.0, (float) $a->fresh()->salary);
         $this->login('management');
-        $this->post('/app/progression/batch/salary', ['employee_ids' => [$a->id], 'effective_on' => '2026-03-01', 'mode' => 'set_amount', 'value' => 1200])->assertRedirect();
-        $this->assertSame(1200.0, (float) $a->fresh()->salary);
+        $this->post('/app/progression/batch/salary', ['employee_ids' => [$a->id], 'effective_on' => '2026-03-01', 'mode' => 'set_amount', 'value' => 1])->assertForbidden();
         $this->login('director');
         $this->post('/app/progression/batch/salary', ['employee_ids' => [$a->id], 'effective_on' => '2026-03-01', 'mode' => 'set_amount', 'value' => 1500])->assertRedirect();
         $this->assertSame(1500.0, (float) $a->fresh()->salary);

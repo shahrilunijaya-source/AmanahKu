@@ -133,6 +133,9 @@ class SetupGuideTest extends TestCase
     {
         $request = Request::create('/app/dash');
         $request->attributes->set('tenantRole', $role);
+        // SetupController reads the viewer from the current request (the payroll step is for
+        // the pay roles only), so this one stands in for it.
+        $this->app->instance('request', $request);
 
         return $request;
     }

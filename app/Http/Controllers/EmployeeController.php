@@ -821,7 +821,7 @@ class EmployeeController extends Controller
             return [false, []];
         }
         if (! $allowed) {
-            return [false, ['Pay details not saved: only HR or management can set pay.']];
+            return [false, ['Pay details not saved: only HR or a director can set pay.']];
         }
 
         $notes = [];

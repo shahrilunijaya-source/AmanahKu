@@ -29,8 +29,6 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class EaFormController extends Controller
 {
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     public function __construct(private readonly EaFormPdfData $pdfData) {}
 
     /** Preview screen for one employee/year. HR/management: any employee. An employee: their own only. */
@@ -39,7 +37,7 @@ class EaFormController extends Controller
         $tenant = app(CurrentTenant::class)->get();
         abort_unless($employee->tenant_id === $tenant?->id, 403);
 
-        if (! $this->hasTenantRole($request, self::ADMIN_ROLES)) {
+        if (! $this->canSeePay($request)) {
             $requester = $this->requestingEmployee($request);
             abort_unless($requester && $requester->id === $employee->id, 403);
         }
@@ -55,7 +53,7 @@ class EaFormController extends Controller
         $tenant = app(CurrentTenant::class)->get();
         abort_unless($employee->tenant_id === $tenant?->id, 403);
 
-        if (! $this->hasTenantRole($request, self::ADMIN_ROLES)) {
+        if (! $this->canSeePay($request)) {
             $requester = $this->requestingEmployee($request);
             abort_unless($requester && $requester->id === $employee->id, 403);
         }
@@ -73,7 +71,7 @@ class EaFormController extends Controller
     /** Every employee's EA form for the year as one PDF, one form per page. HR/management only. */
     public function bulk(Request $request, int $year): Response
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tenant = app(CurrentTenant::class)->get();
         abort_if($tenant === null, 403);
 
@@ -99,7 +97,7 @@ class EaFormController extends Controller
      */
     private function officer(Request $request): ?array
     {
-        if (! $this->hasTenantRole($request, self::ADMIN_ROLES)) {
+        if (! $this->canSeePay($request)) {
             return null;
         }
         $employee = $this->requestingEmployee($request);

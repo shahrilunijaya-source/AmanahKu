@@ -267,14 +267,14 @@ class JoinedDateEditTest extends TestCase
         $this->assertNotNull($e->reports_to_id);
     }
 
-    public function test_management_may_clear_salary_as_a_pay_role(): void
+    public function test_management_cannot_clear_salary_by_sending_it_empty(): void
     {
         $this->login('management');
         $e = $this->setUpStaff();
 
         $this->post(route('employees.update', $e), $this->modalPayload($e, ['salary' => '']))->assertSessionHasNoErrors();
 
-        $this->assertNull($e->refresh()->salary);
+        $this->assertSame(4500.0, (float) $e->refresh()->salary);
     }
 
     /** @return array<string, array{0: array<string, mixed>, 1: string, 2: string}> */

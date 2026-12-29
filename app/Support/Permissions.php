@@ -43,13 +43,14 @@ class Permissions
     public const OVERSIGHT_ROLES = ['manager', 'management', 'hr'];
 
     /**
-     * Roles that may see the pay of everyone (basic salary, allowances, payslips, PCB,
-     * statutory amounts, salary history, increments) and set salary in the profile and
-     * progression screens (Adri, 29 Dec). Raw roles, matched WITHOUT the director →
-     * management collapse, so a change to who sees pay is this one line. Everybody else
-     * sees only their own figures.
+     * Roles that may see, set and process the pay of everyone: basic salary, allowances,
+     * payslips, PCB, statutory amounts, salary history, increments, every payroll screen,
+     * route, export, form and file, and the Audit Logs that carry pay rows (Adri, 29 Dec
+     * 22:41). Raw roles, matched WITHOUT the director → management collapse, so management
+     * does not ride in on director and a change to who sees pay is this one line. Everybody
+     * else, management included, sees only their own pay.
      */
-    public const PAY_ROLES = ['director', 'management', 'hr'];
+    public const PAY_ROLES = ['director', 'hr'];
 
     /** True when $role may see and set the pay of everyone (see PAY_ROLES). */
     public static function canSeePay(?string $role): bool

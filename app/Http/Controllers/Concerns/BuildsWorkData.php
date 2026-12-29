@@ -663,7 +663,7 @@ trait BuildsWorkData
 
     private function payrollData(Request $request, ?Employee $employee): array
     {
-        $privileged = $this->hasTenantRole($request, ['management', 'hr']);
+        $privileged = $this->canSeePay($request);
 
         // Employee's own issued payslips — published runs only (spec F13).
         $myPayslips = $employee
@@ -736,9 +736,9 @@ trait BuildsWorkData
             'readinessCompanyWarnings' => $readinessCompanyWarnings,
             'readinessRows' => $readinessRows,
             'readinessBlockingCount' => count($readinessEmployer) + count(array_filter($readinessRows, fn (array $r) => $r['blocking'] !== [])),
-            // Deleting a FINALIZED run is a step above the usual HR/management payroll
-            // gate — see PayrollController::destroyRun() and Permissions::MANAGEMENT_TIER.
-            'isManagementTier' => $this->hasTenantRole($request, Permissions::MANAGEMENT_TIER),
+            // Deleting or unlocking a FINALIZED run: the pay roles, same as every payroll
+            // gate (PayrollController::destroyRun()). Key name kept for the views.
+            'isManagementTier' => $this->canSeePay($request),
             'myPayslips' => $myPayslips,
             'myEaYears' => $myEaYears,
             'selectedPayslip' => $selectedPayslip,

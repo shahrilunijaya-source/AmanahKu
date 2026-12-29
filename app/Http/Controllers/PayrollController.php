@@ -41,7 +41,6 @@ use App\Services\Payroll\StatutoryCalendar;
 use App\Services\Payroll\TakeOnImport;
 use App\Support\ClaimPayroll;
 use App\Support\CsvImport;
-use App\Support\Permissions;
 use App\Support\StatutoryOptions;
 use App\Tenancy\CurrentTenant;
 use Carbon\CarbonImmutable;
@@ -60,9 +59,6 @@ use Illuminate\Validation\ValidationException;
 
 class PayrollController extends Controller
 {
-    /** Payroll administration is restricted to senior management + HR. */
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     /**
      * Payroll Item codes a Fixed Transaction or Individual Transaction must never target —
      * each already has its own automatic source (basic salary from the salary structure,
@@ -2534,7 +2530,7 @@ class PayrollController extends Controller
         $wasFinalized = $run->status === 'finalized';
 
         if ($wasFinalized) {
-            $this->authorizeTenantRole($request, array_unique([...self::ADMIN_ROLES, ...Permissions::MANAGEMENT_TIER]));
+            $this->authorizePay($request);
             $data = $request->validate(['confirm_period' => ['required', 'string']]);
             abort_unless($data['confirm_period'] === $run->period, 422, 'Type the period exactly ('.$run->period.') to confirm deleting a finalized run.');
         } else {
@@ -2595,7 +2591,7 @@ class PayrollController extends Controller
     public function unlockRun(Request $request, PayrollRun $run): RedirectResponse
     {
         $this->assertTenant($run);
-        $this->authorizeTenantRole($request, array_unique([...self::ADMIN_ROLES, ...Permissions::MANAGEMENT_TIER]));
+        $this->authorizePay($request);
         $data = $request->validate(['reason' => ['required', 'string', 'max:240']]);
 
         abort_unless($run->status === 'finalized', 422, 'Only a finalized run can be unlocked.');
@@ -2661,7 +2657,7 @@ class PayrollController extends Controller
 
     private function authorizeAdmin(Request $request): void
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
     }
 
     /**

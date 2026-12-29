@@ -24,7 +24,7 @@
 ])
 <div class="uj-card">
     <div class="uj-card-head"><h3 class="uj-card-title" x-text="$store.ui.lang==='en' ? 'Activity log' : 'Log aktiviti'">Activity log</h3><span style="font-size:12.5px;color:var(--muted);display:inline-flex;align-items:center;gap:12px;"><span><span x-text="$store.ui.lang==='en' ? 'Last' : 'Terkini'">Last</span> {{ $logs->count() }} <span x-text="$store.ui.lang==='en' ? 'events' : 'acara'">events</span></span>
-        @if (in_array(\App\Support\Permissions::effectiveRole(request()->attributes->get('tenantRole', 'employee')), ['management', 'hr'], true))
+        @if ($canSeePay ?? false)
             <a href="{{ route('audit.export') }}" class="uj-btn-ghost" style="height:30px;padding:0 12px;font-size:12.5px;display:inline-flex;align-items:center;" x-text="$store.ui.lang==='en' ? 'Export CSV' : 'Eksport CSV'">Export CSV</a>
         @endif
     </span></div>

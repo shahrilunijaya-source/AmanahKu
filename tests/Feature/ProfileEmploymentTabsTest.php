@@ -95,16 +95,16 @@ class ProfileEmploymentTabsTest extends TestCase
         $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-03-01', 'division' => 'X'])->assertForbidden();
     }
 
-    public function test_management_and_hr_can_change_salary(): void
+    public function test_management_cannot_change_salary_but_hr_can(): void
     {
         $this->login('management');
         $e = $this->emp('Adibah', ['status' => 'active', 'salary' => 5000]);
         $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-03-01', 'salary' => 9000])->assertRedirect();
-        $this->assertSame(9000.0, (float) $e->fresh()->salary);
+        $this->assertSame(5000.0, (float) $e->fresh()->salary);
 
         $this->login('hr');
-        $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-03-02', 'salary' => 9500])->assertRedirect();
-        $this->assertSame(9500.0, (float) $e->fresh()->salary);
+        $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-03-01', 'salary' => 9000])->assertRedirect();
+        $this->assertSame(9000.0, (float) $e->fresh()->salary);
     }
 
     public function test_reporting_loop_is_rejected(): void

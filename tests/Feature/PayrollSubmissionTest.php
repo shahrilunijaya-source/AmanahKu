@@ -130,7 +130,7 @@ class PayrollSubmissionTest extends TestCase
         $pcb = PayrollSubmission::where('payroll_run_id', $run->id)->where('agency', 'pcb')->firstOrFail();
         $this->post(route('payroll.submissions.submit', $pcb), ['receipt_reference' => 'LHDN-778']);
 
-        $this->hr->tenants()->updateExistingPivot($this->tenant->id, ['role' => 'management']);
+        $this->hr->tenants()->updateExistingPivot($this->tenant->id, ['role' => 'director']);
         $this->actingAs($this->hr->fresh())->withSession(['current_tenant' => $this->tenant->id]);
         $this->post(route('payroll.runs.delete', $run), ['confirm_period' => $run->period])->assertStatus(422);
         $this->assertNotNull(PayrollRun::find($run->id));
@@ -139,7 +139,7 @@ class PayrollSubmissionTest extends TestCase
     public function test_deleting_a_run_takes_its_unsubmitted_filings_with_it(): void
     {
         $run = $this->finalize();
-        $this->hr->tenants()->updateExistingPivot($this->tenant->id, ['role' => 'management']);
+        $this->hr->tenants()->updateExistingPivot($this->tenant->id, ['role' => 'director']);
         $this->actingAs($this->hr->fresh())->withSession(['current_tenant' => $this->tenant->id]);
         $this->post(route('payroll.runs.delete', $run), ['confirm_period' => $run->period])->assertSessionHasNoErrors();
 

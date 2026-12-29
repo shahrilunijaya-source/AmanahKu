@@ -116,7 +116,7 @@ class ApiController extends Controller
         $query = Payslip::with(['payrollRun:id,period,status', 'employee:id,name'])
             ->whereHas('payrollRun', fn ($q) => $q->where('status', 'finalized'));
 
-        if ($this->isPrivileged($request)) {
+        if (ApiCaller::seesPay($request)) {
             $payslips = $query->get();
         } else {
             $employee = $this->employee($request);

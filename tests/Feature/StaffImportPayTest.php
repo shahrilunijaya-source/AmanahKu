@@ -131,14 +131,21 @@ class StaffImportPayTest extends TestCase
 
         $this->importCsv(['Adri,UR1,Maybank,111,E1,S1,T1'])->assertRedirect()
             ->assertSessionHas('import_report', fn (array $report) => $report[0]['outcome'] === 'created'
-                && $report[0]['notes'] === ['Pay details not saved: only HR or management can set pay.']);
+                && $report[0]['notes'] === ['Pay details not saved: only HR or a director can set pay.']);
 
         $this->assertNull($this->structureFor('Adri'));
     }
 
-    public function test_the_salary_column_is_ignored_without_a_pay_role(): void
+    /** @return array<string, array{0: string}> */
+    public static function rolesWithoutPay(): array
     {
-        $manager = $this->loginAs('manager');
+        return ['manager given import access' => ['manager'], 'management' => ['management']];
+    }
+
+    #[DataProvider('rolesWithoutPay')]
+    public function test_the_salary_column_is_ignored_without_a_pay_role(string $role): void
+    {
+        $manager = $this->loginAs($role);
         UserPermission::forceCreate(['tenant_id' => $this->tenant->id, 'user_id' => $manager->id, 'permission' => 'staff.import', 'granted' => true]);
         $csv = "name,staff_id,salary\nAdri,UR1,9000\n";
         $this->post('/app/employees/import', ['file' => UploadedFile::fake()->createWithContent('staff.csv', $csv)])->assertRedirect();
@@ -155,7 +162,7 @@ class StaffImportPayTest extends TestCase
     /** @return array<string, array{0: string}> */
     public static function payRoles(): array
     {
-        return ['hr' => ['hr'], 'management' => ['management'], 'director' => ['director']];
+        return ['hr' => ['hr'], 'director' => ['director']];
     }
 
     #[DataProvider('payRoles')]
