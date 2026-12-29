@@ -45,6 +45,7 @@ use App\Support\StatutoryOptions;
 use App\Tenancy\CurrentTenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -1597,7 +1598,12 @@ class PayrollController extends Controller
     {
         $this->authorizeAdmin($request);
         $this->assertTenant($payslip);
-        $this->assertPayslipEditable($payslip);
+        // recheckAbsentDays() recalculates a locked payslip too: dropping a day that is no longer absent only lowers the cut.
+        if ($request->attributes->get('absent_recheck')) {
+            abort_unless($payslip->payrollRun->isEditable(), 422, 'This payroll run is finalized and locked.');
+        } else {
+            $this->assertPayslipEditable($payslip);
+        }
         // Spec F10: a bonus payslip is nothing but the individual transactions flagged for
         // the bonus run — recomputing it through the monthly path would put SOCSO/EIS and
         // the levy back on it and tax the bonus as normal pay. Change the transaction and
@@ -1940,6 +1946,40 @@ class PayrollController extends Controller
         return $response;
     }
 
+    /**
+     * "Kira semula slip ini": recalculate only the payslips of this run whose confirmed days
+     * without clock in are no longer absent days, through updatePayslip() with every override
+     * HR typed kept, so those dates drop. Works on a locked payslip and on an approved run;
+     * as with any edit of an approved run, the approval stays.
+     */
+    public function recheckAbsentDays(Request $request, PayrollRun $run): RedirectResponse
+    {
+        $this->authorizeAdmin($request);
+        $this->assertTenant($run);
+        abort_unless($run->isEditable(), 422, 'This payroll run is finalized and locked.');
+
+        $done = [];
+        foreach (app(AbsentDays::class)->staleForRun($run) as $item) {
+            $payslip = $run->payslips()->with(['payrollRun', 'employee'])->findOrFail($item['payslip_id']);
+            // Absent keys keep the stored override (OVERRIDE_KEYS, pcb_override, basic); these four must be sent back as they are.
+            $request->replace([
+                'bonus' => $payslip->bonus,
+                'overtime_hours' => $payslip->overtime_overridden ? $payslip->overtime_hours : '',
+                'overtime_multiplier' => $payslip->overtime_overridden ? $payslip->overtime_multiplier : '',
+                'unpaid_days' => $payslip->unpaid_days_overridden ? $payslip->unpaid_days : '',
+            ]);
+            $request->attributes->set('absent_recheck', true);
+            $this->updatePayslip($request, $payslip);
+            $done[] = $item['name'].': '.implode(', ', array_keys($item['dates']));
+        }
+        if ($done !== []) {
+            AuditLog::record('Recalculated payslips for days no longer without clock in', $run->label.' · '.implode('; ', $done));
+        }
+
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])
+            ->with('ok', $done === [] ? 'Nothing to recalculate.' : 'Recalculated, these days are no longer cut: '.implode('; ', $done).'. Finalize when ready.');
+    }
+
     /** The payslip remark, printed in the PDF REMARK box. */
     public function updatePayslipRemark(Request $request, Payslip $payslip): RedirectResponse
     {
@@ -2126,6 +2166,13 @@ class PayrollController extends Controller
             // Checked again on the locked row: a second finalize or a delete at the same moment sees the committed status.
             $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
             abort_unless(in_array($locked->status, $finalizable, true), 422, 'This run changed in the meantime. Reload the page.');
+            // A confirmed day without clock in that has since gained leave or a clock in must not be cut.
+            // Refuse and change nothing: HR recalculates those payslips first (recheckAbsentDays).
+            if (($stale = app(AbsentDays::class)->staleForRun($locked)) !== []) {
+                throw new HttpResponseException(redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])
+                    ->with('absentStale', [$run->id => $stale])
+                    ->withErrors(['absent_stale' => 'Not finalized: '.collect($stale)->map(fn (array $s) => $s['name'].': '.collect($s['dates'])->pluck(0)->implode(', '))->implode('; ').'. Recalculate these payslips first.']));
+            }
             // status + finalized_at are excluded from $fillable — set them directly.
             $locked->forceFill([
                 'status' => 'finalized',

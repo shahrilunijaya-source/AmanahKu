@@ -6,6 +6,7 @@ use App\Attendance\LedgerBuilder;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
+use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Models\PublicHoliday;
 use App\Support\WorkWeek;
@@ -106,6 +107,63 @@ final class AbsentDays
         $ticked = collect($ticked)->map(fn ($d) => (string) $d)->unique()->sort()->values();
 
         return [$ticked->intersect($cuttable)->values()->all(), $ticked->diff($cuttable)->values()->all()];
+    }
+
+    /**
+     * Confirmed days on this run's payslips that are no longer days without clock in (leave
+     * approved since, a clock in recorded later, ...), with the reason per date in EN and BM.
+     * A handful of queries per run, never one per person.
+     *
+     * @return array<int, array{payslip_id: int, name: string, dates: array<string, array{0: string, 1: string}>}> keyed by payslip id
+     */
+    public function staleForRun(PayrollRun $run): array
+    {
+        $slips = $run->payslips()->whereNotNull('absent_dates')->with('employee')->get()->filter(fn (Payslip $p) => $p->employee !== null && $p->absent_dates !== []);
+        if ($slips->isEmpty()) {
+            return [];
+        }
+        $candidates = $this->candidates($slips->pluck('employee'), $run->period, $run->id);
+
+        $dropped = [];
+        foreach ($slips as $slip) {
+            [, $gone] = self::confirm($candidates[$slip->employee_id] ?? null, $slip->absent_dates ?? []);
+            if ($gone !== []) {
+                $dropped[$slip->id] = [$slip, $gone];
+            }
+        }
+        if ($dropped === []) {
+            return [];
+        }
+
+        $ids = collect($dropped)->map(fn (array $d) => $d[0]->employee_id)->values()->all();
+        $dates = collect($dropped)->flatMap(fn (array $d) => $d[1])->unique()->values();
+        $clocked = AttendanceRecord::query()->whereIn('employee_id', $ids)->whereNotNull('clock_in')
+            ->where('date', '>=', $dates->min())->where('date', '<', CarbonImmutable::parse($dates->max())->addDay()->toDateString())->get();
+        $leave = LeaveRequest::query()->whereIn('employee_id', $ids)->whereIn('status', ['approved', ...self::UNDECIDED])
+            ->where('date_from', '<', CarbonImmutable::parse($dates->max())->addDay()->toDateString())->where('date_to', '>=', $dates->min())->get();
+        $holidays = PublicHoliday::query()->where('date', '>=', $dates->min())->where('date', '<', CarbonImmutable::parse($dates->max())->addDay()->toDateString())
+            ->pluck('date')->map(fn ($d) => $d->toDateString())->all();
+
+        $out = [];
+        foreach ($dropped as $slipId => [$slip, $gone]) {
+            $reasons = [];
+            foreach ($gone as $date) {
+                $day = CarbonImmutable::parse($date);
+                [$en, $ms] = [$day->locale('en')->translatedFormat('j M'), $day->locale('ms')->translatedFormat('j M')];
+                $covering = $leave->first(fn (LeaveRequest $l) => $l->employee_id === $slip->employee_id
+                    && $date >= $l->date_from->toDateString() && $date <= $l->date_to->toDateString());
+                $reasons[$date] = match (true) {
+                    $covering?->status === 'approved' => ['Leave approved for '.$en, 'Cuti diluluskan untuk '.$ms],
+                    $clocked->contains(fn (AttendanceRecord $r) => $r->employee_id === $slip->employee_id && $r->date->toDateString() === $date) => ['Clocked in on '.$en, 'Ada clock in pada '.$ms],
+                    $covering !== null => ['Leave waiting for a decision on '.$en, 'Cuti belum diputuskan pada '.$ms],
+                    in_array($date, $holidays, true) => ['Public holiday on '.$en, 'Cuti umum pada '.$ms],
+                    default => ['No longer a day without clock in: '.$en, 'Bukan lagi hari tanpa clock in: '.$ms],
+                };
+            }
+            $out[$slipId] = ['payslip_id' => $slipId, 'name' => $slip->employee->name, 'dates' => $reasons];
+        }
+
+        return $out;
     }
 
     /** The last day of $period that can be counted (yesterday at the latest), or null if none can. */

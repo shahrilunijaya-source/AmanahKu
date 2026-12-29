@@ -18,6 +18,7 @@ use App\Models\SalaryStructure;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WorkDayRule;
+use App\Services\FeatureManager;
 use App\Services\Payroll\AbsentDays;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -446,6 +447,176 @@ class PayrollAbsentUnpaidTest extends TestCase
         $this->actingHr()->post("/app/payroll/runs/{$run->id}/unlock", ['reason' => 'Leave approved late'])->assertRedirect();
         $this->actingHr()->post("/app/payroll/payslips/{$this->slip()->id}", [])->assertRedirect();
         $this->assertSame(['2026-12-03'], $this->slip()->absent_dates);
+    }
+
+    // ── Finalize checks the confirmed days again (fix 1) ─────────────────
+
+    private function finalize(PayrollRun $run, array $extra = []): TestResponse
+    {
+        return $this->actingHr()->post(route('payroll.runs.finalize', $run), $extra + ['payment_date' => '2026-12-31']);
+    }
+
+    private function runWithTwoDays(): PayrollRun
+    {
+        $this->clockAllExcept($this->worker, ['2026-12-03', '2026-12-17']);
+        $this->createRun([$this->worker->id => ['2026-12-03', '2026-12-17']])->assertSessionHasNoErrors();
+
+        return PayrollRun::firstOrFail();
+    }
+
+    public function test_finalize_refuses_when_leave_was_approved_for_a_confirmed_day_and_changes_nothing(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+
+        $this->finalize($run)->assertSessionHasErrors('absent_stale')
+            ->assertSessionHas('absentStale', fn (array $s) => $s[$run->id][$this->slip()->id]['dates'] === ['2026-12-17' => ['Leave approved for 17 Dec', 'Cuti diluluskan untuk 17 Dis']]);
+
+        $this->assertSame('draft', $run->fresh()->status);
+        $this->assertSame(['2026-12-03', '2026-12-17'], $this->slip()->absent_dates);
+        $this->assertEqualsWithDelta(200.00, (float) $this->slip()->unpaid_deduction, 0.001);
+        $this->assertSame(0, AuditLog::where('action', 'Finalized payroll run')->count());
+    }
+
+    public function test_recalculating_these_payslips_drops_the_date_then_finalize_cuts_rm_100(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+
+        $this->actingHr()->post(route('payroll.runs.recheck-absent', $run))->assertSessionHas('ok', fn (string $m) => str_contains($m, 'Worker: 2026-12-17'));
+
+        $this->assertSame(['2026-12-03'], $this->slip()->absent_dates);
+        $this->assertEqualsWithDelta(100.00, (float) $this->slip()->unpaid_deduction, 0.001);
+        $this->assertStringContainsString('Worker: 2026-12-17', AuditLog::where('action', 'Recalculated payslips for days no longer without clock in')->firstOrFail()->target);
+        $this->finalize($run)->assertSessionHasNoErrors();
+        $this->assertSame('finalized', $run->fresh()->status);
+        $this->assertEqualsWithDelta(100.00, (float) $this->slip()->unpaid_deduction, 0.001);
+    }
+
+    public function test_finalize_after_unlock_checks_the_days_again(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->finalize($run)->assertSessionHasNoErrors();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+        $this->actingHr()->post("/app/payroll/runs/{$run->id}/unlock", ['reason' => 'Leave approved late'])->assertRedirect();
+
+        $this->finalize($run)->assertSessionHasErrors('absent_stale');
+
+        $this->assertSame('draft', $run->fresh()->status);
+        $this->assertEqualsWithDelta(200.00, (float) $this->slip()->unpaid_deduction, 0.001);
+    }
+
+    public function test_a_clock_in_recorded_later_blocks_finalize_with_its_own_reason(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->clock($this->worker, '2026-12-17');
+
+        $this->finalize($run)->assertSessionHas('absentStale', fn (array $s) => $s[$run->id][$this->slip()->id]['dates'] === ['2026-12-17' => ['Clocked in on 17 Dec', 'Ada clock in pada 17 Dis']]);
+        $this->assertSame('draft', $run->fresh()->status);
+    }
+
+    public function test_leave_approved_then_cancelled_before_finalize_keeps_the_day_cut(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17')->forceFill(['status' => 'cancelled'])->save();
+
+        $this->finalize($run)->assertSessionHasNoErrors();
+
+        $this->assertSame('finalized', $run->fresh()->status);
+        $this->assertSame(['2026-12-03', '2026-12-17'], $this->slip()->absent_dates);
+        $this->assertEqualsWithDelta(200.00, (float) $this->slip()->unpaid_deduction, 0.001);
+    }
+
+    public function test_publish_now_at_finalize_publishes_nothing_when_refused(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+
+        $this->finalize($run, ['publish_now' => '1'])->assertSessionHasErrors('absent_stale');
+
+        $this->assertNull($run->fresh()->published_at);
+        $this->assertSame('draft', $run->fresh()->status);
+    }
+
+    public function test_with_two_people_only_the_affected_payslip_is_recalculated(): void
+    {
+        $other = $this->employee('Other');
+        $this->clockAllExcept($other, ['2026-12-08']);
+        $this->clockAllExcept($this->worker, ['2026-12-03', '2026-12-17']);
+        $this->createRun([$this->worker->id => ['2026-12-03', '2026-12-17'], $other->id => ['2026-12-08']])->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+        $otherBefore = $this->slip($other)->only(['absent_dates', 'unpaid_deduction', 'net_pay']);
+
+        $this->finalize($run)->assertSessionHas('absentStale', fn (array $s) => array_column($s[$run->id], 'name') === ['Worker']);
+        $this->actingHr()->post(route('payroll.runs.recheck-absent', $run))->assertRedirect();
+
+        $this->assertSame($otherBefore, $this->slip($other)->only(['absent_dates', 'unpaid_deduction', 'net_pay']));
+        $this->assertSame(0, AuditLog::where('action', 'Updated payslip')->where('target', 'like', 'Other%')->count());
+        $this->assertSame(1, AuditLog::where('action', 'Updated payslip')->where('target', 'like', 'Worker%')->count());
+        $this->assertSame(['2026-12-03'], $this->slip()->absent_dates);
+        $this->finalize($run)->assertSessionHasNoErrors();
+    }
+
+    public function test_final_pay_is_checked_again_at_finalize(): void
+    {
+        $leaver = $this->employee('Leaver', 3100, ['last_working_day' => '2026-12-10']);
+        $this->clockAllExcept($leaver, ['2026-12-08'], '2026-12-10');
+        $this->actingHr()->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id, 'payment_date' => '2026-12-10',
+            'pull_absent' => '1', 'absent_days' => [$leaver->id => ['2026-12-08']]])->assertSessionHasNoErrors();
+        $run = PayrollRun::where('kind', 'final')->firstOrFail();
+        $this->leave($leaver, '2026-12-08', '2026-12-08');
+
+        $this->actingHr()->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-12-10'])->assertSessionHasErrors('absent_stale');
+        $this->assertSame('draft', $run->fresh()->status);
+        $this->assertNull($leaver->fresh()->final_pay_run_id);
+    }
+
+    public function test_recalculate_keeps_hr_overrides_and_works_on_a_locked_payslip_in_an_approved_run(): void
+    {
+        app(FeatureManager::class)->setTenant($this->tenant, 'payroll.four_eyes', true);
+        $run = $this->runWithTwoDays();
+        $slip = $this->slip();
+        $this->actingHr()->post("/app/payroll/payslips/{$slip->id}", ['overtime_hours' => 4, 'overtime_multiplier' => 2, 'bonus' => 150, 'pcb_override' => 12.5])->assertRedirect();
+        $this->actingHr()->post(route('payroll.payslips.lock', $slip))->assertRedirect();
+        $this->actingHr()->post(route('payroll.runs.approve', $run))->assertRedirect();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+
+        $this->actingHr()->post(route('payroll.runs.recheck-absent', $run))->assertSessionHasNoErrors();
+
+        $slip->refresh();
+        $this->assertSame(['2026-12-03'], $slip->absent_dates);
+        $this->assertEqualsWithDelta(100.00, (float) $slip->unpaid_deduction, 0.001);
+        $this->assertTrue((bool) $slip->overtime_overridden);
+        $this->assertEqualsWithDelta(4.0, (float) $slip->overtime_hours, 0.001);
+        $this->assertEqualsWithDelta(2.0, (float) $slip->overtime_multiplier, 0.001);
+        $this->assertEqualsWithDelta(150.0, (float) $slip->bonus, 0.001);
+        $this->assertEqualsWithDelta(12.5, (float) $slip->pcb_override, 0.001);
+        $this->assertNotNull($slip->locked_at);
+        // Existing rule for edits after approval: the approval stays, no second approval needed.
+        $this->assertSame('approved', $run->fresh()->status);
+        $this->finalize($run)->assertSessionHasNoErrors();
+        $this->assertSame('finalized', $run->fresh()->status);
+    }
+
+    public function test_a_role_without_payroll_rights_cannot_recalculate(): void
+    {
+        $run = $this->runWithTwoDays();
+        $staff = User::create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => Hash::make('password')]);
+        $staff->tenants()->attach($this->tenant->id, ['role' => 'employee']);
+
+        $this->actingAs($staff)->withSession(['current_tenant' => $this->tenant->id])->post(route('payroll.runs.recheck-absent', $run))->assertForbidden();
+    }
+
+    public function test_the_run_screen_warns_before_finalize(): void
+    {
+        $run = $this->runWithTwoDays();
+        $this->leave($this->worker, '2026-12-17', '2026-12-17');
+
+        $this->actingHr()->get(route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => 2026]))->assertOk()
+            ->assertSee('Cuti diluluskan untuk 17 Dis')
+            ->assertSee('Kira semula slip ini')
+            ->assertSee(route('payroll.runs.recheck-absent', $run), false);
     }
 
     // ── Screens (rule 10, wizard) ──────────────────────────────────────

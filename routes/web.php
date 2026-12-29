@@ -780,6 +780,7 @@ Route::middleware('auth')->group(function () {
             Route::post('/app/payroll/runs', [PayrollController::class, 'createRun'])->name('payroll.runs.create');
             Route::post('/app/payroll/runs/{run}/approve', [PayrollController::class, 'approveRun'])->name('payroll.runs.approve');
             Route::post('/app/payroll/runs/{run}/finalize', [PayrollController::class, 'finalizeRun'])->name('payroll.runs.finalize');
+            Route::post('/app/payroll/runs/{run}/recheck-absent', [PayrollController::class, 'recheckAbsentDays'])->name('payroll.runs.recheck-absent');
             Route::post('/app/payroll/runs/{run}/publish', [PayrollController::class, 'publishRun'])->name('payroll.runs.publish');
             Route::post('/app/payroll/runs/{run}/mark-paid', [PayrollController::class, 'markPaid'])->name('payroll.runs.mark-paid');
             Route::post('/app/payroll/runs/{run}/delete', [PayrollController::class, 'destroyRun'])->name('payroll.runs.delete');
