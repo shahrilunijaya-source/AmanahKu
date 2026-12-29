@@ -35,7 +35,7 @@ class WelcomeWizardController extends Controller
             'payrollEnabled' => $this->payrollEnabled(),
             'profileTestEnabled' => $this->profileTestEnabled(),
             'salary' => $employee->salaryStructure,
-            'certificates' => $employee->documents()->where('category', 'Certificate')->latest()->get(),
+            'certificates' => $employee->documents()->where('visibility', EmployeeDocument::STAFF_CAN_SEE)->where('category', 'Certificate')->latest()->get(),
             'personalityDone' => $completion->personalityDone($employee),
         ]);
     }
@@ -113,7 +113,7 @@ class WelcomeWizardController extends Controller
         $path = $file->store('employee-documents', 'local');
         abort_unless($path !== false, 500, 'File could not be stored.');
 
-        EmployeeDocument::create([
+        $document = EmployeeDocument::create([
             'employee_id' => $employee->id,
             'title' => $data['title'],
             'category' => 'Certificate',
@@ -124,7 +124,7 @@ class WelcomeWizardController extends Controller
             'uploaded_by_employee_id' => $employee->id,
         ]);
 
-        AuditLog::record('Uploaded certificate', $employee->name.' · '.$data['title']);
+        AuditLog::record('Uploaded certificate', $document->auditLabel());
 
         return redirect()->route('welcome.show')->with('ok', 'Certificate uploaded.');
     }

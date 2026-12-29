@@ -63,6 +63,7 @@ use App\Http\Controllers\OfficeRequestController;
 use App\Http\Controllers\OidcController;
 use App\Http\Controllers\OrgController;
 use App\Http\Controllers\OvertimeController;
+use App\Http\Controllers\PayrollAbsentController;
 use App\Http\Controllers\PayrollController;
 use App\Http\Controllers\PayrollCp38Controller;
 use App\Http\Controllers\PayrollExportController;
@@ -488,6 +489,7 @@ Route::middleware('auth')->group(function () {
         // Document vault
         Route::post('/app/documents', [DocumentController::class, 'store'])->name('documents.store');
         Route::post('/app/documents/{document}/delete', [DocumentController::class, 'destroy'])->name('documents.destroy');
+        Route::post('/app/documents/{document}/update', [DocumentController::class, 'update'])->name('documents.update');
         // Pulse surveys
         Route::post('/app/surveys', [SurveyController::class, 'store'])->name('surveys.store');
         Route::post('/app/surveys/{survey}/respond', [SurveyController::class, 'respond'])->name('surveys.respond');
@@ -776,6 +778,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/wellness/request', [WellnessController::class, 'requestSession'])->name('wellness.request');
         Route::post('/app/wellness/requests/{req}', [WellnessController::class, 'resolveRequest'])->name('wellness.resolve');
         Route::post('/app/wellness/resources', [WellnessController::class, 'storeResource'])->name('wellness.resources');
+        Route::get('/app/payroll/absent-days', [PayrollAbsentController::class, 'candidates'])->name('payroll.absent-days');
         Route::middleware('throttle:30,1,payroll')->group(function () {
             Route::post('/app/payroll/salary', [PayrollController::class, 'storeSalary'])->name('payroll.salary');
             Route::post('/app/payroll/opening', [PayrollController::class, 'storeOpening'])->name('payroll.opening');
@@ -790,6 +793,7 @@ Route::middleware('auth')->group(function () {
             Route::post('/app/payroll/runs', [PayrollController::class, 'createRun'])->name('payroll.runs.create');
             Route::post('/app/payroll/runs/{run}/approve', [PayrollController::class, 'approveRun'])->name('payroll.runs.approve');
             Route::post('/app/payroll/runs/{run}/finalize', [PayrollController::class, 'finalizeRun'])->name('payroll.runs.finalize');
+            Route::post('/app/payroll/runs/{run}/recheck-absent', [PayrollController::class, 'recheckAbsentDays'])->name('payroll.runs.recheck-absent');
             Route::post('/app/payroll/runs/{run}/publish', [PayrollController::class, 'publishRun'])->name('payroll.runs.publish');
             Route::post('/app/payroll/runs/{run}/mark-paid', [PayrollController::class, 'markPaid'])->name('payroll.runs.mark-paid');
             Route::post('/app/payroll/runs/{run}/delete', [PayrollController::class, 'destroyRun'])->name('payroll.runs.delete');

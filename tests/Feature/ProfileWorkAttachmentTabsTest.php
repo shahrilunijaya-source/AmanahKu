@@ -56,15 +56,16 @@ class ProfileWorkAttachmentTabsTest extends TestCase
         $this->get("/app/profile?emp={$e->id}")->assertOk()
             ->assertSee('data-tab="workinfo"', false)->assertSee('data-tab="attachment"', false)->assertDontSee('data-tab="assets"', false)
             ->assertSee('ATT-5')->assertSee('Dell XPS')->assertSee('REF-3')->assertSee("/app/employees/{$e->id}/work", false)
-            ->assertSee('Offer letter')->assertSee('action="'.route('documents.store').'"', false);
+            ->assertSee('Offer letter')->assertSee('data-folder-count="1"', false);
     }
 
-    public function test_employee_own_view_reads_work_and_can_upload_attachment(): void
+    /** The Dokumen tab is HR/management only; the person uses their own folder on Peti Dokumen. */
+    public function test_employee_own_view_reads_work_without_documents_tab(): void
     {
         $me = $this->login('employee', ['attendance_id' => 'ATT-9']);
         $this->get('/app/profile')->assertOk()
             ->assertSee('data-tab="workinfo"', false)->assertSee('ATT-9')->assertDontSee("/app/employees/{$me->id}/work", false)
-            ->assertSee('data-tab="attachment"', false)->assertSee('action="'.route('documents.store').'"', false);
+            ->assertDontSee('data-tab="attachment"', false);
     }
 
     public function test_manager_sees_neither_tab_on_a_report(): void

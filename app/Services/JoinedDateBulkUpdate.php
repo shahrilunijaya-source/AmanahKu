@@ -21,10 +21,12 @@ use UnexpectedValueException;
 final class JoinedDateBulkUpdate
 {
     /** @var list<string> */
-    public const HEADER = ['ID', 'Staff ID', 'Name', 'Current joined date', 'New joined date (day first: 05/11/2018 is 5 November 2018)'];
+    public const HEADER = ['ID', 'Staff ID', 'Name', 'Current joined date', 'New joined date (day first: 05/11/2018 is 5 November 2018)', 'Current confirmation date', 'New confirmation date (day first, optional)'];
 
-    /** The pasted-date column, formatted as Text in the template. */
+    /** The pasted-date columns, formatted as Text in the template. */
     public const NEW_DATE_COLUMN = 4;
+
+    public const NEW_CONFIRMATION_COLUMN = 6;
 
     /** Text-formatted empty rows below the staff, for people added to the sheet by hand. */
     public const BLANK_ROWS = 100;
@@ -40,16 +42,17 @@ final class JoinedDateBulkUpdate
     public function templateRows(int $tenantId, array $visibleIds): array
     {
         return $this->staff($tenantId, $visibleIds)->sortBy([['staff_id', 'asc'], ['name', 'asc']])
-            ->map(fn (Employee $e) => [$e->id, (string) $e->staff_id, $e->name, $e->joined_at?->format('d/m/Y') ?? '', null])
+            ->map(fn (Employee $e) => [$e->id, (string) $e->staff_id, $e->name, $e->joined_at?->format('d/m/Y') ?? '', null, $e->confirmed_at?->format('d/m/Y') ?? '', null])
             ->values()->all();
     }
 
     /**
-     * What the uploaded sheet would do, row by row. Nothing is written.
+     * What the uploaded sheet would do, row by row. Nothing is written. The confirmation
+     * columns are optional: a template from before they existed still works.
      *
      * @param  array<int, array<int, string|float|DateTimeImmutable>>  $sheet  Xlsx::read() output
      * @param  list<int>  $visibleIds
-     * @return array{rows: list<array{row: int, staff_id: string, name: string, current: ?string, new: ?string, outcome: string, reason: ?string}>, changes: list<array{id: int, from: ?string, to: string}>}
+     * @return array{rows: list<array{row: int, staff_id: string, name: string, current: ?string, new: ?string, current_confirmed: ?string, new_confirmed: ?string, outcome: string, reason: ?string}>, changes: list<array{id: int, from: ?string, to: ?string, confirmed_from: ?string, confirmed_to: ?string}>}
      *
      * @throws UnexpectedValueException when the sheet is not the template
      */
@@ -61,6 +64,7 @@ final class JoinedDateBulkUpdate
             $columns[(string) preg_replace('/[^a-z]/', '', strtolower(is_string($cell) ? $cell : ''))] ??= $index;
         }
         $newColumn = collect($columns)->first(fn (int $index, string $key) => str_starts_with($key, 'newjoineddate'));
+        $confirmedColumn = collect($columns)->first(fn (int $index, string $key) => str_starts_with($key, 'newconfirmationdate'));
         $idColumn = $columns['id'] ?? null;
         $staffColumn = $columns['staffid'] ?? null;
         if ($newColumn === null || ($idColumn === null && $staffColumn === null)) {
@@ -82,7 +86,7 @@ final class JoinedDateBulkUpdate
             }
             $idCell = self::plain($cells[$idColumn] ?? null);
             $staffCell = self::plain($cells[$staffColumn] ?? null);
-            $row = ['row' => $number, 'staff_id' => $staffCell, 'name' => self::plain($cells[$columns['name'] ?? -1] ?? null), 'current' => null, 'new' => null, 'outcome' => 'error', 'reason' => null];
+            $row = ['row' => $number, 'staff_id' => $staffCell, 'name' => self::plain($cells[$columns['name'] ?? -1] ?? null), 'current' => null, 'new' => null, 'current_confirmed' => null, 'new_confirmed' => null, 'outcome' => 'error', 'reason' => null];
 
             $employee = null;
             if ($idCell !== '') {
@@ -112,15 +116,24 @@ final class JoinedDateBulkUpdate
 
             $rowEmployee[count($rows)] = $employee->id;
             $matched[$employee->id][] = count($rows);
-            $row = ['staff_id' => (string) $employee->staff_id, 'name' => $employee->name, 'current' => $employee->joined_at?->toDateString()] + $row;
+            $row = ['staff_id' => (string) $employee->staff_id, 'name' => $employee->name, 'current' => $employee->joined_at?->toDateString(), 'current_confirmed' => $employee->confirmed_at?->toDateString()] + $row;
             [$date, $error] = self::parseDate($cells[$newColumn] ?? null);
+            [$confirmed, $confirmedError] = $confirmedColumn === null ? [null, null] : self::parseDate($cells[$confirmedColumn] ?? null);
             $row['new'] = $date;
+            $row['new_confirmed'] = $confirmed;
+            $joinedChanges = $date !== null && $date !== $row['current'];
+            $confirmedChanges = $confirmed !== null && $confirmed !== $row['current_confirmed'];
+            $ms = app()->isLocale('ms');
+            // Both dates in one row: each is checked against the other's new value, the
+            // confirmation first, as on the profile.
+            $problem = $error ?? $confirmedError
+                ?? ($confirmedChanges ? $this->records->confirmationDateProblem($employee, (string) $confirmed, $joinedChanges ? $date : null) : null)
+                ?? ($joinedChanges ? $this->records->joinedDateProblem($employee, (string) $date, $confirmedChanges ? $confirmed : null) : null);
             $row = match (true) {
-                $error !== null => ['reason' => $error] + $row,
-                $date === null => ['outcome' => 'unchanged', 'reason' => app()->isLocale('ms') ? 'Tiada tarikh baharu, kekal seperti sedia ada.' : 'No new date, kept as it is.'] + $row,
-                $date === $row['current'] => ['outcome' => 'unchanged', 'reason' => app()->isLocale('ms') ? 'Sama dengan tarikh semasa.' : 'Same as the current date.'] + $row,
-                ($problem = $this->records->joinedDateProblem($employee, $date)) !== null => ['reason' => $problem] + $row,
-                default => ['outcome' => 'change'] + $row,
+                $problem !== null => ['reason' => $problem] + $row,
+                $joinedChanges || $confirmedChanges => ['outcome' => 'change'] + $row,
+                $date === null && $confirmed === null => ['outcome' => 'unchanged', 'reason' => $ms ? 'Tiada tarikh baharu, kekal seperti sedia ada.' : 'No new date, kept as it is.'] + $row,
+                default => ['outcome' => 'unchanged', 'reason' => $ms ? 'Sama dengan tarikh semasa.' : 'Same as the current date.'] + $row,
             };
             $rows[] = $row;
         }
@@ -138,7 +151,11 @@ final class JoinedDateBulkUpdate
         $changes = [];
         foreach ($rows as $i => $row) {
             if ($row['outcome'] === 'change') {
-                $changes[] = ['id' => $rowEmployee[$i], 'from' => $row['current'], 'to' => (string) $row['new']];
+                $changes[] = [
+                    'id' => $rowEmployee[$i],
+                    'from' => $row['current'], 'to' => $row['new'] !== $row['current'] ? $row['new'] : null,
+                    'confirmed_from' => $row['current_confirmed'], 'confirmed_to' => $row['new_confirmed'] !== $row['current_confirmed'] ? $row['new_confirmed'] : null,
+                ];
             }
         }
 
@@ -147,9 +164,10 @@ final class JoinedDateBulkUpdate
 
     /**
      * Apply a confirmed preview. Each change is re-checked against the live record: it must
-     * still be current staff of this tenant with the joined date the preview showed.
+     * still be current staff of this tenant with the joined and confirmation dates the
+     * preview showed. A row's two dates are saved together or not at all.
      *
-     * @param  list<array{id: int, from: ?string, to: string}>  $changes
+     * @param  list<array{id: int, from: ?string, to: ?string, confirmed_from?: ?string, confirmed_to?: ?string}>  $changes
      * @param  list<int>  $visibleIds
      * @return array{0: int, 1: list<string>} [applied, why each skipped change was skipped]
      */
@@ -166,13 +184,22 @@ final class JoinedDateBulkUpdate
 
                     continue;
                 }
-                if ($employee->joined_at?->toDateString() !== $change['from']) {
-                    $skipped[] = app()->isLocale('ms') ? "{$employee->name}: tarikh mula kerja sudah berubah sejak pratonton." : "{$employee->name}: joined date changed since the preview.";
+                if ($employee->joined_at?->toDateString() !== $change['from'] || (array_key_exists('confirmed_from', $change) && $employee->confirmed_at?->toDateString() !== $change['confirmed_from'])) {
+                    $skipped[] = app()->isLocale('ms') ? "{$employee->name}: tarikh sudah berubah sejak pratonton." : "{$employee->name}: a date changed since the preview.";
 
                     continue;
                 }
                 try {
-                    $this->records->correctJoinedDate($employee, $change['to']);
+                    DB::transaction(function () use ($employee, $change) {
+                        // Confirmation first, checked against the new joined date; the joined
+                        // date's own check then sees the moved confirmation.
+                        if (($change['confirmed_to'] ?? null) !== null) {
+                            $this->records->correctConfirmationDate($employee, $change['confirmed_to'], request()->attributes->get('employee'), $change['to']);
+                        }
+                        if ($change['to'] !== null) {
+                            $this->records->correctJoinedDate($employee, $change['to']);
+                        }
+                    });
                     $applied++;
                 } catch (EmploymentTransitionException $ex) {
                     $skipped[] = "{$employee->name}: {$ex->getMessage()}";

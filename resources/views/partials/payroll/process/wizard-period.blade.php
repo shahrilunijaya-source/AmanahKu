@@ -6,7 +6,7 @@
         ['overtime', 'Pull Monthly Overtime Allowance', 'Tarik Elaun Kerja Lebih Masa Bulanan', true],
         ['claims', 'Pull Claim Data', 'Tarik Data Tuntutan', true],
         ['unpaid', 'Pull Unpaid Data', 'Tarik Data Tanpa Gaji', true],
-        ['absent', 'Pull Absent As Unpaid', 'Tarik Tidak Hadir Sebagai Tanpa Gaji', false],
+        ['absent', 'Pull Absent As Unpaid', 'Tarik Tidak Hadir Sebagai Tanpa Gaji', true],
         ['noshift', 'Pull None-Shift As Unpaid', 'Tarik Tanpa Syif Sebagai Tanpa Gaji', false],
         ['overwrite', 'Overwrite Pulled Transactions', 'Tulis Ganti Transaksi Ditarik', false],
     ];
@@ -83,7 +83,7 @@
                 <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;{{ $real ? 'color:var(--ink);cursor:pointer;' : 'color:var(--muted-soft);cursor:not-allowed;' }}" @unless ($real) title="Not available yet / Belum tersedia" @endunless>
                     @if ($real)
                         <input type="hidden" name="pull_{{ $key }}" value="0">
-                        <input type="checkbox" name="pull_{{ $key }}" value="1" @checked(old('pull_'.$key) === '1') style="accent-color:var(--red);width:16px;height:16px;">
+                        <input type="checkbox" name="pull_{{ $key }}" value="1" @checked(old('pull_'.$key) === '1') @if ($key === 'absent') x-model="pullAbsent" @endif style="accent-color:var(--red);width:16px;height:16px;">
                     @else
                         <input type="checkbox" disabled style="width:16px;height:16px;">
                     @endif

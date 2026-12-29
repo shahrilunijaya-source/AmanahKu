@@ -8,6 +8,7 @@
     $wizardSeed = [
         ...$payrollWizard,
         'employerGaps' => $readinessEmployer,
+        'absentUrl' => route('payroll.absent-days'),
         'results' => $wizardResultRun !== null,
         'hasOld' => $errors->any() || old('kind') !== null,
         'old' => [
@@ -18,6 +19,7 @@
             'remarks' => old('remarks', ''),
             'mid_month_basis' => old('mid_month_basis', 'cutoff'),
             'mid_month_value' => (string) old('mid_month_value', old('mid_month_basis') === 'percentage' ? 50 : 15),
+            'pull_absent' => old('pull_absent') === '1',
         ],
     ];
     $wizardSteps = [['Period', 'Tempoh'], ['Condition', 'Syarat'], ['Selected Employees', 'Pekerja Dipilih'], ['Results', 'Keputusan']];
@@ -141,6 +143,11 @@ function payrollWizard(seed) {
         addPick: '',
         q: '',
         page: 1,
+        // Pull Absent As Unpaid: candidate days come from the server for the chosen period; every day starts unticked.
+        pullAbsent: seed.old.pull_absent,
+        absent: { people: [], until: null, loading: false, error: false },
+        absentOn: {},
+        absentQ: '',
 
         t(en, ms) { return this.$store.ui.lang === 'en' ? en : ms; },
         initials(name) { return (name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase(); },
@@ -176,6 +183,7 @@ function payrollWizard(seed) {
             this.errs = e;
             if (Object.keys(e).length) return;
             // Final Pay is one named leaver: no condition to choose.
+            if (this.absentWanted()) this.loadAbsent();
             if (this.kind === 'final') this.select('final'); else this.step = 2;
         },
 
@@ -250,6 +258,30 @@ function payrollWizard(seed) {
         },
         includedIds() { return [...this.selection.filter(id => this.on[id]), ...this.additional]; },
         blockers() { return this.includedIds().map(id => byId[id]).filter(p => p && p.blocking.length); },
+        absentWanted() { return this.pullAbsent && (this.kind === 'monthly' || this.kind === 'final'); },
+        loadAbsent() {
+            this.absentOn = {};
+            this.absent = { people: [], until: null, loading: true, error: false };
+            const params = new URLSearchParams({ period: this.period, kind: this.kind, employee_id: this.kind === 'final' ? this.employeeId : '' });
+            fetch(seed.absentUrl + '?' + params, { headers: { Accept: 'application/json' } })
+                .then(r => r.ok ? r.json() : Promise.reject(r))
+                .then(d => { this.absent = { ...d, loading: false, error: false }; })
+                .catch(() => { this.absent = { people: [], until: null, loading: false, error: true }; });
+        },
+        absentKey(p, d) { return p.id + '|' + d.date; },
+        absentPeople() {
+            const inRun = this.includedIds(), q = this.absentQ.toLowerCase();
+            return this.absent.people.filter(p => inRun.includes(p.id) && (! q || [p.name, p.staff_id, p.department].join(' ').toLowerCase().includes(q)));
+        },
+        absentCount(p) { return p.days.filter(d => this.absentOn[this.absentKey(p, d)]).length; },
+        absentTotal() { return this.absentPeople().reduce((n, p) => n + this.absentCount(p), 0); },
+        absentTickable(p) { return p.days.filter(d => ! d.pending); },
+        // "Everyone" skips people with no clock in all month: they may not use the clock at all, so HR ticks them one by one.
+        absentEveryone() { return this.absentPeople().filter(p => ! p.no_clock); },
+        absentTickAll(people, value) { people.forEach(p => this.absentTickable(p).forEach(d => { this.absentOn[this.absentKey(p, d)] = value; })); },
+        absentAllOn(people) { const days = people.flatMap(p => this.absentTickable(p).map(d => this.absentKey(p, d))); return days.length > 0 && days.every(k => this.absentOn[k]); },
+        absentDay(date) { return new Date(date + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { weekday: 'short', day: 'numeric', month: 'short' }); },
+        absentUntil() { return this.absent.until ? new Date(this.absent.until + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; },
         canProcess() { return this.includedIds().length > 0 && this.blockers().length === 0 && this.employerGaps.length === 0; },
     };
 }

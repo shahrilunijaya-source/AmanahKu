@@ -113,6 +113,7 @@ class EmployeeController extends Controller
                 ...($employee->user_id ? [Rule::unique('users', 'email')->ignore($employee->user_id)] : [])],
             'staff_id' => ['nullable', 'string', 'max:50', $this->activeUnique('staff_id', $tenantId, $employee->id)],
             'joined_at' => ['nullable', 'date', 'before_or_equal:today'],
+            'confirmed_at' => ['nullable', 'date'],
             'date_of_birth' => ['nullable', 'date', 'before:today'],
             'position_id' => ['nullable', 'integer', $this->inTenant('positions', $tenantId)],
             'salary' => ['nullable', 'numeric', 'min:0', 'max:10000000'],
@@ -155,9 +156,33 @@ class EmployeeController extends Controller
             // today, matching store() / import(). A changed date also moves the Hired timeline
             // row; it runs first because it can refuse the date before anything is written.
             $joinedOn = $data['joined_at'] ?? $employee->joined_at?->toDateString() ?? now()->toDateString();
-            if ($joinedOn !== $employee->joined_at?->toDateString()) {
+            // Confirmation date: checked against the new joined date before anything is written.
+            // Clearing one is refused: it would orphan the Confirmed timeline row, and a wrong
+            // date is corrected, not erased. Absent (probation staff see it disabled) = unchanged.
+            $confirmedOn = isset($data['confirmed_at']) ? Carbon::parse($data['confirmed_at'])->toDateString() : null;
+            if ($request->has('confirmed_at') && $confirmedOn === null && $employee->confirmed_at !== null) {
+                return ['confirmed_at', app()->isLocale('ms') ? 'Tarikh pengesahan tidak boleh dikosongkan. Betulkan kepada tarikh lain.' : 'The confirmation date cannot be cleared. Correct it to another date instead.'];
+            }
+            $confirmedOn = $confirmedOn === $employee->confirmed_at?->toDateString() ? null : $confirmedOn;
+            $records = app(EmploymentRecordService::class);
+            $joinedOn = Carbon::parse($joinedOn)->toDateString();
+            $joinedChanges = $joinedOn !== $employee->joined_at?->toDateString();
+            // Both dates are checked against each other's new value before anything is written.
+            // An unchanged joined date is never re-checked, so staff whose dates already disagree
+            // can still save their other fields.
+            if ($confirmedOn !== null && ($problem = $records->confirmationDateProblem($employee, $confirmedOn, $joinedOn)) !== null) {
+                return ['confirmed_at', $problem];
+            }
+            if ($joinedChanges && ($problem = $records->joinedDateProblem($employee, $joinedOn, $confirmedOn)) !== null) {
+                return ['joined_at', $problem];
+            }
+            // Confirmation first: the joined date's own check then sees the moved date and row.
+            if ($confirmedOn !== null) {
+                $records->correctConfirmationDate($employee, $confirmedOn, $request->attributes->get('employee'), $joinedOn);
+            }
+            if ($joinedChanges) {
                 try {
-                    app(EmploymentRecordService::class)->correctJoinedDate($employee, Carbon::parse($joinedOn)->toDateString());
+                    $records->correctJoinedDate($employee, $joinedOn);
                 } catch (EmploymentTransitionException $ex) {
                     return ['joined_at', $ex->getMessage()];
                 }
@@ -167,7 +192,7 @@ class EmployeeController extends Controller
                 'name' => $data['name'],
                 // Blank keeps the current number: every employee has one (Employee::nextStaffId).
                 'staff_id' => $data['staff_id'] ?? $employee->staff_id,
-                'status' => $data['status'],
+                'status' => EmploymentRecordService::editableStatus($employee->status, $data['status']),
                 'initials' => $this->initials($data['name']),
             ] + $sent([
                 'nickname' => $data['nickname'] ?? null,
@@ -407,12 +432,12 @@ class EmployeeController extends Controller
         ]);
     }
 
-    /** Excel template for the bulk joined date update: every current staff member and their joined date today. */
+    /** Excel template for the bulk joined and confirmation date update: every current staff member and their dates today. */
     public function joinedDatesTemplate(JoinedDateBulkUpdate $bulk): BinaryFileResponse
     {
         $this->authorizePermission('staff.update');
         $path = Xlsx::write('Joined dates', JoinedDateBulkUpdate::HEADER, $bulk->templateRows(app(CurrentTenant::class)->id(), $this->joinedDateStaffIds(request())),
-            textColumns: [JoinedDateBulkUpdate::NEW_DATE_COLUMN], blankRows: JoinedDateBulkUpdate::BLANK_ROWS);
+            textColumns: [JoinedDateBulkUpdate::NEW_DATE_COLUMN, JoinedDateBulkUpdate::NEW_CONFIRMATION_COLUMN], blankRows: JoinedDateBulkUpdate::BLANK_ROWS);
 
         return response()->download($path, 'amanahku-joined-dates.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
     }
@@ -449,7 +474,7 @@ class EmployeeController extends Controller
 
         [$applied, $skipped] = $bulk->apply($plan['changes'], $tenantId, $this->joinedDateStaffIds($request));
         $ms = app()->isLocale('ms');
-        $msg = $ms ? $applied.' tarikh mula kerja dikemas kini.' : $applied.' joined '.($applied === 1 ? 'date' : 'dates').' updated.';
+        $msg = $ms ? 'Tarikh '.$applied.' staf dikemas kini.' : 'Dates updated for '.$applied.' staff.';
 
         return $skipped === []
             ? back()->with('ok', $msg)
@@ -667,8 +692,16 @@ class EmployeeController extends Controller
                     if ($etId !== null) {
                         $fields['employment_type_id'] = $etId;
                     }
+                    $statusNote = null;
                     if ($statusGiven) {
-                        $fields['status'] = $statusRaw;
+                        $kept = EmploymentRecordService::editableStatus($match->status, $statusRaw);
+                        if ($kept !== $match->status) {
+                            $fields['status'] = $kept;
+                        } elseif ($statusRaw !== $match->status) {
+                            $statusNote = $match->status === 'resigned'
+                                ? 'Status not changed: a resigned person returns only through Progression > Rehire.'
+                                : 'Status not changed to resigned: record the resignation on their profile.';
+                        }
                     }
                     if ($positionId) {
                         $fields += $this->bandFields($positionId);
@@ -681,7 +714,7 @@ class EmployeeController extends Controller
                     }
 
                     [$paySaved, $payNotes] = $this->importPayDetails($match, $pay, $canSetPay);
-                    $report[] = ['row' => $row, 'name' => $match->name, 'outcome' => $fields !== [] || $paySaved ? 'updated' : 'unchanged', 'notes' => $payNotes];
+                    $report[] = ['row' => $row, 'name' => $match->name, 'outcome' => $fields !== [] || $paySaved ? 'updated' : 'unchanged', 'notes' => $statusNote === null ? $payNotes : [$statusNote, ...$payNotes]];
                     if ($fields === [] && $paySaved) {
                         $updated++;
                     }

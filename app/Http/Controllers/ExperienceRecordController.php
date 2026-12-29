@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
 use App\Models\Employee;
+use App\Models\EmployeeDocument;
 use App\Support\ExperienceOptions;
 use App\Tenancy\CurrentTenant;
 use Closure;
@@ -36,7 +37,13 @@ class ExperienceRecordController extends Controller
     {
         $row = $this->find($type, $id);
         $employee = $this->guard($request, $row->employee);
-        $row->update($this->validated($request, $type, $employee));
+        $data = $this->validated($request, $type, $employee);
+        // Staff never saw an HR-only attachment in the picker, so saving must not drop it.
+        if (array_key_exists('document_id', $data) && ! $this->hasTenantRole($request, ['management', 'hr'])
+            && EmployeeDocument::whereKey($row->getAttribute('document_id'))->where('visibility', EmployeeDocument::HR_ONLY)->exists()) {
+            $data['document_id'] = $row->getAttribute('document_id');
+        }
+        $row->update($data);
         AuditLog::record('Updated '.$type.' record', $employee->name.' · '.self::label($row));
 
         return $this->back($employee);
@@ -73,7 +80,12 @@ class ExperienceRecordController extends Controller
     /** @return array<string, mixed> */
     private function validated(Request $request, string $type, Employee $employee): array
     {
-        $attachment = ['document_id' => ['nullable', 'integer', Rule::exists('employee_documents', 'id')->where('employee_id', $employee->id)]];
+        // Staff may only attach a file they can see; an HR-only file is not one (staff folder rules).
+        $documentRule = Rule::exists('employee_documents', 'id')->where('employee_id', $employee->id);
+        if (! $this->hasTenantRole($request, ['management', 'hr'])) {
+            $documentRule->where('visibility', EmployeeDocument::STAFF_CAN_SEE);
+        }
+        $attachment = ['document_id' => ['nullable', 'integer', $documentRule]];
         // "Not before <other field>" only when the other field was actually sent; Laravel's
         // after_or_equal/gte fail (or throw) against a null sibling.
         $notBefore = fn (string $other, string $message): Closure => function (string $attr, mixed $value, Closure $fail) use ($request, $other, $message): void {
