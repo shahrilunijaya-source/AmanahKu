@@ -943,13 +943,13 @@ class PayrollAbsentUnpaidTest extends TestCase
         $html = $this->get(route('app.screen', ['screen' => 'payroll-process']))->assertOk()->getContent();
 
         $this->assertStringContainsString('<input type="checkbox" name="pull_absent" value="1" x-model="pulls.absent"', $html);
-        $this->assertStringContainsString('Hanya hari Tanpa gaji dipotong daripada gaji.', $html);
+        $this->assertStringContainsString('hanya hari Tanpa gaji dipotong.', $html);
         // "Select all for everyone" skips people with no clock in all month, and says so.
         $this->assertStringContainsString('absentEveryone() { return this.absentPeople().filter(p => ! p.no_clock); }', $html);
         $this->assertStringContainsString('absentTickAll(absentEveryone(), $event.target.checked)', $html);
-        $this->assertStringContainsString('tanda mereka seorang demi seorang.', $html);
-        // The per-person count is now a plain state, "4 daripada 6 diputuskan" (SPEC-20261229-decided-days).
-        $this->assertStringContainsString("absentDecidedCount(p) + ' daripada ' + p.days.length + ' diputuskan'", $html);
+        $this->assertStringContainsString('Pilih semua untuk semua orang tidak termasuk orang yang tiada clock in langsung bulan ini.', $html);
+        // Each person says how many days are left, "3 hari belum", or ✓ Selesai (SPEC-20261229-decided-days).
+        $this->assertStringContainsString("absentOpenDays(p).length + ' hari belum'", $html);
         // Pull Attendance Data now works (a master over overtime, unpaid and absent); the dead options are gone.
         $this->assertStringContainsString('setAttendance($event.target.checked)', $html);
         $this->assertStringNotContainsString('Pull None-Shift As Unpaid', $html);

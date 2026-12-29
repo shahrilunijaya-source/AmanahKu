@@ -251,6 +251,45 @@ final class AbsentDays
         return $slip->locked_at === null && $run->status === 'draft';
     }
 
+    /**
+     * One person's payroll month for the calendar on Review: what each day was, from the attendance report's own rows
+     * (present, late, missing clock-out, half day, approved leave, holiday, no clock in), plus public holiday names, days
+     * off and days not counted yet. Three queries for the month, whatever its length.
+     *
+     * @return list<array{date: string, s: string, t: string|null, m?: int|null, in?: string|null, note?: string|null}>
+     */
+    public function calendar(Employee $employee, string $period, ?CarbonImmutable $today = null): array
+    {
+        $monthStart = CarbonImmutable::parse($period.'-01');
+        $last = $this->lastDayCounted($period, $today);
+        $rows = $this->ledgerRows(new EloquentCollection([$employee]), $period, $today)->keyBy('date');
+        $holidays = PublicHoliday::query()->whereBetween('date', [$monthStart->toDateString(), $monthStart->endOfMonth()->toDateString()])
+            ->get(['date', 'name'])->mapWithKeys(fn (PublicHoliday $h) => [$h->date->toDateString() => $h->name]);
+        $workWeek = WorkWeek::for();
+        $joined = $employee->joined_at?->toDateString();
+        $out = [];
+        for ($day = $monthStart; $day->month === $monthStart->month; $day = $day->addDay()) {
+            $date = $day->toDateString();
+            $row = $rows->get($date);
+            [$status, $text] = match (true) {
+                $row !== null => [$row['status'] === 'pending' ? 'future' : $row['status'], $row['status'] === 'leave' ? $row['leaveType'] : ($row['status'] === 'holiday' ? $holidays->get($date) : null)],
+                $holidays->has($date) => ['holiday', $holidays->get($date)],
+                ($joined !== null && $date < $joined) => ['none', null],
+                ! $workWeek->isWorkingDay($day) => ['off', null],
+                $last === null || $date > $last->toDateString() => ['future', null],
+                default => ['none', null],
+            };
+            $entry = ['date' => $date, 's' => $status, 't' => $text];
+            // A late day carries what the report shows: clock-in, minutes late and the reason typed. Never a decision, never a cut.
+            if ($row !== null && $row['status'] === 'late') {
+                $entry += ['m' => $row['lateMinutes'] ?? null, 'in' => $row['in'], 'note' => $row['noteIn']];
+            }
+            $out[] = $entry;
+        }
+
+        return $out;
+    }
+
     /** The last day of $period that can be counted (yesterday at the latest), or null if none can. */
     public function lastDayCounted(string $period, ?CarbonImmutable $today = null): ?CarbonImmutable
     {

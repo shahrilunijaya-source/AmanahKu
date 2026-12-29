@@ -31,21 +31,53 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $html = $this->actingAs($hr)->withSession(['current_tenant' => $tenant->id])
             ->get(route('app.screen', ['screen' => 'payroll-process']))->assertOk()->getContent();
 
-        // The box only renders for an open day; a decided one gets Change instead, in the list and in the popup.
-        $this->assertSame(2, substr_count($html, '<template x-if="absentIsOpen(p, d)"><input type="checkbox"')
-            + substr_count($html, '<template x-if="absentIsOpen(popupPerson(), d)"><input type="checkbox"'));
+        // The box only renders for an open day; a decided one gets Change instead: the calendar (open and done people) and the popup.
+        $this->assertSame(2, substr_count($html, '<template x-if="absentIsOpen(p, d)">'."\n".'        <label class="pw-cal-day" data-day'));
+        $this->assertSame(1, substr_count($html, '<template x-if="absentIsOpen(popupPerson(), d)"><input type="checkbox"'));
         $this->assertStringContainsString("t('Change', 'Ubah')", $html);
         $this->assertStringContainsString("'Ubah keputusan untuk ' + absentDay(d.date)", $html);
-        // "4 of 6 decided" while days are open, then "✓ Done" and no Select all for that person.
-        $this->assertStringContainsString("absentDecidedCount(p) + ' daripada ' + p.days.length + ' diputuskan'", $html);
-        $this->assertStringContainsString('<label x-show="! absentDone(p)"', $html);
-        $this->assertStringContainsString("t('Done', 'Selesai')", $html);
-        // Select all for everyone, per person and in the popup, each with the count of days it reaches.
+        // Enter works on Change as well as Space (the wizard form swallows Enter).
+        $this->assertStringContainsString('@keydown.enter.prevent.stop="absentChange(popupPerson(), d, $el)"', $html);
+        $this->assertStringContainsString('@keydown.enter.prevent.stop="absentChange(p, absentPicked(p), $el)"', $html);
+        // A day shows a leave note only when there is a request: no "Not decided" or "No request" on each day any more.
+        $this->assertStringContainsString('<span x-show="absentDayNote(popupPerson(), d)" class="pw-absent-note"', $html);
+        // The calendar: loaded when the row opens, Mon to Sun weeks, a whole-cell tick with Enter as well as Space, a spoken name per
+        // day, quiet days with words reachable by focus or tap, and a legend in the cells' own looks.
+        $this->assertStringContainsString('x-effect="absentExpanded(p) && absentCalLoad(p)"', $html);
+        $this->assertStringContainsString('x-for="(week, wi) in absentWeeks()"', $html);
+        $this->assertStringContainsString('@keydown.enter.prevent.stop="absentOn[absentKey(p, d)] = ! absentOn[absentKey(p, d)]"', $html);
+        $this->assertStringContainsString(':aria-label="absentDayName(p, d)"', $html);
+        $this->assertStringContainsString(':tabindex="absentQuietWord(p, date) ? 0 : null"', $html);
+        $this->assertStringContainsString('<i class="pw-cal-key" data-k="paid">✓</i>', $html);
+        // Late days: an amber minutes mark in the calendar, a quiet count on the closed row, and a legend key.
+        $this->assertStringContainsString("t(absentLateCount(p) + ' late', absentLateCount(p) + ' lewat')", $html);
+        $this->assertStringContainsString('<i class="pw-cal-key" data-k="late">45m</i>', $html);
+        $this->assertStringContainsString("t('Select all days to decide', 'Pilih semua hari belum diputuskan')", $html);
+        $this->assertStringNotContainsString('absentLeaveLabel(p, d)"></span>', $html);
+        // One heading line with the bar, and the Process button says what is left.
+        $this->assertStringContainsString("reviewProgress().decided + ' daripada ' + reviewProgress().total + ' diputuskan'", $html);
+        $this->assertStringContainsString("t('Saved automatically', 'Disimpan automatik')", $html);
+        $this->assertStringContainsString("'Tinggal ' + \$store.absentGate?.left + ' hari belum diputuskan'", $html);
+        $this->assertStringContainsString("t('Not saved: ', 'Tidak disimpan: ') + bar.error", $html);
+        // One short row per person ("3 hari belum" or ✓ Selesai), opened on click; finished people fold into "Selesai (N)".
+        $this->assertStringContainsString(':aria-expanded="absentExpanded(p)"', $html);
+        $this->assertStringContainsString("absentOpenDays(p).length + ' hari belum'", $html);
+        $this->assertStringContainsString("'✓ ' + t('Done', 'Selesai') + ' (' + absentShown().filter(x => absentDone(x)).length + ')'", $html);
+        $this->assertStringContainsString(":aria-label=\"t('See leave for ', 'Lihat cuti ') + p.name\"", $html);
+        // One filter menu in place of the chips; Select all for everyone, per person and in the popup, with their counts.
+        $this->assertStringContainsString('<select x-model="absentFilter"', $html);
+        $this->assertStringNotContainsString('class="pw-fbtn" style="width:auto;height:32px;', $html);
         $this->assertStringContainsString("t('Select all for everyone', 'Pilih semua untuk semua orang') + ' (' + absentTickCount(absentEveryone()) + ')'", $html);
         $this->assertStringContainsString('absentTickAll([popupPerson()], $event.target.checked, p => absentOpenDays(p))', $html);
-        // The bar's Cancel puts reopened days back to their saved decision.
         $this->assertStringContainsString('@click="absentCancel()"', $html);
-        $this->assertStringNotContainsString("absentCount(p) + ' / ' + absentTickable(p).length", $html);
+        // The two notices above fold to one line with See.
+        $this->assertStringContainsString('@click="openOutside = ! openOutside"', $html);
+        $this->assertStringContainsString('@click="openPcb = ! openPcb"', $html);
+        // Save and continue: per company and user in this browser; Continue on step 1.
+        $this->assertStringContainsString('amanahku-payroll-review:'.$tenant->id.':'.$hr->id, $html);
+        // A month with a Month End run is processed: the wizard gets the list and drops that month's saved review.
+        $this->assertStringContainsString('monthlyRunPeriods\\u0022:[]', $html);
+        $this->assertStringContainsString("'Sambung semakan ' + reviewMonth(v.period) + ' (' + v.decided + ' daripada ' + v.total + ' hari)'", $html);
     }
 
     /** Runs the real absentLeave() script in node: Select all, Change, Cancel and save on a mix of decided and open days. */
@@ -57,6 +89,7 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         preg_match('/<script>(.*?)<\/script>/s', file_get_contents(resource_path('views/partials/payroll/process/absent-leave-popup.blade.php')), $m);
 
         $js = $m[1].<<<'JS'
+            globalThis.document = { querySelectorAll: () => [] };
             const s = Object.assign(absentLeave('', '', '', ''), {
                 absentOn: {}, absentFor: 'k', step: 3, $nextTick: f => f(),
                 absent: { loading: false, people: [
@@ -68,6 +101,8 @@ class PayrollAbsentDecidedDaysTest extends TestCase
             });
             const [p1, p2, p3] = s.absent.people, ticked = () => Object.keys(s.absentOn).filter(k => s.absentOn[k]).sort();
             const out = {};
+            out.expanded = s.absent.people.map(p => s.absentExpanded(p));
+            out.notes = [s.absentDayNote(p1, p1.days[0]), s.absentDayNote(p1, p1.days[1])];
             out.everyone = s.absentEveryone().map(p => p.id);
             out.count = s.absentTickCount(s.absentEveryone());
             s.absentTickAll(s.absentEveryone(), true);
@@ -90,6 +125,9 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $out = json_decode($result->output(), true);
 
         // Person 2 is fully decided, person 3 has no clock in at all: only person 1's two open days (b, and c waiting) are reached.
+        // Only the first unfinished person is open at first; a day's note is its Paid remark, and nothing when there is none.
+        $this->assertSame([true, false, false], $out['expanded']);
+        $this->assertSame(['x', ''], $out['notes']);
         $this->assertSame([1], $out['everyone']);
         $this->assertSame(2, $out['count']);
         $this->assertSame(['1|b', '1|c'], $out['afterAll']);
@@ -113,7 +151,7 @@ class PayrollAbsentDecidedDaysTest extends TestCase
 
         $js = $m[1].<<<'JS'
             let posted = null;
-            globalThis.document = { querySelector: () => ({ content: 'tok' }) };
+            globalThis.document = { querySelector: () => ({ content: 'tok' }), querySelectorAll: () => [] };
             globalThis.fetch = (url, o) => { posted = JSON.parse(o.body); return Promise.resolve({ ok: true, json: () => Promise.resolve({
                 decisions: { 1: { a: { decision: 'unpaid', remark: null }, b: { decision: 'unpaid', remark: null } } },
                 skipped: [{ employee_id: 1, date: 'c', decision: 'paid', remark: 'other' }] }) }); };
@@ -149,11 +187,148 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $this->assertSame(0, $out['open']);
     }
 
+    /** The calendar helpers in node: Monday-first weeks, the spoken name of a day, quiet words, the chosen day and the summary. */
+    public function test_the_calendar_lays_out_the_month_and_names_each_day(): void
+    {
+        if (! Process::run(['node', '--version'])->successful()) {
+            $this->markTestSkipped('node is not installed on this runner.');
+        }
+        preg_match('/<script>(.*?)<\/script>/s', file_get_contents(resource_path('views/partials/payroll/process/absent-leave-popup.blade.php')), $m);
+
+        $js = $m[1].<<<'JS'
+            globalThis.document = { querySelectorAll: () => [] };
+            const s = Object.assign(absentLeave('', '', '', ''), {
+                absentOn: {}, absentFor: 'k', step: 3, period: '2026-12', $nextTick: f => f(), $store: { ui: { lang: 'ms' } },
+                absent: { loading: false, people: [
+                    { id: 1, days: [{ date: '2026-12-08' }, { date: '2026-12-09' }, { date: '2026-12-10' }],
+                      decisions: { '2026-12-09': { decision: 'paid', remark: 'Terlupa clock in' }, '2026-12-10': { decision: 'paid', remark: 'Terlupa clock in' } },
+                      leave: { '2026-12-08': { status: 'waiting', type: { en: 'Annual', ms: 'Tahunan' } } } },
+                ] },
+                absentKey: (p, d) => p.id + '|' + d.date, absentPeople() { return this.absent.people; }, absentWanted: () => true, t: (en, ms) => ms,
+            });
+            const p = s.absent.people[0];
+            s.absentCal[1] = { loading: false, error: false, days: { '2026-12-02': { s: 'late', m: 45, in: '09:45', note: 'Hantar anak' }, '2026-12-03': { s: 'late', m: 185, in: '12:05', note: null }, '2026-12-01': { s: 'ontime' }, '2026-12-25': { s: 'holiday', t: 'Hari Krismas' }, '2026-12-05': { s: 'off' }, '2026-12-17': { s: 'leave', t: 'Annual Leave' } } };
+            const weeks = s.absentWeeks();
+            s.absentPick[1] = '2026-12-09';
+            console.log(JSON.stringify({
+                weeks: weeks.length, first: weeks[0], last: weeks[weeks.length - 1],
+                name: s.absentDayName(p, p.days[0]), paidName: s.absentDayName(p, p.days[1]),
+                words: ['2026-12-01', '2026-12-25', '2026-12-05', '2026-12-17'].map(d => s.absentQuietWord(p, d)),
+                syms: ['2026-12-01', '2026-12-25', '2026-12-17'].map(d => s.absentQuietSym(p, d)),
+                holiday: s.absentQuietText(p, '2026-12-25'), cell: s.absentCellWord(p, p.days[0]),
+                late: [s.absentQuietWord(p, '2026-12-02'), s.absentQuietSym(p, '2026-12-03'), s.absentQuietText(p, '2026-12-02')],
+                picked: s.absentPicked(p)?.date, unpaid: s.absentCountOf(p, 'unpaid'), paid: s.absentCountOf(p, 'paid'), remarks: s.absentRemarks(p),
+            }));
+            JS;
+
+        $result = Process::run(['node', '-e', $js]);
+        $this->assertTrue($result->successful(), $result->errorOutput());
+        $out = json_decode($result->output(), true);
+
+        // December 2026 starts on a Tuesday: five Monday-first weeks, blanks before the 1st and after the 31st.
+        $this->assertSame(5, $out['weeks']);
+        $this->assertSame([null, '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'], $out['first']);
+        $this->assertSame(['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', null, null, null], $out['last']);
+        $this->assertSame('Selasa 8 Disember, belum diputuskan, Tahunan menunggu', $out['name']);
+        $this->assertSame('Rabu 9 Disember, Bergaji: Terlupa clock in', $out['paidName']);
+        $this->assertSame(['•', 'Hari Krismas', '', 'Annual Leave'], $out['words']);
+        $this->assertSame(['45m', '3j', 'Rabu 2 Disember, hadir, masuk 09:45, lewat 45 minit · sebab: Hantar anak'], $out['late']);
+        $this->assertSame(['•', 'CU', 'C'], $out['syms']);
+        $this->assertSame('Jumaat 25 Disember, Hari Krismas', $out['holiday']);
+        $this->assertSame('menunggu', $out['cell']);
+        $this->assertSame('2026-12-09', $out['picked']);
+        $this->assertSame([0, 2], [$out['unpaid'], $out['paid']]);
+        $this->assertSame([['Terlupa clock in', 2]], $out['remarks']);
+    }
+
+    /** The wizard's saved review in node with a fake localStorage: no typed text, each entry checked on its own, and the clean-up rules. */
+    public function test_the_saved_review_keeps_no_typed_text_survives_damaged_entries_and_cleans_up(): void
+    {
+        if (! Process::run(['node', '--version'])->successful()) {
+            $this->markTestSkipped('node is not installed on this runner.');
+        }
+        $blade = file_get_contents(resource_path('views/partials/payroll/process/wizard.blade.php'));
+        preg_match('/<script>\s*(\/\*\*.*?function payrollWizard.*?)<\/script>/s', $blade, $m);
+
+        $js = <<<'JS'
+            const store = new Map();
+            globalThis.localStorage = { get length() { return store.size; }, key: i => [...store.keys()][i] ?? null, getItem: k => store.has(k) ? store.get(k) : null,
+                setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+            globalThis.fetch = () => new Promise(() => {});
+            const day = 86400000, now = Date.now(), P = 'amanahku-payroll-review:1:7:';
+            const good = (period, extra = {}) => ({ period, kind: 'monthly', paymentDate: period + '-28', pulls: { absent: true, overtime: true }, method: 'all', selection: [1, 2, 3], off: [2], additional: [], ticks: ['1|' + period + '-04'], decided: 1, total: 3, savedAt: now - day, ...extra });
+            store.set(P + '2026-10', JSON.stringify(good('2026-10', { remarks: 'Ali bonus RM500', remarksBy: { fixed: { 1: 'RM 300' } }, savedAt: now - 2 * day })));
+            store.set(P + '2026-09', '{not json');
+            store.set(P + '2026-08', JSON.stringify(good('2026-08', { ticks: 'x', selection: 'y', pulls: 'abc' })));
+            store.set(P + '2026-07', JSON.stringify(good('2026-07', { savedAt: now - 61 * day })));
+            store.set(P + '2026-11', JSON.stringify(good('2026-11')));
+            store.set(P + '2026-06', JSON.stringify(good('2026-06', { decided: 3, total: 3 })));
+            store.set('amanahku-payroll-review:1:77:2026-10', JSON.stringify(good('2026-10', { savedAt: now })));
+            const seed = { people: [{ id: 1 }, { id: 2 }, { id: 3 }], leavers: [], outside: [], pcbByPeriod: {}, bonusByPeriod: {}, company: 'Acme', employerGaps: [], results: false,
+                absentUrl: '', previewUrl: '', reviewStoreKey: 'amanahku-payroll-review:1:7', monthlyRunPeriods: ['2026-11'],
+                old: { period: '2026-12', kind: '', payment_date: '2026-12-31', employee_id: '', remarks: '', mid_month_basis: 'cutoff', mid_month_value: '15', pulls: { fixed: false, overtime: false, claims: false, unpaid: false, absent: false }, pull_remarks: {} } };
+            const w = Object.assign(payrollWizard(seed), { $store: { ui: { lang: 'en' } }, $nextTick: f => f() });
+            const out = {};
+
+            // Each entry on its own: only the valid, unfinished, unprocessed, recent one of this user is offered; the rest are removed.
+            out.offered = w.reviewSaved().map(v => v.period);
+            out.left = [...store.keys()].sort();
+            out.rewritten = JSON.parse(store.get(P + '2026-10'));
+
+            // A bad entry changes nothing at all.
+            const before = JSON.stringify({ period: w.period, kind: w.kind, pulls: w.pulls, step: w.step, selection: w.selection });
+            w.reviewContinue(good('2026-08', { selection: 'y', ticks: 'x' }));
+            out.unchanged = before === JSON.stringify({ period: w.period, kind: w.kind, pulls: w.pulls, step: w.step, selection: w.selection });
+
+            // Continue the old entry with notes: everything comes back, and HR is told notes must be typed again.
+            w.reviewContinue(w.reviewOpen());
+            out.continued = { period: w.period, kind: w.kind, step: w.step, pulls: w.pulls, off: w.selection.filter(id => ! w.on[id]), notes: w.reviewNotesLost, ticks: w.reviewTicks };
+
+            // Saving with typed notes stores only that there were notes, never the text.
+            Object.assign(w, { period: '2026-12', kind: 'monthly', step: 3, pulls: { ...w.pulls, absent: true }, remarks: 'Ali bonus RM500', reviewTicks: null, absentFor: '2026-12|monthly|' });
+            w.remarksBy.fixed = { 1: 'RM 300' };
+            w.absent = { loading: false, error: false, until: null, people: [{ id: 1, days: [{ date: '2026-12-03' }, { date: '2026-12-04' }], decisions: { '2026-12-03': { decision: 'paid', remark: 'x' } } }] };
+            w.absentOn = { '1|2026-12-04': true };
+            w.reviewSave();
+            out.saved = store.get(P + '2026-12');
+
+            // Every day decided: the entry goes.
+            w.absent.people[0].decisions['2026-12-04'] = { decision: 'unpaid' };
+            w.reviewSave();
+            out.afterDone = store.has(P + '2026-12');
+            console.log(JSON.stringify(out));
+            JS;
+
+        $result = Process::run(['node', '-e', $m[1].$js]);
+        $this->assertTrue($result->successful(), $result->errorOutput());
+        $out = json_decode($result->output(), true);
+
+        $this->assertSame(['2026-10'], $out['offered']);
+        // Damaged, wrong types, older than 60 days, processed and finished are removed; another user's entry is left alone and never read.
+        $this->assertSame(['amanahku-payroll-review:1:77:2026-10', 'amanahku-payroll-review:1:7:2026-10'], $out['left']);
+        $this->assertArrayNotHasKey('remarks', $out['rewritten']);
+        $this->assertArrayNotHasKey('remarksBy', $out['rewritten']);
+        $this->assertTrue($out['rewritten']['hadNotes']);
+        $this->assertTrue($out['unchanged']);
+        $this->assertSame(['period' => '2026-10', 'kind' => 'monthly', 'step' => 3], array_intersect_key($out['continued'], array_flip(['period', 'kind', 'step'])));
+        $this->assertTrue($out['continued']['pulls']['absent'] && $out['continued']['pulls']['overtime']);
+        $this->assertSame([2], $out['continued']['off']);
+        $this->assertTrue($out['continued']['notes']);
+        $this->assertStringNotContainsString('Ali', $out['saved']);
+        $this->assertStringNotContainsString('RM', $out['saved']);
+        $saved = json_decode($out['saved'], true);
+        $this->assertTrue($saved['hadNotes']);
+        $this->assertSame(['1|2026-12-04'], $saved['ticks']);
+        $this->assertFalse($out['afterDone']);
+    }
+
     public function test_the_skipped_line_is_on_the_list_and_in_the_popup_in_both_languages(): void
     {
         $line = file_get_contents(resource_path('views/partials/payroll/process/absent-skipped.blade.php'));
         $this->assertStringContainsString("' hari sudah diputuskan oleh orang lain dan tidak diubah.'", $line);
         $this->assertStringContainsString("' days were already decided by someone else and were not changed.'", $line);
+        // One day reads in the singular in English.
+        $this->assertStringContainsString("absentSkipped === 1 ? '1 day was already decided by someone else and was not changed.'", $line);
         $this->assertStringContainsString('role="status"', $line);
         $this->assertStringContainsString("@include('partials.payroll.process.absent-skipped')", file_get_contents(resource_path('views/partials/payroll/process/wizard-selected.blade.php')));
         $this->assertStringContainsString("@include('partials.payroll.process.absent-skipped', ['inPopup' => true])", file_get_contents(resource_path('views/partials/payroll/process/absent-leave-popup.blade.php')));

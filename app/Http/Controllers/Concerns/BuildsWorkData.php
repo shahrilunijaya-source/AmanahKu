@@ -845,7 +845,7 @@ trait BuildsWorkData
      *
      * @param  list<array{employee: Employee, blocking: list<string>, warnings: list<string>}>  $readinessRows
      * @param  EloquentCollection<int, Employee>  $finalPayCandidates
-     * @return array{company: ?string, defaultPeriod: string, people: list<array<string, mixed>>, outside: list<array{name: string, blocking: list<string>}>, bonusByPeriod: array<string, list<int>>, pcbByPeriod: array<string, list<array<string, mixed>>>, leavers: list<array<string, mixed>>}
+     * @return array{company: ?string, defaultPeriod: string, monthlyRunPeriods: list<string>, people: list<array<string, mixed>>, outside: list<array{name: string, blocking: list<string>}>, bonusByPeriod: array<string, list<int>>, pcbByPeriod: array<string, list<array<string, mixed>>>, leavers: list<array<string, mixed>>}
      */
     private function payrollWizardData(array $readinessRows, EloquentCollection $finalPayCandidates, PayrollReadiness $readiness, ?string $company): array
     {
@@ -897,6 +897,8 @@ trait BuildsWorkData
         return [
             'company' => $company,
             'defaultPeriod' => $defaultPeriod,
+            // A month with a Month End run is processed: the wizard drops its saved review and offers no Continue.
+            'monthlyRunPeriods' => PayrollRun::where('kind', 'monthly')->distinct()->pluck('period')->all(),
             'people' => array_map(fn (array $r) => $person($r['employee'], $r), $rows),
             // PCB reminder per period of the default year; the wizard shows the chosen period's list.
             'pcbByPeriod' => app(PcbMissingPay::class)->forYear((int) substr($defaultPeriod, 0, 4)),

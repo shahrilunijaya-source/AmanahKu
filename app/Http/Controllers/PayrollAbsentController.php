@@ -192,8 +192,10 @@ class PayrollAbsentController extends Controller
 
         $remark = $data['decision'] === 'paid' ? trim((string) $data['remark']) : null;
         $skipped = [];
-        $save = function () use ($days, $data, $remark, $request, &$skipped) {
+        $changed = [];
+        $save = function () use ($days, $data, $remark, $request, &$skipped, &$changed) {
             $skipped = [];
+            $changed = [];
             foreach ($days as $d) {
                 // Locked, so a save of the same day running at once waits and then sees this one's decision.
                 $row = PayrollAbsentDecision::query()->where('employee_id', $d['employee_id'])->whereDate('date', $d['date'])->lockForUpdate()->first();
@@ -207,7 +209,10 @@ class PayrollAbsentController extends Controller
                     continue;
                 }
                 if ($data['decision'] === 'clear') {
-                    $row?->delete();
+                    if ($row !== null) {
+                        $row->delete();
+                        $changed[] = $d['employee_id'];
+                    }
 
                     continue;
                 }
@@ -216,6 +221,7 @@ class PayrollAbsentController extends Controller
                     'remark' => $remark,
                     'decided_by_id' => $request->user()?->id,
                 ])->save();
+                $changed[] = $d['employee_id'];
             }
         };
         try {
@@ -225,9 +231,12 @@ class PayrollAbsentController extends Controller
             DB::transaction($save, 3);
         }
 
-        $label = ['unpaid' => 'Unpaid', 'paid' => 'Paid', 'clear' => 'Cleared'][$data['decision']];
-        AuditLog::record('Decided days without clock in', $label.' · '.($days->count() - count($skipped)).' days for '.$days->pluck('employee_id')->unique()->count().' staff · '.$data['period']
-            .($data['decision'] === 'paid' ? ' · with remark' : '').($skipped !== [] ? ' · '.count($skipped).' skipped, decided by someone else' : ''));
+        // Only days that really changed are counted; the same decision again changes nothing and logs nothing.
+        if ($changed !== [] || $skipped !== []) {
+            $label = ['unpaid' => 'Unpaid', 'paid' => 'Paid', 'clear' => 'Cleared'][$data['decision']];
+            AuditLog::record('Decided days without clock in', $label.' · '.count($changed).(count($changed) === 1 ? ' day for ' : ' days for ').count(array_unique($changed)).' staff · '.$data['period']
+                .($data['decision'] === 'paid' ? ' · with remark' : '').($skipped !== [] ? ' · '.count($skipped).' skipped, decided by someone else' : ''));
+        }
 
         return response()->json([
             'decisions' => (object) collect(PayrollAbsentDecision::forMonth($ids->all(), $data['period']))->map(fn (array $d) => (object) $d)->all(),
@@ -237,9 +246,9 @@ class PayrollAbsentController extends Controller
 
     /**
      * The popup behind a name in the absent list: this person's leave requests in the payroll
-     * month, then the rest of that year. Read only; attachments are never sent.
+     * month, then the rest of that year, and the month day by day for the calendar on Review. Read only; attachments are never sent.
      */
-    public function leave(Request $request, int $employee): JsonResponse
+    public function leave(Request $request, int $employee, AbsentDays $absentDays): JsonResponse
     {
         $this->authorizeTenantRole($request, ['management', 'hr']);
         // Resolved here, not by route binding, so the tenant scope is on: another company's person is a 404.
@@ -279,6 +288,8 @@ class PayrollAbsentController extends Controller
             'month' => $rows->where('in_month', true)->values(),
             'year' => $rows->where('in_month', false)->values(),
             'approvals_url' => url('/app/leave').'?'.http_build_query(['tab' => 'approvals', 'q' => $employee->staff_id ?: $employee->name]),
+            // The month day by day for the calendar on Review, loaded when the person's row opens.
+            'calendar' => $absentDays->calendar($employee, $period),
         ]);
     }
 
