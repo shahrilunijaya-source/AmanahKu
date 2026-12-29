@@ -50,7 +50,7 @@
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                     <span style="font-size:13px;font-weight:600;color:var(--ink);">{{ $title($r) }}</span>
                     <span style="font-size:12px;color:var(--muted);">{{ $summary($type, $r) }}</span>
-                    @if (isset($r->document_id) && $r->document)<a href="{{ route('documents.download', $r->document) }}" style="font-size:12px;">📎 {{ $r->document->title }}</a>@endif
+                    @if (isset($r->document_id) && $r->document && $documents->contains('id', $r->document_id))<a href="{{ route('documents.download', $r->document) }}" style="font-size:12px;">📎 {{ $r->document->title }}</a>@endif
                     @if ($canEdit)<button type="button" @click="open = !open" class="uj-btn-ghost" style="margin-left:auto;height:28px;padding:0 10px;font-size:12px;">{!! $L('Edit', 'Sunting') !!}</button>@endif
                 </div>
                 @if ($canEdit)

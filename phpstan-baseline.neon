@@ -265,24 +265,6 @@ parameters:
 			path: app/Http/Controllers/ComplianceController.php
 
 		-
-			message: '#^Parameter \#1 \$boolean of function abort_unless expects bool, App\\Models\\Employee\|Illuminate\\Database\\Eloquent\\Collection\<\(int\|string\), App\\Models\\Employee\>\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Http/Controllers/DocumentController.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Http/Controllers/DocumentController.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>name" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Http/Controllers/DocumentController.php
-
-		-
 			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<int,App\\Models\\Employee\>\:\:filter\(\) expects \(callable\(App\\Models\\Employee, int\)\: bool\)\|null, Closure\(mixed\)\: \(string\|null\) given\.$#'
 			identifier: argument.type
 			count: 2

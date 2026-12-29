@@ -284,7 +284,7 @@
                 $tabs[] = ['leave', 'Leave & Attendance', 'Cuti & Kehadiran'];
             }
             if ($attachmentGate ?? false) {
-                $tabs[] = ['attachment', 'Attachment', 'Lampiran'];
+                $tabs[] = ['attachment', 'Documents', 'Dokumen'];
             }
             if ($kpiGate ?? false) {
                 $tabs[] = ['kpi', 'KPI History', 'Sejarah KPI'];
@@ -384,7 +384,7 @@
                 <div x-show="tab === 'workinfo'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.work-tab')</div>
             @endif
             @if ($attachmentGate ?? false)
-                {{-- Attachment · employee documents, upload + delete via the Documents endpoints --}}
+                {{-- Dokumen · the person's document folder (HR/management only), same as Peti Dokumen --}}
                 <div x-show="tab === 'attachment'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.attachment-tab')</div>
             @endif
 

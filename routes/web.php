@@ -487,6 +487,7 @@ Route::middleware('auth')->group(function () {
         // Document vault
         Route::post('/app/documents', [DocumentController::class, 'store'])->name('documents.store');
         Route::post('/app/documents/{document}/delete', [DocumentController::class, 'destroy'])->name('documents.destroy');
+        Route::post('/app/documents/{document}/update', [DocumentController::class, 'update'])->name('documents.update');
         // Pulse surveys
         Route::post('/app/surveys', [SurveyController::class, 'store'])->name('surveys.store');
         Route::post('/app/surveys/{survey}/respond', [SurveyController::class, 'respond'])->name('surveys.respond');
