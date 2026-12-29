@@ -10,6 +10,7 @@
                 <span x-show="p.no_clock" style="font-size:12px;color:var(--muted);" x-text="'· ' + t('No clock in at all this month', 'Tiada clock in langsung bulan ini')"></span>
                 <span x-show="p.has_roster" style="font-size:12px;color:var(--muted);" :title="t('Days are listed by the company work week, not the roster: check the roster before ticking.', 'Hari disenaraikan mengikut minggu kerja syarikat, bukan jadual syif: semak jadual sebelum menanda.')" x-text="'· ' + t('Has a shift roster', 'Ada jadual syif')"></span>
             </span>
+            <span x-show="absentLateCount(p)" style="font-size:12px;color:var(--muted);white-space:nowrap;" x-text="t(absentLateCount(p) + ' late', absentLateCount(p) + ' lewat')"></span>
             <span x-show="! absentDone(p)" class="pw-absent-state" style="color:var(--ink);" x-text="t(absentOpenDays(p).length + ' days left', absentOpenDays(p).length + ' hari belum')"></span>
             <span x-show="absentDone(p)" class="pw-absent-state" style="color:#1f7a4d;" x-text="'✓ ' + t('Done', 'Selesai')"></span>
         </button>
@@ -75,6 +76,7 @@
             <span><i class="pw-cal-key" data-k="paid">✓</i><span x-text="t('paid', 'bergaji')"></span></span>
             <span><i class="pw-cal-key" data-k="unpaid">✕</i><span x-text="t('unpaid', 'tanpa gaji')"></span></span>
             <span><i class="pw-cal-key">•</i><span x-text="t('present', 'hadir')"></span></span>
+            <span><i class="pw-cal-key" data-k="late">45m</i><span x-text="t('late (no decision needed)', 'lewat (tiada keputusan)')"></span></span>
             <span><i class="pw-cal-key" x-text="t('L', 'C')"></i><span x-text="t('leave', 'cuti')"></span></span>
             <span><i class="pw-cal-key" x-text="t('PH', 'CU')"></i><span x-text="t('public holiday', 'cuti umum')"></span></span>
             <span><i class="pw-cal-key" data-k="off"></i><span x-text="t('day off', 'hari rehat')"></span></span>

@@ -49,6 +49,9 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $this->assertStringContainsString(':aria-label="absentDayName(p, d)"', $html);
         $this->assertStringContainsString(':tabindex="absentQuietWord(p, date) ? 0 : null"', $html);
         $this->assertStringContainsString('<i class="pw-cal-key" data-k="paid">✓</i>', $html);
+        // Late days: an amber minutes mark in the calendar, a quiet count on the closed row, and a legend key.
+        $this->assertStringContainsString("t(absentLateCount(p) + ' late', absentLateCount(p) + ' lewat')", $html);
+        $this->assertStringContainsString('<i class="pw-cal-key" data-k="late">45m</i>', $html);
         $this->assertStringContainsString("t('Select all days to decide', 'Pilih semua hari belum diputuskan')", $html);
         $this->assertStringNotContainsString('absentLeaveLabel(p, d)"></span>', $html);
         // One heading line with the bar, and the Process button says what is left.
@@ -204,7 +207,7 @@ class PayrollAbsentDecidedDaysTest extends TestCase
                 absentKey: (p, d) => p.id + '|' + d.date, absentPeople() { return this.absent.people; }, absentWanted: () => true, t: (en, ms) => ms,
             });
             const p = s.absent.people[0];
-            s.absentCal[1] = { loading: false, error: false, days: { '2026-12-01': { s: 'ontime' }, '2026-12-25': { s: 'holiday', t: 'Hari Krismas' }, '2026-12-05': { s: 'off' }, '2026-12-17': { s: 'leave', t: 'Annual Leave' } } };
+            s.absentCal[1] = { loading: false, error: false, days: { '2026-12-02': { s: 'late', m: 45, in: '09:45', note: 'Hantar anak' }, '2026-12-03': { s: 'late', m: 185, in: '12:05', note: null }, '2026-12-01': { s: 'ontime' }, '2026-12-25': { s: 'holiday', t: 'Hari Krismas' }, '2026-12-05': { s: 'off' }, '2026-12-17': { s: 'leave', t: 'Annual Leave' } } };
             const weeks = s.absentWeeks();
             s.absentPick[1] = '2026-12-09';
             console.log(JSON.stringify({
@@ -213,6 +216,7 @@ class PayrollAbsentDecidedDaysTest extends TestCase
                 words: ['2026-12-01', '2026-12-25', '2026-12-05', '2026-12-17'].map(d => s.absentQuietWord(p, d)),
                 syms: ['2026-12-01', '2026-12-25', '2026-12-17'].map(d => s.absentQuietSym(p, d)),
                 holiday: s.absentQuietText(p, '2026-12-25'), cell: s.absentCellWord(p, p.days[0]),
+                late: [s.absentQuietWord(p, '2026-12-02'), s.absentQuietSym(p, '2026-12-03'), s.absentQuietText(p, '2026-12-02')],
                 picked: s.absentPicked(p)?.date, unpaid: s.absentCountOf(p, 'unpaid'), paid: s.absentCountOf(p, 'paid'), remarks: s.absentRemarks(p),
             }));
             JS;
@@ -228,6 +232,7 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $this->assertSame('Selasa 8 Disember, belum diputuskan, Tahunan menunggu', $out['name']);
         $this->assertSame('Rabu 9 Disember, Bergaji: Terlupa clock in', $out['paidName']);
         $this->assertSame(['•', 'Hari Krismas', '', 'Annual Leave'], $out['words']);
+        $this->assertSame(['45m', '3j', 'Rabu 2 Disember, hadir, masuk 09:45, lewat 45 minit · sebab: Hantar anak'], $out['late']);
         $this->assertSame(['•', 'CU', 'C'], $out['syms']);
         $this->assertSame('Jumaat 25 Disember, Hari Krismas', $out['holiday']);
         $this->assertSame('menunggu', $out['cell']);

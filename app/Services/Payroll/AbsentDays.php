@@ -256,7 +256,7 @@ final class AbsentDays
      * (present, late, missing clock-out, half day, approved leave, holiday, no clock in), plus public holiday names, days
      * off and days not counted yet. Three queries for the month, whatever its length.
      *
-     * @return list<array{date: string, s: string, t: string|null}>
+     * @return list<array{date: string, s: string, t: string|null, m?: int|null, in?: string|null, note?: string|null}>
      */
     public function calendar(Employee $employee, string $period, ?CarbonImmutable $today = null): array
     {
@@ -279,7 +279,12 @@ final class AbsentDays
                 $last === null || $date > $last->toDateString() => ['future', null],
                 default => ['none', null],
             };
-            $out[] = ['date' => $date, 's' => $status, 't' => $text];
+            $entry = ['date' => $date, 's' => $status, 't' => $text];
+            // A late day carries what the report shows: clock-in, minutes late and the reason typed. Never a decision, never a cut.
+            if ($row !== null && $row['status'] === 'late') {
+                $entry += ['m' => $row['lateMinutes'] ?? null, 'in' => $row['in'], 'note' => $row['noteIn']];
+            }
+            $out[] = $entry;
         }
 
         return $out;

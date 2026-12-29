@@ -128,12 +128,17 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         /** A quiet day in words: present, late, missing clock-out, half day, the leave type, the holiday, day off, not counted yet. */
         absentQuietState(p, date) {
             const c = this.absentCalDay(p, date);
-            return { ontime: this.t('present', 'hadir'), late: this.t('present, late', 'hadir, lewat'), miss: this.t('present, no clock-out', 'hadir, tiada clock-out'), half: this.t('present, half day', 'hadir, separuh hari'),
+            const late = this.t('present, in at ' + (c.in || '?') + ', ' + (c.m ?? '?') + ' minutes late', 'hadir, masuk ' + (c.in || '?') + ', lewat ' + (c.m ?? '?') + ' minit') + (c.note ? ' · ' + this.t('reason: ', 'sebab: ') + c.note : '');
+            return { ontime: this.t('present', 'hadir'), late, miss: this.t('present, no clock-out', 'hadir, tiada clock-out'), half: this.t('present, half day', 'hadir, separuh hari'),
                 leave: c.t || this.t('leave', 'cuti'), holiday: c.t || this.t('public holiday', 'cuti umum'), off: this.t('day off', 'hari rehat'), future: this.t('not counted yet', 'belum dikira') }[c.s] || '';
         },
         absentQuietText(p, date) { const st = this.absentQuietState(p, date); return this.absentLongDate(date) + (st ? ', ' + st : ''); },
-        absentQuietWord(p, date) { const c = this.absentCalDay(p, date); return ['ontime', 'late', 'miss', 'half'].includes(c.s) ? '•' : (c.s === 'leave' || c.s === 'holiday' ? (c.t || '') : ''); },
-        absentQuietSym(p, date) { const c = this.absentCalDay(p, date); return ['ontime', 'late', 'miss', 'half'].includes(c.s) ? '•' : ({ leave: this.t('L', 'C'), holiday: this.t('PH', 'CU') }[c.s] || ''); },
+        /** Minutes late as a cell mark: "45m", "3j" (or "3h"). */
+        absentLateMark(m) { return m == null ? this.t('late', 'lewat') : (m < 60 ? m + 'm' : Math.floor(m / 60) + this.t('h', 'j')); },
+        absentQuietWord(p, date) { const c = this.absentCalDay(p, date); return c.s === 'late' ? this.absentLateMark(c.m) : (['ontime', 'miss', 'half'].includes(c.s) ? '•' : (c.s === 'leave' || c.s === 'holiday' ? (c.t || '') : '')); },
+        absentQuietSym(p, date) { const c = this.absentCalDay(p, date); return c.s === 'late' ? this.absentLateMark(c.m) : (['ontime', 'miss', 'half'].includes(c.s) ? '•' : ({ leave: this.t('L', 'C'), holiday: this.t('PH', 'CU') }[c.s] || '')); },
+        /** Late days in the run month, from the reading tabs' counts (no extra call); shown quietly on the closed row. */
+        absentLateCount(p) { return (this.att.counts.late || {})[p.id] || 0; },
         /** The short word in a day without clock in: its leave request, or the Paid remark. */
         absentCellWord(p, d) {
             const l = this.absentDayLeave(p, d), x = this.absentDecision(p, d);
@@ -279,6 +284,8 @@ button.pw-cal-day[data-picked] { box-shadow: inset 0 0 0 2px var(--ink); }
 .pw-cal-key[data-k="unpaid"] { background: #fdecec; color: var(--red); border-color: var(--hairline); }
 .pw-cal-key[data-k="off"] { background: var(--canvas); }
 .pw-cal-day[data-quiet][tabindex] { cursor: pointer; }
+.pw-cal-day[data-quiet][data-s="late"] .pw-cal-word, .pw-cal-day[data-quiet][data-s="late"] .pw-cal-sym, .pw-cal-key[data-k="late"] { color: #a15c00; font-weight: 700; }
+.pw-cal-key[data-k="late"] { width: auto; padding: 0 2px; background: #fff4e0; }
 .pw-cal-day[data-quiet][data-picked], .pw-cal-day[data-quiet]:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); outline: none; }
 @media (max-width: 640px) { section[aria-labelledby="pw-absent-title"] { padding: 14px 10px !important; } .pw-absent-days { padding: 0 6px 10px !important; } .pw-cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; } .pw-cal { flex-basis: 100%; } .pw-cal-word { display: none; } .pw-cal-sym { display: block; font-size: 10px; line-height: 1; text-align: center; font-weight: 600; } .pw-cal-side { min-width: 0; flex-basis: 100%; } .pw-cal-day { padding: 3px; } }
 @media (max-width: 640px) { .pw-absent-tools { flex: 1 1 100%; } .pw-absent-search { flex: 1 1 100%; width: auto; } .pw-absent-filter { flex: 1 1 auto; } .pw-absent-all { flex: 1 1 auto; justify-content: center; }

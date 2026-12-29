@@ -187,6 +187,23 @@ class PayrollAbsentLeaveTest extends TestCase
         $this->assertSame(['leave', 'Annual'], [$days['2026-12-17']['s'], $days['2026-12-17']['t']]);
     }
 
+    public function test_a_late_day_carries_the_reports_minutes_clock_in_and_reason_and_needs_no_decision(): void
+    {
+        AttendanceRecord::where('employee_id', $this->worker->id)->whereDate('date', '2026-12-02')
+            ->update(['status' => 'late', 'clock_in' => '09:45:00', 'clock_in_justification' => 'Hantar anak ke klinik']);
+
+        $day = collect($this->asRole('hr')->getJson(route('payroll.absent-days.leave', ['employee' => $this->worker->id, 'period' => '2026-12']))->json('calendar'))
+            ->firstWhere('date', '2026-12-02');
+        $report = collect($this->asRole('hr')->getJson(route('payroll.attendance', ['period' => '2026-12', 'kind' => 'monthly', 'lens' => 'late']))->assertOk()->json('rows'))
+            ->firstWhere('date', '2026-12-02');
+
+        $this->assertSame('late', $day['s']);
+        $this->assertSame($report['late_minutes'], $day['m']);
+        $this->assertSame([$report['in'], 'Hantar anak ke klinik'], [$day['in'], $day['note']]);
+        // Not a day to decide: the absent list is unchanged.
+        $this->assertArrayNotHasKey('2026-12-02', $this->days());
+    }
+
     public function test_days_not_counted_yet_are_future_and_days_before_joining_are_blank(): void
     {
         $this->worker->update(['joined_at' => '2026-12-15']);
