@@ -232,7 +232,9 @@ class PayrollAbsentDecisionTest extends TestCase
         $this->assertStringContainsString('Masalah sistem', array_values($stale)[0]['dates']['2026-12-17'][0]);
         $this->asRole('hr')->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-12-31'])->assertSessionHasErrors('absent_stale');
 
-        $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))->assertRedirect();
+        $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))->assertRedirect()
+            ->assertSessionHas('ok', fn (string $m) => str_contains($m, 'Days now cut: Worker: 2026-12-08. / Hari kini dipotong: Worker: 2026-12-08.')
+                && str_contains($m, 'Days no longer cut: Worker: 2026-12-17. / Hari tidak lagi dipotong: Worker: 2026-12-17.'));
 
         $this->assertSame(['2026-12-03', '2026-12-08'], $this->slip()->absent_dates);
         $this->assertEqualsWithDelta(200.00, (float) $this->slip()->unpaid_deduction, 0.001);
@@ -279,5 +281,32 @@ class PayrollAbsentDecisionTest extends TestCase
         $this->assertSame([], app(AbsentDays::class)->staleForRun($run));
         $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))->assertRedirect();
         $this->assertSame(['2026-12-03'], $this->slip()->absent_dates);
+    }
+
+    public function test_a_recheck_that_only_adds_days_does_not_say_no_longer_cut(): void
+    {
+        $this->decide('unpaid', ['2026-12-03'])->assertOk();
+        $this->decide('paid', ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-17'], 'Terlupa clock in')->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        $this->decide('unpaid', ['2026-12-17'])->assertOk();
+
+        $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))
+            ->assertSessionHas('ok', fn (string $m) => str_contains($m, 'Days now cut: Worker: 2026-12-17. / Hari kini dipotong: Worker: 2026-12-17.')
+                && ! str_contains($m, 'no longer cut') && ! str_contains($m, 'tidak lagi dipotong'));
+        $this->assertSame(['2026-12-03', '2026-12-17'], $this->slip()->absent_dates);
+    }
+
+    public function test_a_recheck_that_only_removes_days_says_so_in_both_languages(): void
+    {
+        $this->decide('unpaid', ['2026-12-03', '2026-12-17'])->assertOk();
+        $this->decide('paid', ['2026-12-08', '2026-12-09', '2026-12-10'], 'Terlupa clock in')->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        $this->decide('paid', ['2026-12-17'], 'Masalah sistem')->assertOk();
+
+        $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))
+            ->assertSessionHas('ok', fn (string $m) => str_contains($m, 'Days no longer cut: Worker: 2026-12-17. / Hari tidak lagi dipotong: Worker: 2026-12-17.')
+                && ! str_contains($m, 'now cut') && ! str_contains($m, 'kini dipotong'));
     }
 }

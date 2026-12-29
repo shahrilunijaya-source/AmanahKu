@@ -2101,7 +2101,7 @@ class PayrollController extends Controller
         abort_unless($run->isEditable(), 422, 'This payroll run is finalized and locked.');
 
         // No pay figures in the audit line: line managers can read Audit Logs.
-        $done = $byHand = [];
+        $done = $byHand = $addedBy = $removedBy = [];
         foreach (app(AbsentDays::class)->staleForRun($run, $this->absentCapFor($run)) as $item) {
             $payslip = $run->payslips()->with(['payrollRun', 'employee'])->findOrFail($item['payslip_id']);
             // Only these four values reach updatePayslip: the query string is cleared too, so nothing else posted
@@ -2114,8 +2114,17 @@ class PayrollController extends Controller
                 'unpaid_days' => $payslip->unpaid_days_overridden ? $payslip->unpaid_days : '',
             ]);
             $request->attributes->set('absent_recheck', true);
+            $before = $payslip->absent_dates ?? [];
             $this->updatePayslip($request, $payslip);
+            $after = $payslip->fresh()->absent_dates ?? [];
             $done[] = $item['name'].': '.implode(', ', array_keys($item['dates']));
+            // What the recalculation did: a day since marked Unpaid is added, a day no longer absent or marked Paid is removed.
+            if ($added = array_values(array_diff($after, $before))) {
+                $addedBy[] = $item['name'].': '.implode(', ', $added);
+            }
+            if ($removed = array_values(array_diff($before, $after))) {
+                $removedBy[] = $item['name'].': '.implode(', ', $removed);
+            }
             foreach ($item['unpaid_by_hand'] as [$hintEn, $hintMs]) {
                 $byHand[] = $item['name'].': '.$hintEn.' / '.$hintMs;
             }
@@ -2125,8 +2134,10 @@ class PayrollController extends Controller
         }
 
         return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
-            ->with('ok', $done === [] ? 'Nothing to recalculate.' : 'Recalculated, these days are no longer cut: '.implode('; ', $done).'.'
-                .($byHand === [] ? ' Finalize when ready.' : ' '.implode(' ', $byHand)));
+            ->with('ok', $done === [] ? 'Nothing to recalculate. / Tiada apa untuk dikira semula.' : 'Recalculated. / Dikira semula.'
+                .($addedBy === [] ? '' : ' Days now cut: '.implode('; ', $addedBy).'. / Hari kini dipotong: '.implode('; ', $addedBy).'.')
+                .($removedBy === [] ? '' : ' Days no longer cut: '.implode('; ', $removedBy).'. / Hari tidak lagi dipotong: '.implode('; ', $removedBy).'.')
+                .($byHand === [] ? ' Finalize when ready. / Muktamadkan apabila sedia.' : ' '.implode(' ', $byHand)));
     }
 
     /** A final run's last working day (also from the offboarding case), the same cap createRun and updatePayslip use. */
