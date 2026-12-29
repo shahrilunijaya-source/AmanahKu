@@ -168,6 +168,7 @@ class LeaveType extends Model
             'compassionate' => 'Cuti ihsan',
             'marriage' => 'Cuti kahwin',
             'unpaid' => 'Cuti tanpa gaji',
+            'study' => 'Cuti belajar',
             default => 'Cuti '.$bare,
         };
     }

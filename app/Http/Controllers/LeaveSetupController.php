@@ -43,7 +43,7 @@ class LeaveSetupController extends Controller
         // The grid edits this year: open it for everyone even if the 1 January job did not run.
         LeaveLedger::openYearForStaff(now()->year);
         $types = LeaveType::orderBy('name')->get();
-        $staff = Employee::active()->with('leaveBalances')->orderBy('name')->get();
+        $staff = Employee::active()->with(['leaveBalances', 'department'])->orderBy('name')->get();
 
         // Pre-fill grid: [employee_id][leave_type_id] => current balance (missing row => no key).
         $matrix = $staff->mapWithKeys(fn (Employee $e) => [
