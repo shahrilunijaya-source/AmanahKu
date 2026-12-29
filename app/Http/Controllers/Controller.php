@@ -46,6 +46,27 @@ abstract class Controller
             || (in_array('director', Permissions::PAY_ROLES, true) && (bool) $request->user()?->isSuperAdmin());
     }
 
+    /**
+     * May the acting user change a member who holds, or would be given, one of $roles?
+     * Only the pay roles (and a super admin) may give or take a pay role, or administer an
+     * account that holds one (role, scope, overrides, password, invite, login email);
+     * anyone else may still administer everybody who holds no pay role.
+     */
+    protected function mayAdministerPayRole(Request $request, ?string ...$roles): bool
+    {
+        if ($this->canSeePay($request)) {
+            return true;
+        }
+
+        foreach ($roles as $role) {
+            if (Permissions::canSeePay($role)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** 403 unless the acting user may see and process the pay of everyone (canSeePay). */
     protected function authorizePay(Request $request): void
     {

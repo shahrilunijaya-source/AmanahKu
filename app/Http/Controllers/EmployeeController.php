@@ -19,6 +19,7 @@ use App\Services\JoinedDateBulkUpdate;
 use App\Services\Payroll\BackPay;
 use App\Services\StaffArchiver;
 use App\Support\CsvImport;
+use App\Support\Permissions;
 use App\Support\StaffImportText;
 use App\Support\StatutoryOptions;
 use App\Support\Xlsx;
@@ -139,6 +140,15 @@ class EmployeeController extends Controller
             ],
             'status' => ['required', 'in:active,probation,on_leave,resigned'],
         ]);
+
+        // The login email is the username and where resets go: moving it is taking over the
+        // account. For an HR or director login only the pay roles may (Permissions::PAY_ROLES).
+        if ($employee->user_id && array_key_exists('email', $data) && ($data['email'] ?? null) !== $employee->email) {
+            $loginRole = User::find($employee->user_id)?->roleIn(app(CurrentTenant::class)->get());
+            if (! $this->mayAdministerPayRole($request, $loginRole)) {
+                return back()->withInput()->withErrors(['email' => Permissions::PAY_ROLE_REFUSED]);
+            }
+        }
 
         // Salary is for the pay roles only (Permissions::PAY_ROLES). Anyone else editing this
         // person (e.g. a manager, who never sees the field) keeps the existing salary untouched

@@ -52,6 +52,13 @@ class Permissions
      */
     public const PAY_ROLES = ['director', 'hr'];
 
+    /**
+     * Shown when someone outside PAY_ROLES tries to give or take a pay role, or to take over
+     * (password, invite, login email, scope, overrides) an account that holds one. Anyone
+     * who could would reach every payslip. BM and EN in one line, like the other refusals.
+     */
+    public const PAY_ROLE_REFUSED = 'Only HR or a director can change this: it gives or touches access to everyone\'s pay. / Hanya HR atau pengarah boleh mengubah ini: ia memberi atau menyentuh akses kepada gaji semua orang.';
+
     /** True when $role may see and set the pay of everyone (see PAY_ROLES). */
     public static function canSeePay(?string $role): bool
     {

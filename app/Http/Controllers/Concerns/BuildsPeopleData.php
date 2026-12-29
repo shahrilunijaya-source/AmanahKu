@@ -23,6 +23,7 @@ use App\Models\Position;
 use App\Models\ProbationReview;
 use App\Models\StaffLevel;
 use App\Models\TrainingRecord;
+use App\Models\User;
 use App\Models\UserPermission;
 use App\Models\WorkItem;
 use App\Models\WorkSite;
@@ -319,6 +320,11 @@ trait BuildsPeopleData
             // guard in EmployeeController.
             'canSeeSalary' => $this->canSeePay($request),
             'canSetPayrollOnly' => $this->hasTenantRole($request, ['director', 'hr']),
+            // The login of an HR or director is handled only by the pay roles (password,
+            // invite, login email): the buttons give way to a short reason, same rule as the
+            // server guards in MemberController and EmployeeController.
+            'payRoleLocked' => $e?->user_id && $tenant
+                && ! $this->mayAdministerPayRole($request, User::find($e->user_id)?->roleIn($tenant)),
             'canSeeMoney' => $canSeeMoney,
             'assignedTasks' => $assignedTasks,
             // CR-31: "Keep it plain" also lives on the profile screen, same prefs key as
