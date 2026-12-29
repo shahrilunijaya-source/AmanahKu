@@ -2,11 +2,33 @@
      folds open for the reason and the timeline.
 
      Params: $item (Claim), $showName (lead with the requester's name),
-             $mode ('verify' | 'approve' for a pending row, null for a settled one). --}}
+             $mode ('verify' | 'approve' for a pending row, null for a settled one),
+             $payCol (bool, the queue's Payroll column). Shared: $claimPayroll (ClaimPayroll::forClaims). --}}
 @php
     $c = $item;
     $act = ['verify' => ['claims.verify', 'Verify', 'Sahkan'], 'approve' => ['claims.approve', 'Approve', 'Luluskan']][$mode ?? ''] ?? null;
     $waitingDays = $act ? (int) $c->updated_at?->diffInDays(now()) : 0;
+    $payCol = $payCol ?? false;
+    if ($payCol) {
+        // Payroll cell: the same ClaimPayroll answer the timeline under the row reads.
+        $pay = ($claimPayroll ?? [])[$c->id] ?? null;
+        $payState = $pay ? \App\Support\ClaimPayroll::stateText($pay) : null;
+        $payMonth = $pay && $payState === null ? \Illuminate\Support\Carbon::createFromFormat('!Y-m', $pay['period']) : null;
+        $finalRun = ($pay['run'] ?? null)?->kind === 'final';
+        // Paid with no payslip holding it (older data): no month is known, so none is guessed.
+        $payHead = $c->status === 'paid' && $pay === null ? ['Paid', 'Dibayar'] : null;
+        $payWord = match (true) {
+            $payState !== null => $payState,
+            $payHead !== null => ['no payroll on record', 'tiada rekod gaji'],
+            $c->status === 'paid' => $finalRun ? ['paid in final pay', 'dibayar dalam gaji akhir'] : ['paid', 'dibayar'],
+            $pay === null => null,
+            $pay['run'] !== null => $finalRun ? ['in final pay', 'dalam gaji akhir'] : ['in payroll', 'dalam gaji'],
+            // No final run holds it yet; the timeline below says the same (finalPayAware).
+            $pay['finalPay'] => ['due in final pay', 'menunggu gaji akhir'],
+            $pay['late'] => ['moved, due', 'dipindah, akan dibayar'],
+            default => ['due', 'akan dibayar'],
+        };
+    }
 @endphp
 <div class="uj-lv-rw" x-data="{ open: false }" :data-open="open ? '' : null">
     <div class="uj-ap-row">
@@ -18,11 +40,19 @@
         <span class="cl-ap-type" x-text="$store.ui.lang==='en' ? @js($typeNames[0]) : @js($typeNames[1])">{{ $typeNames[0] }}</span>
         <span class="uj-ap-rem cl-ap-rem">
             {{ $c->title }}
-            @if ($c->status === 'paid')<span class="uj-stamp" x-text="$store.ui.lang==='en' ? 'paid' : 'dibayar'">paid</span>
+            @if ($payCol)
+            @elseif ($c->status === 'paid')<span class="uj-stamp" x-text="$store.ui.lang==='en' ? 'paid' : 'dibayar'">paid</span>
             @elseif ($c->status === 'approved' && (($claimPayroll ?? [])[$c->id]['run'] ?? null))<span class="uj-stamp" data-tone="info" x-text="$store.ui.lang==='en' ? 'in payroll' : 'dalam gaji'">in payroll</span>@endif
             @if ($mode === 'approve' && $c->status === 'submitted')<span class="uj-stamp" data-tone="error" x-text="$store.ui.lang==='en' ? 'manager has not verified' : 'pengurus belum sahkan'">manager has not verified</span>@endif
             @if ($waitingDays >= 5)<span class="uj-stamp" data-tone="error">{{ $waitingDays }}<span x-text="$store.ui.lang==='en' ? 'd waiting' : ' hari'">d waiting</span></span>@endif
         </span>
+        @if ($payCol)
+            <span class="cl-ap-pay" data-pay-cell="{{ $c->id }}">
+                @if ($payHead)<b x-text="$store.ui.lang==='en' ? @js($payHead[0]) : @js($payHead[1])">{{ $payHead[0] }}</b>@endif
+                @if ($payMonth)<b x-text="$store.ui.lang==='en' ? @js($payMonth->format('M Y')) : @js($payMonth->locale('ms')->translatedFormat('M Y'))">{{ $payMonth->format('M Y') }}</b>@endif
+                @if ($payWord)<small class="uj-ap-sub" x-text="$store.ui.lang==='en' ? @js($payWord[0]) : @js($payWord[1])">{{ $payWord[0] }}</small>@elseif (! $payMonth)<span aria-hidden="true">–</span>@endif
+            </span>
+        @endif
         <span class="uj-ap-num cl-ap-num">{{ number_format((float) $c->amount, 2) }}</span>
         <span class="uj-ap-acts cl-ap-acts">
             @if ($act)
@@ -54,7 +84,7 @@
     <div class="uj-lv-fold" :style="open ? 'grid-template-rows:1fr' : 'grid-template-rows:0fr'">
         <div><div class="uj-lv-rw-in uj-ap-in">
             @if ($c->reason)<div class="uj-lv-quote">“{{ $c->reason }}”</div>@endif
-            @include('partials.claims-timeline', ['c' => $c])
+            @include('partials.claims-timeline', ['c' => $c, 'finalPayAware' => true])
         </div></div>
     </div>
 </div>
