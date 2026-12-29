@@ -1,4 +1,5 @@
-{{-- One person in the absent list: a short row (name, department, days left or ✓ Done, See leave), and their days when open.
+{{-- One person in the absent list: a short row (name, department, lens counts, days left or ✓ Done, See leave), and their month when open.
+     A reference person (p.ref) has no day to decide: only the calendar's marks.
      Inside the absentLeave() scope, with p from the x-for. --}}
 <div style="border-top:1px solid var(--hairline-soft);" class="pw-absent-person">
     <div style="display:flex;align-items:center;gap:6px;padding-right:10px;">
@@ -10,9 +11,9 @@
                 <span x-show="p.no_clock" style="font-size:12px;color:var(--muted);" x-text="'· ' + t('No clock in at all this month', 'Tiada clock in langsung bulan ini')"></span>
                 <span x-show="p.has_roster" style="font-size:12px;color:var(--muted);" :title="t('Days are listed by the company work week, not the roster: check the roster before ticking.', 'Hari disenaraikan mengikut minggu kerja syarikat, bukan jadual syif: semak jadual sebelum menanda.')" x-text="'· ' + t('Has a shift roster', 'Ada jadual syif')"></span>
             </span>
-            <span x-show="absentLateCount(p)" style="font-size:12px;color:var(--muted);white-space:nowrap;" x-text="t(absentLateCount(p) + ' late', absentLateCount(p) + ' lewat')"></span>
+            <span x-show="absentLensWords(p)" style="font-size:12px;color:var(--muted);white-space:nowrap;" x-text="absentLensWords(p)"></span>
             <span x-show="! absentDone(p)" class="pw-absent-state" style="color:var(--ink);" x-text="t(absentOpenDays(p).length + ' days left', absentOpenDays(p).length + ' hari belum')"></span>
-            <span x-show="absentDone(p)" class="pw-absent-state" style="color:#1f7a4d;" x-text="'✓ ' + t('Done', 'Selesai')"></span>
+            <span x-show="absentDone(p) && ! p.ref" class="pw-absent-state" style="color:#1f7a4d;" x-text="'✓ ' + t('Done', 'Selesai')"></span>
         </button>
         <button type="button" class="pw-absent-leave" @click="openLeave(p, $el)" :title="t('See leave', 'Lihat cuti')" :aria-label="t('See leave for ', 'Lihat cuti ') + p.name">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
@@ -34,7 +35,7 @@
                                     @include('partials.payroll.process.absent-cal-day')
                                 </template>
                                 <template x-if="date && ! absentListed(p, date)">
-                                    <div class="pw-cal-day" data-quiet :data-s="absentCalDay(p, date).s" :title="absentQuietText(p, date)" :data-picked="absentPick[p.id] === date ? '' : null"
+                                    <div class="pw-cal-day" data-quiet :data-s="absentCalDay(p, date).s" :data-marked="absentMarks(p, date) ? '' : null" :title="absentQuietText(p, date)" :data-picked="absentPick[p.id] === date ? '' : null"
                                          :tabindex="absentQuietWord(p, date) ? 0 : null" @click="absentQuietWord(p, date) && (absentPick[p.id] = date)" @focus="absentPick[p.id] = date">
                                         <span class="pw-cal-num" x-text="+date.slice(8)"></span>
                                         <span class="pw-cal-word" x-text="absentQuietWord(p, date)"></span>
@@ -52,9 +53,9 @@
                     <input type="checkbox" :checked="absentAllOn([p])" @change="absentTickAll([p], $event.target.checked)" style="accent-color:var(--red);margin:0;">
                     <span x-text="t('Select all days to decide', 'Pilih semua hari belum diputuskan') + ' (' + absentShownTickable(p).length + ')'"></span>
                 </label></div>
-                <div style="display:flex;gap:4px 14px;flex-wrap:wrap;font-size:12.5px;">
-                    <span><b style="color:var(--red);">✕</b> <span x-text="absentCountOf(p, 'unpaid') + ' ' + t('unpaid', 'tanpa gaji')"></span></span>
-                    <span><b style="color:#1f7a4d;">✓</b> <span x-text="absentCountOf(p, 'paid') + ' ' + t('paid', 'bergaji')"></span></span>
+                <div x-show="absentCountOf(p, 'unpaid') || absentCountOf(p, 'paid')" style="display:flex;gap:4px 14px;flex-wrap:wrap;font-size:12.5px;">
+                    <span x-show="absentCountOf(p, 'unpaid')"><b style="color:var(--red);">✕</b> <span x-text="absentCountOf(p, 'unpaid') + ' ' + t('unpaid', 'tanpa gaji')"></span></span>
+                    <span x-show="absentCountOf(p, 'paid')"><b style="color:#1f7a4d;">✓</b> <span x-text="absentCountOf(p, 'paid') + ' ' + t('paid', 'bergaji')"></span></span>
                 </div>
                 <template x-for="r in absentRemarks(p)" :key="r[0]">
                     <div style="font-size:12px;color:var(--muted);overflow-wrap:anywhere;" x-text="'“' + r[0] + '” × ' + r[1]"></div>
@@ -69,17 +70,6 @@
                 </div>
                 <div x-show="absentCal[p.id]?.error" style="font-size:12px;color:var(--error);" x-text="t('Could not load the other days of the month.', 'Hari lain dalam bulan ini tidak dapat dimuatkan.')"></div>
             </div>
-        </div>
-        {{-- The legend in the cells' own looks; colour is never the only sign. --}}
-        <div class="pw-cal-legend" aria-hidden="true">
-            <span><i class="pw-cal-key" data-k="open"></i><span x-text="t('to decide', 'belum')"></span></span>
-            <span><i class="pw-cal-key" data-k="paid">✓</i><span x-text="t('paid', 'bergaji')"></span></span>
-            <span><i class="pw-cal-key" data-k="unpaid">✕</i><span x-text="t('unpaid', 'tanpa gaji')"></span></span>
-            <span><i class="pw-cal-key">•</i><span x-text="t('present', 'hadir')"></span></span>
-            <span><i class="pw-cal-key" data-k="late">45m</i><span x-text="t('late (no decision needed)', 'lewat (tiada keputusan)')"></span></span>
-            <span><i class="pw-cal-key" x-text="t('L', 'C')"></i><span x-text="t('leave', 'cuti')"></span></span>
-            <span><i class="pw-cal-key" x-text="t('PH', 'CU')"></i><span x-text="t('public holiday', 'cuti umum')"></span></span>
-            <span><i class="pw-cal-key" data-k="off"></i><span x-text="t('day off', 'hari rehat')"></span></span>
         </div>
     </div>
 </div>

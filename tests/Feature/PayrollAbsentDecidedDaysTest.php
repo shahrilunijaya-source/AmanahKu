@@ -32,7 +32,7 @@ class PayrollAbsentDecidedDaysTest extends TestCase
             ->get(route('app.screen', ['screen' => 'payroll-process']))->assertOk()->getContent();
 
         // The box only renders for an open day; a decided one gets Change instead: the calendar (open and done people) and the popup.
-        $this->assertSame(2, substr_count($html, '<template x-if="absentIsOpen(p, d)">'."\n".'        <label class="pw-cal-day" data-day'));
+        $this->assertSame(3, substr_count($html, '<template x-if="absentIsOpen(p, d)">'."\n".'        <label class="pw-cal-day" data-day'));
         $this->assertSame(1, substr_count($html, '<template x-if="absentIsOpen(popupPerson(), d)"><input type="checkbox"'));
         $this->assertStringContainsString("t('Change', 'Ubah')", $html);
         $this->assertStringContainsString("'Ubah keputusan untuk ' + absentDay(d.date)", $html);
@@ -49,9 +49,22 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $this->assertStringContainsString(':aria-label="absentDayName(p, d)"', $html);
         $this->assertStringContainsString(':tabindex="absentQuietWord(p, date) ? 0 : null"', $html);
         $this->assertStringContainsString('<i class="pw-cal-key" data-k="paid">✓</i>', $html);
-        // Late days: an amber minutes mark in the calendar, a quiet count on the closed row, and a legend key.
-        $this->assertStringContainsString("t(absentLateCount(p) + ' late', absentLateCount(p) + ' lewat')", $html);
-        $this->assertStringContainsString('<i class="pw-cal-key" data-k="late">45m</i>', $html);
+        // Report lenses: quiet counts on the closed row, one legend for the list with only the keys that occur, marks in amber.
+        $this->assertStringContainsString('x-text="absentLensWords(p)"', $html);
+        $this->assertSame(1, substr_count($html, 'class="pw-cal-legend"'));
+        $this->assertStringContainsString('<span x-show="absentLegend().includes(\'late\')"><i class="pw-cal-key" data-k="late">45m</i>', $html);
+        $this->assertStringContainsString('<span x-show="absentLegend().includes(\'miss\')"><i class="pw-cal-key" data-k="late">⊘</i>', $html);
+        $this->assertStringNotContainsString('Tanda jingga', $html);
+        // One list instead of five tabs (SPEC-20261229-decided-days 26, 27): the filter menu has the lenses, people without a day to
+        // decide sit under "For reference", closed, and the report link stays.
+        $this->assertStringNotContainsString('role="tablist"', $html);
+        $this->assertStringContainsString("['undecided', 'To decide', 'Perlu diputuskan'], ['late', 'Late', 'Lewat'], ['short', 'Short hours', 'Kurang jam'], ['miss', 'No clock-out', 'Tiada clock-out'], ['remark', 'With remark', 'Ada catatan']", $html);
+        $this->assertStringContainsString("t('For reference', 'Untuk rujukan') + ' (' + absentRefPeople().length + ')'", $html);
+        $this->assertStringContainsString('<template x-if="absentShowRef">', $html);
+        $this->assertStringContainsString(':href="attReportUrl()"', $html);
+        // Nothing at 0: Select all for everyone and the paid / unpaid counts.
+        $this->assertStringContainsString('<label x-show="absentTickCount(absentEveryone())" class="pw-absent-all">', $html);
+        $this->assertStringContainsString('<span x-show="absentCountOf(p, \'paid\')">', $html);
         $this->assertStringContainsString("t('Select all days to decide', 'Pilih semua hari belum diputuskan')", $html);
         $this->assertStringNotContainsString('absentLeaveLabel(p, d)"></span>', $html);
         // One heading line with the bar, and the Process button says what is left.
@@ -207,7 +220,8 @@ class PayrollAbsentDecidedDaysTest extends TestCase
                 absentKey: (p, d) => p.id + '|' + d.date, absentPeople() { return this.absent.people; }, absentWanted: () => true, t: (en, ms) => ms,
             });
             const p = s.absent.people[0];
-            s.absentCal[1] = { loading: false, error: false, days: { '2026-12-02': { s: 'late', m: 45, in: '09:45', note: 'Hantar anak' }, '2026-12-03': { s: 'late', m: 185, in: '12:05', note: null }, '2026-12-01': { s: 'ontime' }, '2026-12-25': { s: 'holiday', t: 'Hari Krismas' }, '2026-12-05': { s: 'off' }, '2026-12-17': { s: 'leave', t: 'Annual Leave' } } };
+            s.absentCal[1] = { loading: false, error: false, days: { '2026-12-02': { s: 'late', k: ['late', 'remark'], m: 45, in: '09:45', note: 'Hantar anak' }, '2026-12-03': { s: 'late', k: ['late'], m: 185, in: '12:05', note: null },
+                '2026-12-04': { s: 'late', k: ['late', 'short', 'remark'], m: null, in: '09:37', h: 6.5, note: null, note_out: 'Klinik' }, '2026-12-07': { s: 'miss', k: ['miss'], in: '09:00' }, '2026-12-01': { s: 'ontime' }, '2026-12-25': { s: 'holiday', t: 'Hari Krismas' }, '2026-12-05': { s: 'off' }, '2026-12-17': { s: 'leave', t: 'Annual Leave' } } };
             const weeks = s.absentWeeks();
             s.absentPick[1] = '2026-12-09';
             console.log(JSON.stringify({
@@ -217,6 +231,8 @@ class PayrollAbsentDecidedDaysTest extends TestCase
                 syms: ['2026-12-01', '2026-12-25', '2026-12-17'].map(d => s.absentQuietSym(p, d)),
                 holiday: s.absentQuietText(p, '2026-12-25'), cell: s.absentCellWord(p, p.days[0]),
                 late: [s.absentQuietWord(p, '2026-12-02'), s.absentQuietSym(p, '2026-12-03'), s.absentQuietText(p, '2026-12-02')],
+                three: [s.absentQuietWord(p, '2026-12-04'), s.absentQuietText(p, '2026-12-04')], miss: [s.absentQuietSym(p, '2026-12-07'), s.absentQuietText(p, '2026-12-07')],
+                legend: s.absentLegend().sort(),
                 picked: s.absentPicked(p)?.date, unpaid: s.absentCountOf(p, 'unpaid'), paid: s.absentCountOf(p, 'paid'), remarks: s.absentRemarks(p),
             }));
             JS;
@@ -232,13 +248,69 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $this->assertSame('Selasa 8 Disember, belum diputuskan, Tahunan menunggu', $out['name']);
         $this->assertSame('Rabu 9 Disember, Bergaji: Terlupa clock in', $out['paidName']);
         $this->assertSame(['•', 'Hari Krismas', '', 'Annual Leave'], $out['words']);
-        $this->assertSame(['45m', '3j', 'Rabu 2 Disember, hadir, masuk 09:45, lewat 45 minit · sebab: Hantar anak'], $out['late']);
+        $this->assertSame(['45m ✎', '3j', 'Rabu 2 Disember, hadir, masuk 09:45, lewat 45 minit · sebab: Hantar anak'], $out['late']);
+        // At most two marks in a cell, every one in the words; no minutes in the report means just "late", never "? minutes".
+        $this->assertSame(['lewat ◔', 'Jumaat 4 Disember, hadir, masuk 09:37, lewat, kurang jam (6.5 j) · sebab keluar: Klinik'], $out['three']);
+        $this->assertSame(['⊘', 'Isnin 7 Disember, hadir, masuk 09:00, tiada clock-out'], $out['miss']);
+        // The legend has only the keys that occur in the opened month.
+        $this->assertSame(['holiday', 'late', 'leave', 'miss', 'off', 'open', 'paid', 'present', 'remark', 'short'], $out['legend']);
         $this->assertSame(['•', 'CU', 'C'], $out['syms']);
         $this->assertSame('Jumaat 25 Disember, Hari Krismas', $out['holiday']);
         $this->assertSame('menunggu', $out['cell']);
         $this->assertSame('2026-12-09', $out['picked']);
         $this->assertSame([0, 2], [$out['unpaid'], $out['paid']]);
         $this->assertSame([['Terlupa clock in', 2]], $out['remarks']);
+    }
+
+    /** One list (spec 26, 27) in node: the filter menu's counts, a lens filter, the reference people, and progress on days to decide only. */
+    public function test_the_list_filters_by_lens_and_keeps_reference_people_out_of_progress(): void
+    {
+        if (! Process::run(['node', '--version'])->successful()) {
+            $this->markTestSkipped('node is not installed on this runner.');
+        }
+        preg_match('/<script>(.*?)<\/script>/s', file_get_contents(resource_path('views/partials/payroll/process/absent-leave-popup.blade.php')), $m);
+
+        $js = $m[1].<<<'JS'
+            globalThis.document = { querySelectorAll: () => [] };
+            const s = Object.assign(absentLeave('', '', '', '/report'), {
+                absentOn: {}, absentFor: 'k', absentQ: '', step: 3, period: '2026-12', $nextTick: f => f(), $store: { ui: { lang: 'ms' } },
+                absent: { loading: false, people: [
+                    { id: 1, name: 'Ali', days: [{ date: '2026-12-08' }, { date: '2026-12-09' }], decisions: { '2026-12-09': { decision: 'paid', remark: 'MC' } }, leave: {} },
+                    { id: 2, name: 'Bala', days: [{ date: '2026-12-10' }], decisions: {}, leave: {} },
+                ] },
+                includedIds: () => [1, 2, 3, 4], absentKey: (p, d) => p.id + '|' + d.date, absentWanted: () => true, t: (en, ms) => ms,
+                absentPeople() { return this.absent.people; },
+            });
+            s.att = { key: 'k', counts: { late: { 1: 2, 3: 1, 5: 4 }, short: { 4: 1 }, miss: {}, remark: { 3: 1 } }, from: '2026-12-01', to: '2026-12-28', loading: false, error: false,
+                people: [{ id: 1, name: 'Ali' }, { id: 3, name: 'Chong' }, { id: 4, name: 'Devi' }, { id: 5, name: 'Off run' }].map(x => ({ ...x, days: [], decisions: {}, leave: {}, ref: true })) };
+            const names = list => list.map(p => p.name);
+            const out = { counts: ['all', 'undecided', 'late', 'short', 'miss', 'remark'].map(f => s.absentFilterCount(f)) };
+            out.allShown = names(s.absentShown()); out.allRef = names(s.absentRefPeople());
+            out.words = [s.absentLensWords(s.att.people[1]), s.absentLensWords(s.absent.people[1])];
+            out.left = s.absentLeft();
+            s.absentFilter = 'late'; out.lateShown = names(s.absentShown()); out.lateRef = names(s.absentRefPeople()); out.url = s.attReportUrl();
+            s.absentFilter = 'undecided'; out.undecidedRef = names(s.absentRefPeople()); out.undecidedShown = names(s.absentShown());
+            out.leftAfter = s.absentLeft();
+            console.log(JSON.stringify(out));
+            JS;
+
+        $result = Process::run(['node', '-e', $js]);
+        $this->assertTrue($result->successful(), $result->errorOutput());
+        $out = json_decode($result->output(), true);
+
+        // Semua and Perlu diputuskan count absent days; the lenses count their days for people in the run (5 is not).
+        $this->assertSame([3, 2, 3, 1, 0, 1], $out['counts']);
+        $this->assertSame(['Ali', 'Bala'], $out['allShown']);
+        // Reference: in a lens, in the run, with no day to decide (Ali has absent days, so he is not repeated).
+        $this->assertSame(['Chong', 'Devi'], $out['allRef']);
+        $this->assertSame(['1 lewat · 1 ada catatan', ''], $out['words']);
+        $this->assertSame(['Ali'], $out['lateShown']);
+        $this->assertSame(['Chong'], $out['lateRef']);
+        $this->assertSame('/report?gran=custom&from=2026-12-01&to=2026-12-28&lens=late', $out['url']);
+        $this->assertSame([], $out['undecidedRef']);
+        $this->assertSame(['Ali', 'Bala'], $out['undecidedShown']);
+        // The lock and progress count only days to decide, whatever the filter or the reference people.
+        $this->assertSame([2, 2], [$out['left'], $out['leftAfter']]);
     }
 
     /** The wizard's saved review in node with a fake localStorage: no typed text, each entry checked on its own, and the clean-up rules. */

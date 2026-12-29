@@ -65,10 +65,10 @@ class PayrollAbsentController extends Controller
     }
 
     /**
-     * The Review step's reading tabs next to the absent list: late, short hours, no clock-out and with
+     * The Review step's lens filters in the absent list: late, short hours, no clock-out and with
      * remark, straight from the attendance report's ledger and lenses (AbsentDays::ledgerRows,
-     * LedgerTotals::applyLens). Counts per person for every lens, rows only for the lens asked, so a tab
-     * loads its rows when opened. Nothing here cuts pay or blocks the run. No location data.
+     * LedgerTotals::applyLens). Counts per person for every lens and the people in any lens, from one
+     * set of queries; rows only for the lens asked. Nothing here cuts pay or blocks the run. No location data.
      */
     public function attendance(Request $request, AbsentDays $absentDays): JsonResponse
     {
@@ -85,9 +85,19 @@ class PayrollAbsentController extends Controller
         $staffIds = $employees->pluck('staff_id', 'id');
         $last = $absentDays->lastDayCounted($data['period']);
 
+        $counts = collect(self::READING_LENSES)->mapWithKeys(fn (string $lens) => [$lens => LedgerTotals::applyLens($rows, $lens)->countBy('employeeId')->all()]);
+        $inALens = $counts->flatMap(fn (array $by) => array_keys($by))->unique()->all();
+
         return response()->json([
             // Per lens, per person, so the screen can leave out people switched off in the run.
-            'counts' => collect(self::READING_LENSES)->mapWithKeys(fn (string $lens) => [$lens => (object) LedgerTotals::applyLens($rows, $lens)->countBy('employeeId')->all()]),
+            'counts' => $counts->map(fn (array $by) => (object) $by),
+            // Everyone with a day in some lens, so the list can show those without an absent day "for reference" (one call, no per-person query).
+            'people' => $rows->whereIn('employeeId', $inALens)->unique('employeeId')->sortBy('name')->map(fn (array $r) => [
+                'id' => $r['employeeId'],
+                'name' => $r['name'],
+                'staff_id' => $staffIds[$r['employeeId']] ?? null,
+                'department' => $r['dept'],
+            ])->values(),
             'rows' => isset($data['lens']) ? LedgerTotals::applyLens($rows, $data['lens'])->sortBy([['name', 'asc'], ['date', 'asc']])->map(fn (array $r) => [
                 'id' => $r['employeeId'],
                 'name' => $r['name'],
@@ -108,7 +118,7 @@ class PayrollAbsentController extends Controller
         ]);
     }
 
-    /** The attendance report lenses shown as reading tabs beside the absent list. */
+    /** The attendance report lenses shown in the absent list's filter menu and as calendar marks. */
     private const READING_LENSES = ['late', 'short', 'miss', 'remark'];
 
     /**
