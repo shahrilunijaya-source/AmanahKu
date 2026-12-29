@@ -28,6 +28,7 @@ use App\Services\FeatureManager;
 use App\Services\GoogleCalendarClient;
 use App\Services\LeaveLedger;
 use App\Services\Payroll\AbsentDays;
+use App\Services\Payroll\FinaliseCheck;
 use App\Services\Payroll\PayrollReadiness;
 use App\Services\Payroll\PcbMissingPay;
 use App\Support\Calendar\CalendarSyncStatus;
@@ -749,6 +750,11 @@ trait BuildsWorkData
             // Confirmed days without clock in that would no longer be absent: a check per open run that has any, never per person.
             'payoutAbsentStale' => $payoutRuns->filter(fn (PayrollRun $r) => $r->isEditable() && $r->payslips->contains(fn (Payslip $p) => ! empty($p->absent_dates)))
                 ->mapWithKeys(fn (PayrollRun $r) => [$r->id => app(AbsentDays::class)->staleForRun($r)])->all(),
+            // "Before you finalise" per open monthly run, read only; the Payment screen only.
+            'payoutChecks' => $request->route('screen') === 'payroll-payment'
+                ? $payoutRuns->filter(fn (PayrollRun $r) => $r->kind === 'monthly' && in_array($r->status, ['draft', 'approved'], true))
+                    ->mapWithKeys(fn (PayrollRun $r) => [$r->id => app(FinaliseCheck::class)->forRun($r)])->all()
+                : [],
             'activeRun' => $activeRun,
             // Four-eyes on: a draft can't be finalized until someone approves it.
             'payoutFourEyes' => app(FeatureManager::class)->enabled(app(CurrentTenant::class)->get(), 'payroll.four_eyes'),

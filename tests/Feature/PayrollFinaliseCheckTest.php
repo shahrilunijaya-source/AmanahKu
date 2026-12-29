@@ -1,0 +1,236 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Models\AttendanceRecord;
+use App\Models\Claim;
+use App\Models\Employee;
+use App\Models\LeaveRequest;
+use App\Models\LeaveType;
+use App\Models\OffboardingCase;
+use App\Models\OvertimeRequest;
+use App\Models\PayrollAbsentDecision;
+use App\Models\PayrollItem;
+use App\Models\PayrollRun;
+use App\Models\Payslip;
+use App\Models\PayslipLine;
+use App\Models\SalaryStructure;
+use App\Models\Tenant;
+use App\Models\User;
+use App\Services\Payroll\FinaliseCheck;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+class PayrollFinaliseCheckTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Tenant $tenant;
+
+    private User $hr;
+
+    private Employee $worker;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo(CarbonImmutable::parse('2026-12-29 09:00'));
+        $this->tenant = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC',
+            'employer_tin' => '1234567890', 'epf_employer_no' => '12345678', 'socso_employer_code' => 'A123']);
+        PayrollItem::seedFor($this->tenant);
+        $this->hr = User::create(['name' => 'Boss', 'email' => 'boss@example.com', 'password' => Hash::make('password')]);
+        $this->hr->tenants()->attach($this->tenant->id, ['role' => 'hr']);
+        $this->worker = $this->employee('Worker', '2020-01-01', 2000);
+        $this->actingAs($this->hr)->withSession(['current_tenant' => $this->tenant->id]);
+    }
+
+    private function employee(string $name, string $joined, float $salary): Employee
+    {
+        $e = Employee::create(['tenant_id' => $this->tenant->id, 'name' => $name, 'staff_id' => 'AC-'.$name, 'status' => 'active', 'workload' => 'green',
+            'nric' => '880101-14-5500', 'date_of_birth' => '1988-01-01', 'joined_at' => $joined, 'salary' => $salary]);
+        SalaryStructure::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $e->id, 'basic_salary' => $salary,
+            'bank_name' => 'Maybank', 'bank_code' => 'MBBEMYKL', 'bank_account_no' => '1', 'epf_no' => '1', 'socso_no' => '1', 'tax_no' => 'SG1']);
+
+        return $e;
+    }
+
+    private function makeRun(): PayrollRun
+    {
+        $this->post(route('payroll.runs.create'), ['period' => '2026-12', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+
+        return PayrollRun::where('period', '2026-12')->firstOrFail();
+    }
+
+    /** @return array<string, array{key: string, en: string, ms: string, names: list<string>, url: string|null}> */
+    private function points(PayrollRun $run): array
+    {
+        return collect(app(FinaliseCheck::class)->forRun($run))->keyBy('key')->all();
+    }
+
+    private function unpaidType(): LeaveType
+    {
+        return LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Unpaid', 'entitlement' => 0, 'is_unpaid' => true]);
+    }
+
+    public function test_a_fresh_run_shows_only_the_uncounted_days(): void
+    {
+        $points = $this->points($this->makeRun());
+
+        $this->assertSame(['uncounted'], array_keys($points));
+        $this->assertSame('Hari 29 hingga 31 Dis belum dikira dan tidak akan masuk gaji Januari secara automatik.', $points['uncounted']['ms']);
+        $this->assertSame('Days 29 to 31 Dec are not counted yet and do not go into January pay automatically.', $points['uncounted']['en']);
+    }
+
+    public function test_after_the_period_nothing_is_outstanding_and_the_panel_is_green(): void
+    {
+        $run = $this->makeRun();
+        $this->travelTo(CarbonImmutable::parse('2027-01-02 09:00'));
+
+        $this->assertSame([], app(FinaliseCheck::class)->forRun($run));
+        $this->get('/app/payroll-payment?tab=payout&year=2026&run='.$run->id)->assertOk()
+            ->assertSee('Semakan sebelum muktamad')->assertSee('Tiada apa yang tertinggal');
+    }
+
+    public function test_claim_approved_after_the_draft_is_listed(): void
+    {
+        $run = $this->makeRun();
+        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'type' => 'expense',
+            'title' => 'Taxi', 'amount' => 40, 'status' => 'approved', 'date' => '2026-12-10', 'created_at' => '2026-12-10 10:00']);
+        // Submitted after the cut-off: due next month, not a miss.
+        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'type' => 'expense',
+            'title' => 'Late', 'amount' => 40, 'status' => 'approved', 'date' => '2026-12-27', 'created_at' => '2026-12-27 10:00']);
+
+        $point = $this->points($run)['claims_late'];
+        $this->assertSame(['Worker'], $point['names']);
+        $this->assertStringStartsWith('1 approved claims', $point['en']);
+    }
+
+    public function test_overtime_and_unpaid_leave_approved_after_calculation_ask_for_a_recalculate(): void
+    {
+        $run = $this->makeRun();
+        OvertimeRequest::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'ot_date' => '2026-12-15',
+            'hours' => 4, 'rate_multiplier' => 1.5, 'reason' => 'Backlog', 'status' => 'approved']);
+        LeaveRequest::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'leave_type_id' => $this->unpaidType()->id,
+            'date_from' => '2026-12-21', 'date_to' => '2026-12-21', 'days' => 1, 'status' => 'approved']);
+
+        $point = $this->points($run)['recalculate'];
+        $this->assertSame(['Worker'], $point['names']);
+        $this->assertStringContainsString('Buka slip, Simpan & kira semula', $point['ms']);
+    }
+
+    public function test_requests_waiting_for_approval_in_the_month(): void
+    {
+        $run = $this->makeRun();
+        LeaveRequest::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'leave_type_id' => $this->unpaidType()->id,
+            'date_from' => '2026-12-22', 'date_to' => '2026-12-22', 'days' => 1, 'status' => 'submitted']);
+        OvertimeRequest::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'ot_date' => '2026-12-16',
+            'hours' => 2, 'rate_multiplier' => 1.5, 'reason' => 'Backlog', 'status' => 'verified']);
+        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'type' => 'expense',
+            'title' => 'Taxi', 'amount' => 40, 'status' => 'submitted', 'date' => '2026-12-10', 'created_at' => '2026-12-10 10:00']);
+        // Next month's leave is not this run's business.
+        LeaveRequest::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'leave_type_id' => $this->unpaidType()->id,
+            'date_from' => '2027-01-05', 'date_to' => '2027-01-05', 'days' => 1, 'status' => 'submitted']);
+
+        $points = $this->points($run);
+        foreach (['pending_leave', 'pending_overtime', 'pending_claims'] as $key) {
+            $this->assertSame(['Worker'], $points[$key]['names'], $key);
+        }
+        $this->assertStringStartsWith('1 ', $points['pending_leave']['en']);
+    }
+
+    public function test_pcb_zero_for_a_joiner_this_year_without_tp3(): void
+    {
+        $this->employee('Newbie', '2026-06-01', 1800);
+        $points = $this->points($this->makeRun());
+
+        // Worker joined in 2020: the Take On reminder is theirs, but this point is for joiners only.
+        $this->assertSame(['Newbie'], $points['pcb_zero']['names']);
+    }
+
+    public function test_leavers_still_in_the_run(): void
+    {
+        $other = $this->employee('Other', '2020-01-01', 2500);
+        $run = $this->makeRun();
+        $this->worker->forceFill(['last_working_day' => '2026-12-20'])->save();
+        OffboardingCase::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $other->id, 'status' => 'in_progress', 'last_day' => '2027-01-31']);
+
+        $this->assertSame(['Other', 'Worker'], $this->points($run)['leavers']['names']);
+    }
+
+    public function test_staff_missing_from_the_run_and_from_last_month(): void
+    {
+        $gone = $this->employee('Gone', '2020-01-01', 2500);
+        $november = PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-11', 'kind' => 'monthly', 'label' => 'November 2026', 'status' => 'finalized']);
+        Payslip::forceCreate(['tenant_id' => $this->tenant->id, 'payroll_run_id' => $november->id, 'employee_id' => $gone->id]);
+        $gone->forceFill(['status' => 'resigned'])->save();
+        $run = $this->makeRun();
+        $this->employee('Late Joiner', '2026-12-01', 2200);
+
+        $points = $this->points($run);
+        $this->assertSame(['Late Joiner'], $points['not_in_run']['names']);
+        $this->assertSame(['Gone'], $points['missing_since']['names']);
+    }
+
+    public function test_panel_shows_open_points_and_opening_it_changes_no_payslip(): void
+    {
+        $this->employee('Newbie', '2026-06-01', 1800);
+        $run = $this->makeRun();
+        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'type' => 'expense',
+            'title' => 'Taxi', 'amount' => 40, 'status' => 'approved', 'date' => '2026-12-10', 'created_at' => '2026-12-10 10:00']);
+        $snapshot = fn () => [Payslip::orderBy('id')->get()->map->getAttributes()->all(), PayslipLine::orderBy('id')->get()->map->getAttributes()->all(), $run->fresh()->getAttributes()];
+        $before = $snapshot();
+
+        $this->get('/app/payroll-payment?tab=payout&year=2026&run='.$run->id)->assertOk()
+            ->assertSee('Semakan sebelum muktamad')->assertSee('Before you finalise')
+            ->assertSee('approved claims due this month')->assertSee('Newbie')->assertDontSee('Tiada apa yang tertinggal');
+
+        $this->assertSame($before, $snapshot());
+    }
+
+    public function test_days_without_clock_in_not_decided_when_the_run_pulls_absent_days(): void
+    {
+        for ($d = CarbonImmutable::parse('2026-12-01'); $d->toDateString() <= '2026-12-28'; $d = $d->addDay()) {
+            if ($d->isWeekday() && ! in_array($d->toDateString(), ['2026-12-03'], true)) {
+                AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'date' => $d->toDateString(),
+                    'clock_in' => '09:00:00', 'clock_out' => '18:00:00', 'worked_minutes' => 540, 'status' => 'on_time']);
+            }
+        }
+        PayrollAbsentDecision::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'date' => '2026-12-03', 'decision' => 'unpaid', 'remark' => null]);
+        $this->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'monthly', 'payment_date' => '2026-12-31',
+            'pull_absent' => '1', 'absent_days' => [$this->worker->id => ['2026-12-03']]])->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        $this->assertSame(['2026-12-03'], Payslip::firstOrFail()->absent_dates);
+
+        $this->assertArrayNotHasKey('absent_open', $this->points($run));
+
+        // Two days later 29 and 30 Dec count, without a clock in and without a decision.
+        $this->travelTo(CarbonImmutable::parse('2026-12-31 09:00'));
+        $this->assertSame(['Worker'], $this->points($run)['absent_open']['names']);
+
+        foreach (['2026-12-29', '2026-12-30'] as $date) {
+            PayrollAbsentDecision::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'date' => $date, 'decision' => 'paid', 'remark' => 'Site visit']);
+        }
+        $this->assertArrayNotHasKey('absent_open', $this->points($run));
+    }
+
+    public function test_a_finalized_run_has_no_panel(): void
+    {
+        $run = $this->makeRun();
+        $run->forceFill(['status' => 'finalized'])->save();
+
+        $this->get('/app/payroll-payment?tab=payout&year=2026')->assertOk()->assertDontSee('Semakan sebelum muktamad');
+    }
+
+    public function test_staff_cannot_open_the_payment_screen(): void
+    {
+        $this->makeRun();
+        $staff = User::create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => Hash::make('password')]);
+        $staff->tenants()->attach($this->tenant->id, ['role' => 'employee']);
+
+        $this->actingAs($staff)->get('/app/payroll-payment?tab=payout&year=2026')->assertForbidden();
+    }
+}

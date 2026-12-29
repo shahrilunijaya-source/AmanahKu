@@ -73,6 +73,9 @@
             @if (! $canProcess)
             @elseif ($open)
                 @php $payDefault = old('payment_date', $r->payment_date?->toDateString() ?? $payBy->subDays(7)->toDateString()); $blocked = $fourEyes && $r->status === 'draft'; @endphp
+                @isset($payoutChecks[$r->id])
+                    @include('partials.payroll.payment.finalise-check', ['points' => $payoutChecks[$r->id], 'runId' => $r->id])
+                @endisset
                 <div class="uj-payout-actions">
                     <form method="post" action="{{ route('payroll.runs.delete', $r) }}" class="uj-payout-delete-form" onsubmit="return ujAsk(this, window.Alpine && Alpine.store('ui').lang==='ms' ? @js('Padam draft run '.$r->label.'? Semua payslip draf dalamnya turut dipadam. Tindakan ini tidak boleh dibatalkan.') : @js('Delete draft run '.$r->label.'? Every draft payslip in it is deleted too. This cannot be undone.'))">@csrf
                         <button class="uj-payout-delete" data-tip-start data-tip-wrap :data-tip="{{ $tip('Removes this draft and its payslips. Nothing has been paid or issued yet.', 'Buang draf ini dan payslipnya. Belum ada apa-apa dibayar atau dikeluarkan.') }}" x-text="$store.ui.lang==='en' ? 'Delete run' : 'Padam run'">Delete run</button>
