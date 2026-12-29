@@ -154,7 +154,7 @@ class LeaveCarryViewTest extends TestCase
             ->assertSee('3 days taken', false)
             // Next year shows only its own entitlement, with no carry in it yet.
             ->assertSee('2027: 15 of 15', false)
-            ->assertSee('15 of 15 · 2027', false)
+            ->assertSee('Baki 2027', false)
             ->assertDontSee('carried from', false)
             ->assertDontSee('dibawa dari', false)
             ->assertDontSee('in one balance', false);
