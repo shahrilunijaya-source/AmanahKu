@@ -88,7 +88,7 @@
             @endforeach
         </div>
         <div style="margin-top:8px;">
-            @include('partials.hint', ['en' => 'Anything left unticked stays waiting for the next run.', 'ms' => 'Apa yang tidak ditanda kekal menunggu run seterusnya.'])
+            @include('partials.hint', ['en' => 'Preview shows what would be pulled for this month, ticked or not. Anything left unticked stays waiting for the next run.', 'ms' => 'Lihat menunjukkan apa yang akan ditarik bagi bulan ini, ditanda atau tidak. Apa yang tidak ditanda kekal menunggu run seterusnya.'])
         </div>
     </div>
 

@@ -12,7 +12,7 @@
         <div><template x-for="id in includedIds()" :key="id"><input type="hidden" name="include_employee_ids[]" :value="id"></template></div>
     </template>
 
-    <div style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;">
+    <div class="pw-sumbar">
         <button type="button" class="pw-pillbtn" style="padding:0 26px;" @click="step = 1" x-text="t('Back', 'Kembali')">Back</button>
         <div style="text-align:center;">
             <div style="font-size:14px;font-weight:600;color:var(--ink);margin-bottom:12px;" x-text="t('Your Selection Summary', 'Ringkasan Pilihan Anda')">Your Selection Summary</div>
