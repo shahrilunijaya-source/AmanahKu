@@ -234,7 +234,7 @@ class PayrollAbsentController extends Controller
         // Only days that really changed are counted; the same decision again changes nothing and logs nothing.
         if ($changed !== [] || $skipped !== []) {
             $label = ['unpaid' => 'Unpaid', 'paid' => 'Paid', 'clear' => 'Cleared'][$data['decision']];
-            AuditLog::record('Decided days without clock in', $label.' · '.count($changed).' days for '.count(array_unique($changed)).' staff · '.$data['period']
+            AuditLog::record('Decided days without clock in', $label.' · '.count($changed).(count($changed) === 1 ? ' day for ' : ' days for ').count(array_unique($changed)).' staff · '.$data['period']
                 .($data['decision'] === 'paid' ? ' · with remark' : '').($skipped !== [] ? ' · '.count($skipped).' skipped, decided by someone else' : ''));
         }
 
@@ -246,9 +246,9 @@ class PayrollAbsentController extends Controller
 
     /**
      * The popup behind a name in the absent list: this person's leave requests in the payroll
-     * month, then the rest of that year. Read only; attachments are never sent.
+     * month, then the rest of that year, and the month day by day for the calendar on Review. Read only; attachments are never sent.
      */
-    public function leave(Request $request, int $employee): JsonResponse
+    public function leave(Request $request, int $employee, AbsentDays $absentDays): JsonResponse
     {
         $this->authorizeTenantRole($request, ['management', 'hr']);
         // Resolved here, not by route binding, so the tenant scope is on: another company's person is a 404.
@@ -288,6 +288,8 @@ class PayrollAbsentController extends Controller
             'month' => $rows->where('in_month', true)->values(),
             'year' => $rows->where('in_month', false)->values(),
             'approvals_url' => url('/app/leave').'?'.http_build_query(['tab' => 'approvals', 'q' => $employee->staff_id ?: $employee->name]),
+            // The month day by day for the calendar on Review, loaded when the person's row opens.
+            'calendar' => $absentDays->calendar($employee, $period),
         ]);
     }
 

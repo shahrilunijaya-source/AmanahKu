@@ -49,7 +49,7 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
             const attSync = () => { if (attKey()) { this.attLoad(); if (this.attTab !== 'absent') this.attLoad(this.attTab); } };
             this.$watch(attKey, attSync); attSync();
             this.$watch(() => this.absentLeft(), n => { Alpine.store('absentGate').left = n; });
-            this.$watch(() => this.absentFor, () => { this.absentReopen = {}; });
+            this.$watch(() => this.absentFor, () => { this.absentReopen = {}; this.absentCal = {}; this.absentPick = {}; });
             this.$watch(() => this.absentChosen().length > 0, on => { this.guideFold(on); this.placeBar(); });
             window.addEventListener('resize', () => this.placeBar());
         },
@@ -87,7 +87,7 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         },
         absentCloseReopen(keys) { keys.forEach(k => { delete this.absentReopen[k]; this.absentOn[k] = false; }); },
         /** The bar's Cancel: untick the chosen days and put every reopened day back to its saved decision. */
-        absentCancel() { this.absentCloseReopen([...this.absentChosen().map(c => this.absentKey(c.p, c.d)), ...Object.keys(this.absentReopen)]); this.bar.paidOpen = false; },
+        absentCancel() { this.absentCloseReopen([...this.absentChosen().map(c => this.absentKey(c.p, c.d)), ...Object.keys(this.absentReopen)]); this.bar.paidOpen = false; this.bar.error = ''; },
         /** Every day decided and none opened again: the person shows ✓ Done and no Select all. */
         absentDone(p) { return this.absentOpenDays(p).length === 0; },
         absentChosen() { return this.absentPeople().flatMap(p => p.days.filter(d => this.absentOn[this.absentKey(p, d)] && this.absentIsOpen(p, d)).map(d => ({ p, d }))); },
@@ -101,6 +101,57 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
             return this.absentShown().find(x => ! this.absentDone(x))?.id === p.id;
         },
         absentToggle(p) { this.absentOpenP[p.id] = ! this.absentExpanded(p); },
+        // ── The calendar in an open person (SPEC-20261229-decided-days 16 to 22) ──
+        /** Per person: the month day by day from the attendance report (PayrollAbsentController::leave), loaded once when the row opens. */
+        absentCal: {},
+        /** Per person: the day chosen in the calendar, shown in words beside it. */
+        absentPick: {},
+        absentCalLoad(p) {
+            if (this.absentCal[p.id]) return;
+            this.absentCal[p.id] = { loading: true, error: false, days: {} };
+            fetch(leaveUrl.replace('__ID__', p.id) + '?' + new URLSearchParams({ period: this.period }), { headers: { Accept: 'application/json' } })
+                .then(r => r.ok ? r.json() : Promise.reject(r))
+                .then(d => { this.absentCal[p.id] = { loading: false, error: false, days: Object.fromEntries((d.calendar || []).map(x => [x.date, x])) }; })
+                .catch(() => { this.absentCal[p.id] = { loading: false, error: true, days: {} }; });
+        },
+        absentWeekdays() { return this.$store.ui.lang === 'en' ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] : ['Isn', 'Sel', 'Rab', 'Kha', 'Jum', 'Sab', 'Ahd']; },
+        /** The period's month, Monday first, one week per row; blanks before the 1st and after the last day. */
+        absentWeeks() {
+            const [y, m] = this.period.split('-').map(Number), count = new Date(y, m, 0).getDate(), lead = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+            const cells = [...Array(lead).fill(null), ...Array.from({ length: count }, (_, i) => this.period + '-' + String(i + 1).padStart(2, '0'))];
+            while (cells.length % 7) cells.push(null);
+            return Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
+        },
+        absentListed(p, date) { return p.days.find(d => d.date === date) || null; },
+        absentCalDay(p, date) { return (this.absentCal[p.id]?.days || {})[date] || { s: 'none', t: null }; },
+        absentLongDate(date) { return new Date(date + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', ''); },
+        /** A quiet day in words: present, late, missing clock-out, half day, the leave type, the holiday, day off, not counted yet. */
+        absentQuietState(p, date) {
+            const c = this.absentCalDay(p, date);
+            return { ontime: this.t('present', 'hadir'), late: this.t('present, late', 'hadir, lewat'), miss: this.t('present, no clock-out', 'hadir, tiada clock-out'), half: this.t('present, half day', 'hadir, separuh hari'),
+                leave: c.t || this.t('leave', 'cuti'), holiday: c.t || this.t('public holiday', 'cuti umum'), off: this.t('day off', 'hari rehat'), future: this.t('not counted yet', 'belum dikira') }[c.s] || '';
+        },
+        absentQuietText(p, date) { const st = this.absentQuietState(p, date); return this.absentLongDate(date) + (st ? ', ' + st : ''); },
+        absentQuietWord(p, date) { const c = this.absentCalDay(p, date); return ['ontime', 'late', 'miss', 'half'].includes(c.s) ? '•' : (c.s === 'leave' || c.s === 'holiday' ? (c.t || '') : ''); },
+        absentQuietSym(p, date) { const c = this.absentCalDay(p, date); return ['ontime', 'late', 'miss', 'half'].includes(c.s) ? '•' : ({ leave: this.t('L', 'C'), holiday: this.t('PH', 'CU') }[c.s] || ''); },
+        /** The short word in a day without clock in: its leave request, or the Paid remark. */
+        absentCellWord(p, d) {
+            const l = this.absentDayLeave(p, d), x = this.absentDecision(p, d);
+            if (l) return { waiting: this.t('waiting', 'menunggu'), rejected: this.t('rejected', 'ditolak'), cancelled: this.t('cancelled', 'dibatal') }[l.status] || l.status;
+            return x && x.decision === 'paid' ? (x.remark || '') : '';
+        },
+        /** The screen-reader name and the words under the calendar, e.g. "Selasa 8 Disember, belum diputuskan". */
+        absentDayName(p, d) {
+            const x = this.absentDecision(p, d);
+            return this.absentLongDate(d.date) + ', ' + (x ? this.absentDecisionLabel(p, d) : this.t('not decided', 'belum diputuskan')) + (this.absentDayLeave(p, d) ? ', ' + this.absentLeaveLabel(p, d) : '');
+        },
+        absentPicked(p) { return this.absentPick[p.id] ? this.absentListed(p, this.absentPick[p.id]) : null; },
+        absentCountOf(p, kind) { return p.days.filter(d => this.absentDecision(p, d)?.decision === kind).length; },
+        absentRemarks(p) {
+            const n = {};
+            p.days.forEach(d => { const x = this.absentDecision(p, d); if (x && x.decision === 'paid' && x.remark) n[x.remark] = (n[x.remark] || 0) + 1; });
+            return Object.entries(n);
+        },
         /** A day's small second line: the Paid remark and the leave request, only when there is one. */
         absentDayNote(p, d) {
             const x = this.absentDecision(p, d);
@@ -195,6 +246,41 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
 .pw-absent-change { margin-left: auto; background: none; padding: 2px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink); text-decoration: underline; cursor: pointer; opacity: 0; }
 .pw-absent-day:hover .pw-absent-change, .pw-absent-change:focus-visible { opacity: 1; }
 @media (hover: none) { .pw-absent-change { opacity: 1; } }
+.pw-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pw-cal-wrap { display: flex; gap: 14px 24px; flex-wrap: wrap; align-items: flex-start; }
+.pw-cal { flex: 0 1 500px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pw-cal-row { display: grid; grid-template-columns: repeat(7, minmax(40px, 1fr)); gap: 3px; }
+.pw-cal-wd { font-size: 11px; color: var(--muted); text-align: center; }
+.pw-cal-slot { min-width: 0; }
+.pw-cal-day { position: relative; display: flex; flex-direction: column; justify-content: space-between; width: 100%; height: 40px; padding: 3px 5px; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--muted); font-size: 11px; text-align: left; min-width: 0; }
+.pw-cal-day[data-quiet][data-s="off"] { background: var(--canvas); }
+.pw-cal-day[data-quiet][data-s="future"] { opacity: .5; }
+.pw-cal-day[data-quiet][data-s="holiday"], .pw-cal-day[data-quiet][data-s="leave"] { color: var(--ink); }
+label.pw-cal-day { border-color: var(--ink); background: #fff; color: var(--ink); cursor: pointer; }
+label.pw-cal-day[data-on] { box-shadow: inset 0 0 0 2px var(--ink); background: var(--canvas); }
+label.pw-cal-day:focus-within, button.pw-cal-day:focus-visible { outline: 2px solid var(--red); outline-offset: 1px; }
+.pw-cal-box { position: absolute; top: 4px; right: 4px; width: 13px; height: 13px; margin: 0; accent-color: var(--red); }
+button.pw-cal-day[data-closed] { border-color: var(--hairline); cursor: pointer; }
+button.pw-cal-day[data-tone="unpaid"] { background: #fdecec; color: var(--red); }
+button.pw-cal-day[data-tone="paid"] { background: #e8f4ed; color: #1f7a4d; }
+button.pw-cal-day[data-picked] { box-shadow: inset 0 0 0 2px var(--ink); }
+.pw-cal-mark { position: absolute; top: 3px; right: 6px; font-weight: 700; font-size: 12px; }
+.pw-cal-num { font-weight: 600; font-size: 12px; line-height: 1; }
+.pw-cal-word { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10px; line-height: 1.2; }
+.pw-cal-sym { display: none; }
+.pw-cal-day[data-dim] { opacity: .4; }
+.pw-cal-side { flex: 1 1 220px; min-width: 200px; display: flex; flex-direction: column; gap: 8px; }
+.pw-cal-detail { font-size: 12.5px; color: var(--ink); background: var(--canvas); border-radius: 8px; padding: 8px 10px; line-height: 1.45; }
+.pw-cal-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+.pw-cal-legend > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.pw-cal-key { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 14px; border-radius: 3px; border: 1px solid transparent; font-style: normal; font-size: 9px; font-weight: 700; color: var(--ink); }
+.pw-cal-key[data-k="open"] { border-color: var(--ink); background: #fff; }
+.pw-cal-key[data-k="paid"] { background: #e8f4ed; color: #1f7a4d; border-color: var(--hairline); }
+.pw-cal-key[data-k="unpaid"] { background: #fdecec; color: var(--red); border-color: var(--hairline); }
+.pw-cal-key[data-k="off"] { background: var(--canvas); }
+.pw-cal-day[data-quiet][tabindex] { cursor: pointer; }
+.pw-cal-day[data-quiet][data-picked], .pw-cal-day[data-quiet]:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); outline: none; }
+@media (max-width: 640px) { section[aria-labelledby="pw-absent-title"] { padding: 14px 10px !important; } .pw-absent-days { padding: 0 6px 10px !important; } .pw-cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; } .pw-cal { flex-basis: 100%; } .pw-cal-word { display: none; } .pw-cal-sym { display: block; font-size: 10px; line-height: 1; text-align: center; font-weight: 600; } .pw-cal-side { min-width: 0; flex-basis: 100%; } .pw-cal-day { padding: 3px; } }
 @media (max-width: 640px) { .pw-absent-tools { flex: 1 1 100%; } .pw-absent-search { flex: 1 1 100%; width: auto; } .pw-absent-filter { flex: 1 1 auto; } .pw-absent-all { flex: 1 1 auto; justify-content: center; }
     .pw-absent-row { flex-wrap: wrap; } .pw-absent-who { flex-basis: calc(100% - 30px); } .pw-absent-state { flex-basis: 100%; padding-left: 22px; } }
 @media (max-width: 640px) { .pw-absent-grid { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); } .pw-absent-days { padding-left: 10px !important; padding-right: 10px !important; } .pw-absent-day { padding: 6px 8px; } }</style>

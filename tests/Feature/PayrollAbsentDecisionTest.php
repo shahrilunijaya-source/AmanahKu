@@ -149,7 +149,7 @@ class PayrollAbsentDecisionTest extends TestCase
         $this->assertSame(4, AuditLog::where('action', 'Decided days without clock in')->count());
         // The remark stays in the decisions table only (line managers can read Audit Logs).
         $paidLine = AuditLog::where('action', 'Decided days without clock in')->orderBy('id')->skip(1)->first()->target;
-        $this->assertSame('Paid · 1 days for 1 staff · 2026-12 · with remark', $paidLine);
+        $this->assertSame('Paid · 1 day for 1 staff · 2026-12 · with remark', $paidLine);
     }
 
     public function test_paid_needs_a_remark_of_at_most_200_characters(): void
@@ -504,7 +504,7 @@ class PayrollAbsentDecisionTest extends TestCase
         // Clearing a day that has no decision is not a change either.
         $this->decide('clear', ['2026-12-17'])->assertOk();
 
-        $this->assertSame(['Paid · 2 days for 1 staff · 2026-12 · with remark', 'Paid · 1 days for 1 staff · 2026-12 · with remark'],
+        $this->assertSame(['Paid · 2 days for 1 staff · 2026-12 · with remark', 'Paid · 1 day for 1 staff · 2026-12 · with remark'],
             AuditLog::where('action', 'Decided days without clock in')->orderBy('id')->pluck('target')->all());
     }
 }

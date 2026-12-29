@@ -9,6 +9,7 @@ use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\PayrollItem;
+use App\Models\PublicHoliday;
 use App\Models\SalaryStructure;
 use App\Models\Tenant;
 use App\Models\User;
@@ -161,6 +162,43 @@ class PayrollAbsentLeaveTest extends TestCase
         $this->assertStringNotContainsString('secret.pdf', json_encode($json));
         $this->assertStringContainsString('tab=approvals', $json['approvals_url']);
         $this->assertStringContainsString('AC-Worker', $json['approvals_url']);
+    }
+
+    public function test_the_month_comes_day_by_day_for_the_calendar_from_the_attendance_rows(): void
+    {
+        AttendanceRecord::where('employee_id', $this->worker->id)->whereDate('date', '2026-12-02')->update(['status' => 'late']);
+        AttendanceRecord::where('employee_id', $this->worker->id)->whereDate('date', '2026-12-04')->update(['clock_out' => null]);
+        $this->leave('Annual', '2026-12-17', '2026-12-17', 'approved');
+        $this->leave('Medical', '2026-12-08', '2026-12-08', 'rejected');
+        PublicHoliday::create(['tenant_id' => $this->tenant->id, 'name' => 'Hari Raya', 'date' => '2026-12-10']);
+
+        $days = collect($this->asRole('hr')->getJson(route('payroll.absent-days.leave', ['employee' => $this->worker->id, 'period' => '2026-12']))
+            ->assertOk()->json('calendar'))->keyBy('date');
+
+        $this->assertCount(31, $days);
+        $this->assertSame(['s' => 'ontime', 't' => null], array_diff_key($days['2026-12-01'], ['date' => 1]));
+        $this->assertSame('late', $days['2026-12-02']['s']);
+        $this->assertSame('absent', $days['2026-12-03']['s']);
+        $this->assertSame('miss', $days['2026-12-04']['s']);
+        $this->assertSame('off', $days['2026-12-05']['s']);
+        // Rejected leave does not cover a day: it stays a day without clock in, the one to decide.
+        $this->assertSame('absent', $days['2026-12-08']['s']);
+        $this->assertSame(['holiday', 'Hari Raya'], [$days['2026-12-10']['s'], $days['2026-12-10']['t']]);
+        $this->assertSame(['leave', 'Annual'], [$days['2026-12-17']['s'], $days['2026-12-17']['t']]);
+    }
+
+    public function test_days_not_counted_yet_are_future_and_days_before_joining_are_blank(): void
+    {
+        $this->worker->update(['joined_at' => '2026-12-15']);
+        $days = collect($this->asRole('hr')->getJson(route('payroll.absent-days.leave', ['employee' => $this->worker->id, 'period' => '2026-12']))->json('calendar'))->keyBy('date');
+        $this->assertSame('none', $days['2026-12-14']['s']);
+        $this->assertSame('ontime', $days['2026-12-15']['s']);
+
+        // Today is 4 Jan 2027: the month is counted up to 3 Jan.
+        $jan = collect($this->asRole('hr')->getJson(route('payroll.absent-days.leave', ['employee' => $this->worker->id, 'period' => '2027-01']))->json('calendar'))->keyBy('date');
+        $this->assertSame('off', $jan['2027-01-02']['s']);
+        $this->assertSame('future', $jan['2027-01-05']['s']);
+        $this->assertSame('off', $jan['2027-01-09']['s']);
     }
 
     public function test_popup_is_empty_when_there_is_no_request(): void

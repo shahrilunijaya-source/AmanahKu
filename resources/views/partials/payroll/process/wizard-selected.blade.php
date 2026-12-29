@@ -29,6 +29,8 @@
              x-text="t($store.absentGate?.left + ' days still to decide', 'Tinggal ' + $store.absentGate?.left + ' hari belum diputuskan')"></div>
     </div>
 
+    <div x-show="reviewNotesLost" x-cloak role="status" style="margin-bottom:12px;font-size:12.5px;color:var(--ink);background:var(--canvas);border-radius:8px;padding:8px 12px;"
+         x-text="t('Notes typed before are not kept in the browser: type them again if you need them.', 'Catatan yang ditaip sebelum ini tidak disimpan dalam pelayar: taip semula jika perlu.')"></div>
     @include('partials.payroll.process.wizard-condition')
 
     {{-- Readiness (spec F2): what still blocks a run. The server gate still decides. --}}
@@ -118,7 +120,7 @@
                     <span class="pw-absent-progress" aria-hidden="true"><span :style="{ width: (reviewProgress().total ? reviewProgress().decided / reviewProgress().total * 100 : 0) + '%' }"></span></span>
                     <span style="font-weight:600;color:var(--ink);" x-text="t(reviewProgress().decided + ' of ' + reviewProgress().total + ' decided', reviewProgress().decided + ' daripada ' + reviewProgress().total + ' diputuskan')"></span>
                     <span role="status" :style="{ color: bar.error ? 'var(--error)' : 'var(--muted)' }"
-                          x-text="'· ' + (bar.error ? t('Not saved: ', 'Tidak disimpan: ') + bar.error : t('Saved automatically', 'Disimpan automatik'))"></span>
+                          x-text="'· ' + (bar.error ? t('Not saved: ', 'Tidak disimpan: ') + bar.error : (bar.saving ? t('Saving...', 'Menyimpan...') : t('Saved automatically', 'Disimpan automatik')))"></span>
                 </div>
             </div>
             <div x-show="! absent.loading && ! absent.error && absent.people.length" class="pw-absent-tools">
