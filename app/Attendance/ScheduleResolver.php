@@ -21,6 +21,9 @@ use Carbon\CarbonInterface;
  */
 class ScheduleResolver
 {
+    /** @var array<int, WorkWeek> */
+    private array $workWeeks = [];
+
     public function resolve(Employee $employee, CarbonInterface $date): SiteSpec
     {
         $arrangement = $employee->work_arrangement ?: 'office';
@@ -44,7 +47,9 @@ class ScheduleResolver
      */
     private function applySpecialDay(Employee $employee, CarbonInterface $date, SiteSpec $site): SiteSpec
     {
-        $rule = WorkWeek::for($employee->tenant)->specialRule($date);
+        // One WorkWeek per tenant for this resolver's life: it memoises the tenant's rules, so
+        // a ledger of 700 people reads work_day_rules once instead of once per person.
+        $rule = ($this->workWeeks[$employee->tenant_id] ??= WorkWeek::for($employee->tenant))->specialRule($date);
 
         if ($rule === null) {
             return $site;

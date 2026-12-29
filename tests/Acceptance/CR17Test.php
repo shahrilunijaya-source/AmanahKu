@@ -4,6 +4,7 @@ namespace Tests\Acceptance;
 
 use App\Models\AttendanceRecord;
 use App\Models\AuditLog;
+use App\Models\Branch;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
@@ -80,8 +81,13 @@ class CR17Test extends TestCase
         $page = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk();
         $html = $page->getContent();
 
+        // Changed 2026-12-29 (dashboard-lateness round 2): the band shows lateness only;
+        // overdue tasks moved to the exceptions page, which the band links to.
         $page->assertSee('data-band="management"', false)
             ->assertSee('data-panel="lateness"', false)
+            ->assertDontSee('data-panel="overdue"', false)
+            ->assertSee(route('management.exceptions'), false);
+        $exceptions = $this->actingInTenantAs($this->director)->get('/app/management/exceptions')->assertOk()
             ->assertSee('data-panel="overdue"', false);
 
         // The band sits above the widget grid.
@@ -90,12 +96,12 @@ class CR17Test extends TestCase
         // Company-wide: both branches of the org appear in both panels.
         foreach ([$this->emysha, $this->adri] as $person) {
             $page->assertSee('data-late-row="'.$person->id.'"', false);
-            $page->assertSee('data-overdue-owner="'.$person->id.'"', false);
+            $exceptions->assertSee('data-overdue-owner="'.$person->id.'"', false);
         }
-        $page->assertSee('data-card="'.$emyshaCard->id.'"', false)
-            ->assertSee('data-card="'.$adriCard->id.'"', false)
-            ->assertSee('Late 4h14m')
-            ->assertSee('Late 0h40m');
+        $exceptions->assertSee('data-card="'.$emyshaCard->id.'"', false)
+            ->assertSee('data-card="'.$adriCard->id.'"', false);
+        $page->assertSee('4 h 14 min')
+            ->assertSee('40 min');
 
         // The panels do not move any existing card: baseline order still holds below them.
         $this->assertMatchesRegularExpression('/data-widget="summary".*data-widget="clock".*data-widget="tasks"/s', $html);
@@ -105,6 +111,11 @@ class CR17Test extends TestCase
 
     public function test_acceptance_2_yati_sees_the_same_panels_scoped_to_her_reporting_line(): void
     {
+        // Changed 2026-12-29 (dashboard-lateness round 2): lateness follows the attendance
+        // report's data scope (Yati: branch), overdue keeps her reporting line.
+        $north = Branch::create(['tenant_id' => $this->tenant()->id, 'name' => 'North', 'work_start' => '09:00:00', 'work_end' => '18:00:00']);
+        $this->yati->update(['branch_id' => $north->id]);
+        $this->emysha->update(['branch_id' => $north->id]);
         $this->lateRecord($this->emysha, '13:14:00');
         $this->lateRecord($this->adri, '09:40:00');
         $emyshaCard = $this->overdueCard($this->emysha, 'Prototype P2 SMK', 7);
@@ -159,7 +170,8 @@ class CR17Test extends TestCase
     {
         $card = $this->overdueCard($this->emysha, 'Prototype P2 SMK', 7, ['priority' => 'high']);
 
-        $page = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk();
+        // Changed 2026-12-29: overdue tasks are read on the exceptions page, no longer on the band.
+        $page = $this->actingInTenantAs($this->director)->get('/app/management/exceptions')->assertOk();
         $html = $page->getContent();
         $owner = strpos($html, 'data-overdue-owner="'.$this->emysha->id.'"');
         $this->assertNotFalse($owner);
@@ -197,33 +209,39 @@ class CR17Test extends TestCase
         $this->actingInTenantAs($this->director)->postJson("/app/management/overdue/{$card->id}/nudge")->assertStatus(422);
     }
 
-    // ── 5. Late 4h14m vs approved flexi shift ────────────────────────
+    // ── 5. Late 4h14m; a confirmed shift follows the report ───────────
+    // Changed 2026-12-29 (SPEC dashboard-lateness item 5): the panel used to read a
+    // confirmed shift as "On time" whatever the punch said. It now follows the attendance
+    // report, which reads the stored late status ClockService wrote at the punch.
 
     public function test_acceptance_5_a_13_14_clock_in_is_late_4h14m_on_a_9am_shift_and_on_time_on_an_approved_13_00_flexi_shift(): void
     {
         $this->lateRecord($this->emysha, '13:14:00');
-        $this->lateRecord($this->adri, '13:14:00');
+        $adri = $this->lateRecord($this->adri, '13:14:00');
         Shift::create([
             'tenant_id' => $this->tenant()->id, 'employee_id' => $this->adri->id,
             'date' => self::TODAY, 'start_time' => '13:00:00', 'end_time' => '22:00:00',
             'location' => 'HQ', 'status' => 'confirmed',
         ]);
+        // The punch against the confirmed 13:00 shift was stored on time, as the report shows it.
+        $adri->update(['status' => 'on_time', 'flags' => []]);
 
         $html = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()->getContent();
 
-        $this->assertStringContainsString('Late 4h14m', $this->row($html, $this->emysha));
-        $this->assertStringContainsString('On time', $this->row($html, $this->adri));
-        $this->assertStringNotContainsString('Late', $this->row($html, $this->adri));
+        $this->assertStringContainsString('4 h 14 min', $this->row($html, $this->emysha));
+        $this->assertStringNotContainsString('data-late-row="'.$this->adri->id.'"', $html);
 
-        // A shift that is only scheduled, not confirmed, is not an approved flexi.
-        Shift::where('employee_id', $this->adri->id)->update(['status' => 'scheduled']);
+        // A confirmed shift alone does not hide a punch stored as late: the report lists it, so does the panel.
+        $adri->update(['status' => 'late', 'flags' => ['late']]);
         $html = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()->getContent();
-        $this->assertStringContainsString('Late 4h14m', $this->row($html, $this->adri));
+        $this->assertStringContainsString('4 h 14 min', $this->row($html, $this->adri));
     }
 
-    // ── 6. Leave, WFH, client site: not late ─────────────────────────
+    // ── 6. Leave: not late; WFH and client site: late when late ───────
+    // Changed 2026-12-29 (SPEC dashboard-lateness item 1): WFH and client-site staff
+    // used to be left off; they now count when late, exactly as the report lists them.
 
-    public function test_acceptance_6_staff_on_approved_leave_wfh_or_client_site_are_not_in_the_late_list(): void
+    public function test_acceptance_6_staff_on_approved_leave_are_not_in_the_late_list_but_late_wfh_and_client_site_staff_are(): void
     {
         $onLeave = $this->person('Leila', 'employee', ['reports_to_id' => $this->kussairi->id]);
         $wfh = $this->person('Wan', 'employee', ['reports_to_id' => $this->kussairi->id]);
@@ -247,13 +265,14 @@ class CR17Test extends TestCase
 
         $html = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()->getContent();
 
-        foreach ([$onLeave, $wfh, $client] as $person) {
-            $this->assertStringNotContainsString('data-late-row="'.$person->id.'"', $html, "{$person->name} listed as late");
+        $this->assertStringNotContainsString('data-late-row="'.$onLeave->id.'"', $html, 'Leila on leave listed');
+        foreach ([$wfh, $client] as $person) {
+            $this->assertStringContainsString('Late', $this->row($html, $person));
         }
-        // Someone who has simply not clocked in is listed, as not clocked in, without a minutes figure.
-        $this->assertStringContainsString('data-late-row="'.$notIn->id.'"', $html);
-        $this->assertStringContainsString('Not clocked in', $this->row($html, $notIn));
-        $this->assertStringContainsString('Late 0h30m', $this->row($html, $this->emysha));
+        // Someone who has simply not clocked in is listed, in its own compact group, without a minutes figure.
+        $this->assertStringNotContainsString('data-late-row="'.$notIn->id.'"', $html);
+        $this->assertGreaterThan(strpos($html, 'data-not-in'), strpos($html, 'data-not-in-row="'.$notIn->id.'"'));
+        $this->assertStringContainsString('30 min', $this->row($html, $this->emysha));
     }
 
     // ── 7. Helper is not the owner ───────────────────────────────────
@@ -263,7 +282,7 @@ class CR17Test extends TestCase
         $card = $this->overdueCard($this->adri, 'Client onboarding deck', 3);
         $card->participants()->attach($this->emysha->id, ['role' => 'helper']);
 
-        $html = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()->getContent();
+        $html = $this->actingInTenantAs($this->director)->get('/app/management/exceptions')->assertOk()->getContent();
 
         $this->assertStringContainsString('data-overdue-owner="'.$this->adri->id.'"', $html);
         $this->assertStringNotContainsString('data-overdue-owner="'.$this->emysha->id.'"', $html);
@@ -347,10 +366,13 @@ class CR17Test extends TestCase
         $this->assertDatabaseHas('attendance_incidents', ['tenant_id' => $this->tenant()->id, 'note' => 'Clock server down.']);
         $this->assertTrue(AuditLog::where('tenant_id', $this->tenant()->id)->where('action', 'like', '%ncident%')->exists(), 'incident window not audited');
 
+        // Changed 2026-12-29 (dashboard-lateness round 2): the punch inside the window is
+        // counted as the attendance report counts it, and the row says Unverified and why.
         $html = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()->getContent();
         $this->assertStringContainsString('Unverified', $this->row($html, $this->emysha));
-        $this->assertStringNotContainsString('Late 0h20m', $this->row($html, $this->emysha));
-        $this->assertStringContainsString('Late 2h05m', $this->row($html, $this->adri));
+        $this->assertStringContainsString('Clock server down.', $this->row($html, $this->emysha));
+        $this->assertStringContainsString('20 min', $this->row($html, $this->emysha));
+        $this->assertStringContainsString('2 h 05 min', $this->row($html, $this->adri));
         $this->assertStringNotContainsString('Unverified', $this->row($html, $this->adri));
     }
 
@@ -417,12 +439,24 @@ class CR17Test extends TestCase
     private function lateRecord(Employee $employee, string $clockIn): AttendanceRecord
     {
         $late = $clockIn > '09:10:00';
+        // The report counts late minutes from the branch start time (LedgerBuilder::lateMinutes).
+        if ($employee->branch_id === null) {
+            $employee->update(['branch_id' => $this->branch()->id]);
+        }
 
         return AttendanceRecord::create([
             'tenant_id' => $this->tenant()->id, 'employee_id' => $employee->id, 'date' => self::TODAY,
             'clock_in' => $clockIn, 'expected_start' => '09:00:00', 'expected_end' => '18:00:00',
             'status' => $late ? 'late' : 'on_time', 'type' => 'standard', 'flags' => $late ? ['late'] : [],
         ]);
+    }
+
+    private function branch(): Branch
+    {
+        return Branch::firstOrCreate(
+            ['tenant_id' => $this->tenant()->id, 'name' => 'HQ'],
+            ['work_start' => '09:00:00', 'work_end' => '18:00:00'],
+        );
     }
 
     /** A card whose locked due date passed $daysAgo days ago. */
@@ -441,6 +475,6 @@ class CR17Test extends TestCase
         $this->assertNotFalse($start, "{$employee->name} has no lateness row");
         $end = strpos($html, 'data-late-row=', $start + 10);
 
-        return substr($html, $start, $end === false ? 600 : $end - $start);
+        return substr($html, $start, $end === false ? 1200 : $end - $start);
     }
 }
