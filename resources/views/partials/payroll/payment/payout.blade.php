@@ -90,7 +90,7 @@
                             <label for="late-{{ $r->id }}" x-text="$store.ui.lang==='en' ? 'Reason for paying after the seventh day (EA s.19)' : 'Sebab bayar selepas hari ketujuh (AK s.19)'">Reason for paying after the seventh day (EA s.19)</label>
                             <input id="late-{{ $r->id }}" name="pay_date_override_reason" maxlength="240" value="{{ old('pay_date_override_reason') }}" />
                         </div>
-                        <label class="uj-payout-check" data-tip-wrap :data-tip="{{ $tip('Staff see their payslips and get a notification as soon as you finalize. Leave it off to publish later.', 'Staf nampak payslip dan dapat notifikasi sebaik sahaja anda finalize. Biarkan kosong untuk terbit kemudian.') }}">
+                        <label class="uj-payout-check" data-tip-wrap :data-tip="{{ $tip('Staff see their payslips and are notified in the app and by email as soon as you finalize. Leave it off to publish later.', 'Staf nampak payslip dan dimaklumkan melalui aplikasi dan e-mel sebaik sahaja anda finalize. Biarkan kosong untuk terbit kemudian.') }}">
                             <input type="checkbox" name="publish_now" value="1">
                             <span x-text="$store.ui.lang==='en' ? 'Publish to staff now' : 'Terbit kepada staf sekarang'">Publish to staff now</span>
                         </label>
