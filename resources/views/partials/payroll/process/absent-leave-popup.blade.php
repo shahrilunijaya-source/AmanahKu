@@ -1,19 +1,77 @@
-{{-- Absent list, leave cross-check (spec SPEC-20261229-absent-leave-popup). Runs as a nested Alpine scope on the
+{{-- Absent list, leave cross-check (spec SPEC-20261229-absent-leave-popup) and the Unpaid / Paid decision per day
+     (SPEC-20261229-absent-remark): a tick only chooses days, the bar saves the decision at once. Runs as a nested Alpine scope on the
      absent section of wizard-selected, so it reads the wizard's absent, absentOn, period and t(). Read only: the
      filter and popup never change which days are listed or cuttable (AbsentDays decides that). --}}
 <script>
-function absentLeave(leaveUrl) {
+function absentLeave(leaveUrl, decideUrl) {
     return {
         absentFilter: 'all',
+        bar: { remark: '', paidOpen: false, saving: false, error: '' },
+        init() {
+            if (! Alpine.store('absentGate')) Alpine.store('absentGate', { left: 0 });
+            this.$watch(() => this.absentLeft(), n => { Alpine.store('absentGate').left = n; });
+            this.$watch(() => this.absentChosen().length > 0, on => { this.guideFold(on); this.placeBar(); });
+            window.addEventListener('resize', () => this.placeBar());
+        },
+        barRect: { left: 0, width: 0 },
+        /** The fixed bar spans the absent section's width. */
+        placeBar() { const r = this.$root.getBoundingClientRect(); this.barRect = { left: Math.max(8, r.left), width: Math.min(r.width, window.innerWidth - 16) }; },
+        guideWas: null,
+        /** While days are chosen the setup guide folds to its pill, so the bar sits at the bottom of the window (as !183 does). */
+        guideFold(fold) {
+            const dock = document.querySelector('[data-guide-dock]');
+            const g = dock && window.Alpine ? Alpine.$data(dock) : null;
+            if (g && 'collapsed' in g) {
+                if (fold && this.guideWas === null) { this.guideWas = g.collapsed; g.collapsed = true; }
+                if (! fold && this.guideWas !== null) { g.collapsed = this.guideWas; this.guideWas = null; }
+            }
+            this.$nextTick(() => g?.reserve?.());
+        },
+        /** HR's saved decision on a day (unpaid / paid + remark), or null while undecided. */
+        absentDecision(p, d) { return (p && p.decisions || {})[d.date] || null; },
+        /** Days still without a decision, for people in the run, only when absent days are pulled. */
+        absentLeft() { return this.absentWanted() && ! this.absent.loading ? this.absentPeople().reduce((n, p) => n + p.days.filter(d => ! this.absentDecision(p, d)).length, 0) : 0; },
+        absentByDecision(people, kind) { return people.reduce((n, p) => n + p.days.filter(d => (this.absentDecision(p, d)?.decision || 'none') === kind).length, 0); },
+        /** "days to cut" is now the Unpaid decisions, not the ticks (shadows the wizard's own). */
+        absentCount(p) { return p.days.filter(d => this.absentDecision(p, d)?.decision === 'unpaid' && ! d.pending).length; },
+        absentChosen() { return this.absentPeople().flatMap(p => p.days.filter(d => this.absentOn[this.absentKey(p, d)]).map(d => ({ p, d }))); },
+        absentChosenHasPending() { return this.absentChosen().some(c => c.d.pending); },
+        absentJumpFirst() {
+            this.absentFilter = 'undecided';
+            this.$nextTick(() => { const el = this.$el.querySelector('[data-undecided]'); el?.scrollIntoView({ block: 'center' }); el?.querySelector('input')?.focus(); });
+        },
+        absentDecide(decision) {
+            const chosen = this.absentChosen();
+            if (! chosen.length || this.bar.saving) return;
+            if (decision === 'paid' && ! this.bar.remark.trim()) { this.bar.error = this.t('Paid needs a remark.', 'Bergaji perlu catatan.'); return; }
+            this.bar.saving = true; this.bar.error = '';
+            fetch(decideUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content },
+                body: JSON.stringify({ period: this.period, decision, remark: decision === 'paid' ? this.bar.remark.trim() : null, days: chosen.map(c => ({ employee_id: c.p.id, date: c.d.date })) }) })
+                .then(r => r.json().then(j => r.ok ? j : Promise.reject(j)))
+                .then(j => {
+                    this.absent.people.forEach(p => { if (chosen.some(c => c.p.id === p.id)) p.decisions = j.decisions[p.id] || {}; });
+                    chosen.forEach(c => { this.absentOn[this.absentKey(c.p, c.d)] = false; });
+                    this.bar = { remark: '', paidOpen: false, saving: false, error: '' };
+                })
+                .catch(j => { this.bar.saving = false; this.bar.error = (j && j.message) || this.t('Could not save. Try again.', 'Tidak dapat disimpan. Cuba lagi.'); });
+        },
+        absentDecisionLabel(p, d) {
+            const x = this.absentDecision(p, d);
+            if (! x) return this.t('Not decided', 'Belum diputuskan');
+            return x.decision === 'unpaid' ? this.t('Unpaid', 'Tanpa gaji') : this.t('Paid', 'Bergaji') + ': ' + (x.remark || '');
+        },
+        absentDecisionTone(p, d) { const x = this.absentDecision(p, d); return ! x ? null : (x.decision === 'unpaid' ? 'red' : 'success'); },
+        absentDecisionIcon(p, d) { const x = this.absentDecision(p, d); return ! x ? '○' : (x.decision === 'unpaid' ? '✕' : '✓'); },
         popup: { open: false, person: null, loading: false, error: false, month: [], year: [], approvalsUrl: '', showYear: false, opener: null },
         /** none = no request; decided = rejected or cancelled; waiting = still waiting for a decision. */
         absentDayLeave(p, d) { return (p.leave || {})[d.date] || null; },
         absentDayGroup(p, d) { const l = this.absentDayLeave(p, d); return ! l ? 'none' : (l.status === 'waiting' ? 'waiting' : 'decided'); },
-        absentShownDays(p) { return this.absentFilter === 'all' ? p.days : p.days.filter(d => this.absentDayGroup(p, d) === this.absentFilter); },
+        absentShownDays(p) { return this.absentFilter === 'all' ? p.days : p.days.filter(d => this.absentMatches(p, d, this.absentFilter)); },
+        absentMatches(p, d, f) { return f === 'undecided' ? ! this.absentDecision(p, d) : this.absentDayGroup(p, d) === f; },
         absentShown() { return this.absentPeople().filter(p => this.absentShownDays(p).length); },
-        absentFilterCount(f) { return this.absentPeople().reduce((n, p) => n + (f === 'all' ? p.days.length : p.days.filter(d => this.absentDayGroup(p, d) === f).length), 0); },
+        absentFilterCount(f) { return this.absentPeople().reduce((n, p) => n + (f === 'all' ? p.days.length : p.days.filter(d => this.absentMatches(p, d, f)).length), 0); },
         /** Select all acts only on the days the filter shows: these three shadow the wizard's own for this section. */
-        absentShownTickable(p) { return this.absentShownDays(p).filter(d => ! d.pending); },
+        absentShownTickable(p) { return this.absentShownDays(p); },
         absentEveryone() { return this.absentShown().filter(p => ! p.no_clock); },
         absentTickAll(people, value) { people.forEach(p => this.absentShownTickable(p).forEach(d => { this.absentOn[this.absentKey(p, d)] = value; })); },
         absentAllOn(people) { const keys = people.flatMap(p => this.absentShownTickable(p).map(d => this.absentKey(p, d))); return keys.length > 0 && keys.every(k => this.absentOn[k]); },
@@ -80,16 +138,17 @@ function absentLeave(leaveUrl) {
                     <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;" x-text="t('Days without clock in, ', 'Hari tanpa clock in, ') + periodLabel()"></div>
                     <div style="display:flex;flex-wrap:wrap;gap:6px;">
                         <template x-for="d in (popupPerson()?.days || [])" :key="'pd' + d.date">
-                            <label class="pw-fbtn" style="width:auto;height:auto;min-height:32px;margin:0;padding:4px 10px;display:inline-flex;align-items:center;gap:6px;"
-                                   :style="d.pending ? { cursor: 'not-allowed', background: 'var(--canvas)', color: 'var(--muted)' } : { cursor: 'pointer' }">
-                                <input type="checkbox" x-model="absentOn[absentKey(popupPerson(), d)]" :disabled="d.pending" style="accent-color:var(--red);">
+                            <label class="pw-fbtn" style="width:auto;height:auto;min-height:32px;margin:0;padding:4px 10px;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;cursor:pointer;">
+                                <input type="checkbox" x-model="absentOn[absentKey(popupPerson(), d)]" style="accent-color:var(--red);">
                                 <span x-text="absentDay(d.date)"></span>
+                                <span class="uj-stamp" :data-tone="absentDecisionTone(popupPerson(), d)" style="font-size:10.5px;" x-text="absentDecisionIcon(popupPerson(), d) + ' ' + absentDecisionLabel(popupPerson(), d)"></span>
                                 <span class="uj-stamp" :data-tone="absentLeaveTone(popupPerson(), d)" style="font-size:10.5px;" x-text="absentLeaveLabel(popupPerson(), d)"></span>
                             </label>
                         </template>
                     </div>
                 </div>
             </div>
+            <div style="padding:0 22px;">@include('partials.payroll.process.absent-decision-bar', ['inPopup' => true])</div>
             <div style="padding:12px 22px;border-top:1px solid var(--hairline);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <a x-show="popup.approvalsUrl" :href="popup.approvalsUrl" target="_blank" rel="noopener" style="font-size:13px;font-weight:500;color:var(--ink);text-decoration:underline;"
                    x-text="t('Open in Leave › Approvals ↗', 'Buka di Cuti › Kelulusan ↗')"></a>

@@ -13,6 +13,7 @@ use App\Models\IndividualTransaction;
 use App\Models\LeaveRequest;
 use App\Models\OffboardingCase;
 use App\Models\OvertimeRequest;
+use App\Models\PayrollAbsentDecision;
 use App\Models\PayrollCp38Month;
 use App\Models\PayrollItem;
 use App\Models\PayrollOpeningFigure;
@@ -1085,6 +1086,19 @@ class PayrollController extends Controller
         if (array_diff(array_map('intval', array_keys($absentPosted)), $inThisRun) !== []) {
             return back()->withErrors(['absent_days' => 'Days without clock in were sent for someone who is not in this run. Nothing was created.'])->withInput();
         }
+        if ($pulls['absent'] ?? false) {
+            // Every listed day of everyone in this run needs HR's decision; the run cuts the Unpaid ones only.
+            $absentCap = $leaver === null ? null : $this->lastWorkingDayFor($leaver, $data['period'])?->toDateString();
+            $absentListed = app(AbsentDays::class)->candidates($employees, $data['period'], null, null, $absentCap);
+            $absentDecided = PayrollAbsentDecision::forMonth($inThisRun, $data['period']);
+            $undecided = collect($absentListed)->sum(fn (array $c, int $id) => collect($c['days'])->reject(fn (array $d) => isset($absentDecided[$id][$d['date']]))->count());
+            if ($undecided > 0) {
+                return back()->withErrors(['absent_days' => $undecided.' '.($undecided === 1 ? 'day' : 'days').' without clock in still '.($undecided === 1 ? 'has' : 'have').' no decision (Unpaid or Paid). Nothing was created.'])->withInput();
+            }
+            // Every Unpaid decision goes in; buildMonthlyPayslips() cuts only the days AbsentDays still allows and tells HR about the rest.
+            $absentPosted = collect($absentDecided)->map(fn (array $days) => array_keys(array_filter($days, fn (array $d) => $d['decision'] === 'unpaid')))
+                ->filter()->all();
+        }
         if ($problems !== []) {
             return back()->withErrors(['readiness' => 'Not ready to run payroll. '.implode(' · ', $problems)])->withInput();
         }
@@ -1840,11 +1854,15 @@ class PayrollController extends Controller
             $pulledOvertimeHours = round($overtimeRequests->sum(fn (OvertimeRequest $o) => (float) $o->hours), 2);
             // Confirmed days without clock in stay, unless one stopped being a candidate (e.g. leave approved since).
             $absentDates = $payslip->absent_dates ?? [];
-            if ($absentDates !== []) {
+            // HR's current Unpaid / Paid decisions, both ways: a day since marked Paid drops, one since marked Unpaid is cut.
+            $absentWanted = AbsentDays::decidedDates($payslip->employee_id, $payslip->payrollRun, $absentDates, AbsentDays::mayAddCut($payslip, $payslip->payrollRun));
+            if ($absentDates !== [] || $absentWanted !== []) {
                 $period = $payslip->payrollRun->period;
                 $candidate = app(AbsentDays::class)->candidates(collect([$payslip->employee]), $period, $payslip->payroll_run_id, null,
                     $payslip->payrollRun->isFinal() ? $this->lastWorkingDayFor($payslip->employee, $period)?->toDateString() : null)[$payslip->employee_id] ?? null;
-                [$absentDates, $absentDropped] = AbsentDays::confirm($candidate, $absentDates);
+                $held = $absentDates;
+                [$absentDates, $absentDropped] = AbsentDays::confirm($candidate, $absentWanted);
+                $absentDropped = collect($held)->diff($absentDates)->sort()->values()->all();
             }
             $pullableUnpaid = fn () => $this->pullableUnpaidLeaveFor($payslip->employee, $payslip->payrollRun->period, $this->usedUnpaidLeaveIds($payslip->id));
             $unpaidLeaveRequests = match (true) {
@@ -2083,7 +2101,7 @@ class PayrollController extends Controller
         abort_unless($run->isEditable(), 422, 'This payroll run is finalized and locked.');
 
         // No pay figures in the audit line: line managers can read Audit Logs.
-        $done = $byHand = [];
+        $done = $byHand = $addedBy = $removedBy = [];
         foreach (app(AbsentDays::class)->staleForRun($run, $this->absentCapFor($run)) as $item) {
             $payslip = $run->payslips()->with(['payrollRun', 'employee'])->findOrFail($item['payslip_id']);
             // Only these four values reach updatePayslip: the query string is cleared too, so nothing else posted
@@ -2096,8 +2114,17 @@ class PayrollController extends Controller
                 'unpaid_days' => $payslip->unpaid_days_overridden ? $payslip->unpaid_days : '',
             ]);
             $request->attributes->set('absent_recheck', true);
+            $before = $payslip->absent_dates ?? [];
             $this->updatePayslip($request, $payslip);
+            $after = $payslip->fresh()->absent_dates ?? [];
             $done[] = $item['name'].': '.implode(', ', array_keys($item['dates']));
+            // What the recalculation did: a day since marked Unpaid is added, a day no longer absent or marked Paid is removed.
+            if ($added = array_values(array_diff($after, $before))) {
+                $addedBy[] = $item['name'].': '.implode(', ', $added);
+            }
+            if ($removed = array_values(array_diff($before, $after))) {
+                $removedBy[] = $item['name'].': '.implode(', ', $removed);
+            }
             foreach ($item['unpaid_by_hand'] as [$hintEn, $hintMs]) {
                 $byHand[] = $item['name'].': '.$hintEn.' / '.$hintMs;
             }
@@ -2107,8 +2134,10 @@ class PayrollController extends Controller
         }
 
         return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
-            ->with('ok', $done === [] ? 'Nothing to recalculate.' : 'Recalculated, these days are no longer cut: '.implode('; ', $done).'.'
-                .($byHand === [] ? ' Finalize when ready.' : ' '.implode(' ', $byHand)));
+            ->with('ok', $done === [] ? 'Nothing to recalculate. / Tiada apa untuk dikira semula.' : 'Recalculated. / Dikira semula.'
+                .($addedBy === [] ? '' : ' Days now cut: '.implode('; ', $addedBy).'. / Hari kini dipotong: '.implode('; ', $addedBy).'.')
+                .($removedBy === [] ? '' : ' Days no longer cut: '.implode('; ', $removedBy).'. / Hari tidak lagi dipotong: '.implode('; ', $removedBy).'.')
+                .($byHand === [] ? ' Finalize when ready. / Muktamadkan apabila sedia.' : ' '.implode(' ', $byHand)));
     }
 
     /** A final run's last working day (also from the offboarding case), the same cap createRun and updatePayslip use. */

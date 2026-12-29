@@ -6,6 +6,7 @@ use App\Attendance\LedgerBuilder;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
+use App\Models\PayrollAbsentDecision;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Models\PublicHoliday;
@@ -115,6 +116,25 @@ final class AbsentDays
     }
 
     /**
+     * The days a payslip should cut by HR's current decisions (PayrollAbsentDecision): its confirmed
+     * days minus those since marked Paid, plus those since marked Unpaid when its run pulls absent
+     * days. A day without a decision row keeps its old behaviour, so older payslips recalculate
+     * unchanged. confirm() still decides which of these AbsentDays allows. $mayAdd is false for a locked
+     * payslip or an approved run: there a later decision may only lower the cut, never raise it.
+     *
+     * @param  list<string>  $dates
+     * @return list<string>
+     */
+    public static function decidedDates(int $employeeId, PayrollRun $run, array $dates, bool $mayAdd = true): array
+    {
+        $decided = PayrollAbsentDecision::forMonth([$employeeId], $run->period)[$employeeId] ?? [];
+        $keep = array_filter($dates, fn (string $d) => ($decided[$d]['decision'] ?? null) !== 'paid');
+        $added = $mayAdd && ($run->pull_options['absent'] ?? false) ? array_keys(array_filter($decided, fn (array $d) => $d['decision'] === 'unpaid')) : [];
+
+        return collect($keep)->merge($added)->unique()->sort()->values()->all();
+    }
+
+    /**
      * Confirmed days on this run's payslips that are no longer days without clock in (leave
      * approved since, a clock in recorded later, ...), with the reason per date in EN and BM.
      * A handful of queries per run, never one per person.
@@ -124,7 +144,9 @@ final class AbsentDays
      */
     public function staleForRun(PayrollRun $run, ?string $lastWorkingDay = null): array
     {
-        $slips = $run->payslips()->whereNotNull('absent_dates')->with('employee')->get()->filter(fn (Payslip $p) => $p->employee !== null && $p->absent_dates !== []);
+        $pullsAbsent = (bool) ($run->pull_options['absent'] ?? false);
+        $slips = $run->payslips()->when(! $pullsAbsent, fn ($q) => $q->whereNotNull('absent_dates'))->with('employee')->get()
+            ->filter(fn (Payslip $p) => $p->employee !== null && ($pullsAbsent || $p->absent_dates !== []));
         if ($slips->isEmpty()) {
             return [];
         }
@@ -132,7 +154,10 @@ final class AbsentDays
 
         $dropped = [];
         foreach ($slips as $slip) {
-            [, $gone] = self::confirm($candidates[$slip->employee_id] ?? null, $slip->absent_dates ?? []);
+            $held = $slip->absent_dates ?? [];
+            [$cut, $gone] = self::confirm($candidates[$slip->employee_id] ?? null, self::decidedDates($slip->employee_id, $run, $held, self::mayAddCut($slip, $run)));
+            // A day since marked Paid drops; a day since marked Unpaid (and still cuttable) is added on recalculation.
+            $gone = collect($gone)->intersect($held)->merge(array_diff($held, $cut))->merge(array_diff($cut, $held))->unique()->sort()->values()->all();
             if ($gone !== []) {
                 $dropped[$slip->id] = [$slip, $gone];
             }
@@ -160,7 +185,10 @@ final class AbsentDays
                     && $date >= $l->date_from->toDateString() && $date <= $l->date_to->toDateString());
                 // Unpaid leave HR must type in by hand: this run does not pull it, and no unpaid-days override is set yet.
                 $unpaidByHand = $covering?->status === 'approved' && $covering->leaveType?->is_unpaid && ! $run->pulls('unpaid') && ! $slip->unpaid_days_overridden;
+                $decision = PayrollAbsentDecision::forMonth([$slip->employee_id], $run->period)[$slip->employee_id][$date] ?? null;
                 $reasons[$date] = match (true) {
+                    ! in_array($date, $slip->absent_dates ?? [], true) => ['Marked Unpaid since for '.$en.': recalculate to cut it', 'Ditanda Tanpa gaji selepas itu untuk '.$ms.': kira semula untuk memotong'],
+                    ($decision['decision'] ?? null) === 'paid' => ['Marked Paid for '.$en.': '.$decision['remark'], 'Ditanda Bergaji untuk '.$ms.': '.$decision['remark']],
                     $unpaidByHand => [
                         'Unpaid leave approved for '.$en.'. This run does not pull unpaid leave: enter the unpaid days on the payslip after recalculating.',
                         'Cuti tanpa gaji diluluskan untuk '.$ms.'. Run ini tidak menarik cuti tanpa gaji: isi Hari Tanpa Gaji pada slip selepas kira semula.',
@@ -178,6 +206,12 @@ final class AbsentDays
         }
 
         return $out;
+    }
+
+    /** A later Unpaid decision may raise the cut only on an unlocked payslip of a draft run; elsewhere it can only drop days. */
+    public static function mayAddCut(Payslip $slip, PayrollRun $run): bool
+    {
+        return $slip->locked_at === null && $run->status === 'draft';
     }
 
     /** The last day of $period that can be counted (yesterday at the latest), or null if none can. */

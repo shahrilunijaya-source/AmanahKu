@@ -134,6 +134,9 @@ class PayrollPullPreviewTest extends TestCase
         $this->assertSame('Site visit', $sources['claims'][0]['items'][0]['label']);
         $this->assertSame(['2026-12-12'], array_column($sources['overtime'][0]['items'], 'date'));
         $this->assertSame(['2026-12-03', '2026-12-17'], $absentDays);
+        // Every listed day needs HR's decision before a run (SPEC-20261229-absent-remark): both Unpaid here.
+        $this->actingHr()->postJson(route('payroll.absent-days.decide'), ['period' => '2026-12', 'decision' => 'unpaid',
+            'days' => array_map(fn (string $d) => ['employee_id' => $this->worker->id, 'date' => $d], $absentDays)])->assertOk();
 
         $this->actingHr()->post(route('payroll.runs.create'), [
             'period' => '2026-12', 'kind' => 'monthly', 'payment_date' => '2026-12-31',

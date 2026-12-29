@@ -2,14 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Models\PayrollAbsentDecision;
+use App\Models\Payslip;
 use App\Services\Payroll\AbsentDays;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /**
@@ -36,6 +40,7 @@ class PayrollAbsentController extends Controller
         $candidates = $absentDays->candidates($employees, $data['period']);
         $byId = $employees->keyBy('id');
         $requests = $this->monthRequests(array_keys($candidates), $data['period'], ['submitted', 'verified', 'rejected', 'cancelled'])->groupBy('employee_id');
+        $decisions = PayrollAbsentDecision::forMonth(array_keys($candidates), $data['period']);
         $people = collect($candidates)->map(fn (array $c, int $id) => [
             'id' => $id,
             'name' => $byId[$id]->name,
@@ -43,6 +48,8 @@ class PayrollAbsentController extends Controller
             'department' => $byId[$id]->department?->name,
             ...$c,
             // Leave status per listed day (waiting, rejected, cancelled), dates without a request left out; days itself is untouched.
+            // HR's saved Unpaid / Paid decision per listed day; a decision on a day no longer listed has no effect.
+            'decisions' => (object) array_intersect_key($decisions[$id] ?? [], array_flip(array_column($c['days'], 'date'))),
             'leave' => (object) array_filter(array_combine(array_column($c['days'], 'date'), array_map(fn (array $d) => self::dayStatus($requests[$id] ?? collect(), $d['date']), $c['days']))),
         ])->sortBy('name')->values();
 
@@ -53,6 +60,69 @@ class PayrollAbsentController extends Controller
         $until = $monthOver ? null : ($last ?? CarbonImmutable::parse($data['period'].'-01')->subDay())->toDateString();
 
         return response()->json(['people' => $people, 'until' => $until]);
+    }
+
+    /**
+     * Save HR's decision on the chosen days at once: Unpaid, Paid with a remark, or clear.
+     * Only days AbsentDays lists now; a day under leave waiting for a decision cannot be Unpaid.
+     * Not attendance and not leave: nothing else changes. One audit line per action.
+     */
+    public function decide(Request $request, AbsentDays $absentDays): JsonResponse
+    {
+        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $data = $request->validate([
+            'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'decision' => ['required', Rule::in([...PayrollAbsentDecision::DECISIONS, 'clear'])],
+            'remark' => ['nullable', 'required_if:decision,paid', 'string', 'max:200'],
+            'days' => ['required', 'array', 'max:3000'],
+            'days.*.employee_id' => ['required', 'integer'],
+            'days.*.date' => ['required', 'date_format:Y-m-d'],
+        ]);
+
+        // Tenant-scoped: someone from another company is simply not found.
+        $ids = collect($data['days'])->pluck('employee_id')->map(fn ($id) => (int) $id)->unique()->values();
+        $employees = Employee::query()->whereIn('id', $ids)->get();
+        abort_if($employees->count() !== $ids->count(), 404);
+        $candidates = $absentDays->candidates($employees, $data['period']);
+
+        $days = collect($data['days'])->map(fn (array $d) => ['employee_id' => (int) $d['employee_id'], 'date' => (string) $d['date']])->unique(fn (array $d) => $d['employee_id'].'|'.$d['date']);
+        // A day already held on a payslip of a run not yet finalized can still change (recalculation then follows it).
+        $heldOnDraft = Payslip::query()->whereIn('employee_id', $ids)->whereNotNull('absent_dates')
+            ->whereHas('payrollRun', fn ($q) => $q->where('status', '!=', 'finalized'))->get(['employee_id', 'absent_dates'])
+            ->flatMap(fn (Payslip $p) => array_map(fn (string $d) => $p->employee_id.'|'.$d, $p->absent_dates ?? []))->flip();
+        foreach ($days as $d) {
+            $listed = collect($candidates[$d['employee_id']]['days'] ?? [])->firstWhere('date', $d['date'])
+                ?? (isset($heldOnDraft[$d['employee_id'].'|'.$d['date']]) ? ['date' => $d['date'], 'pending' => false] : null);
+            if ($listed === null) {
+                return response()->json(['message' => 'A chosen day is no longer a day without clock in. Reload the list.'], 422);
+            }
+            if ($data['decision'] === 'unpaid' && $listed['pending']) {
+                return response()->json(['message' => 'A day under leave waiting for a decision cannot be Unpaid. Decide the leave first, or mark it Paid.'], 422);
+            }
+        }
+
+        DB::transaction(function () use ($days, $data, $request) {
+            foreach ($days as $d) {
+                $match = ['employee_id' => $d['employee_id'], 'date' => $d['date']];
+                if ($data['decision'] === 'clear') {
+                    PayrollAbsentDecision::query()->where('employee_id', $d['employee_id'])->whereDate('date', $d['date'])->delete();
+
+                    continue;
+                }
+                $row = PayrollAbsentDecision::query()->where('employee_id', $d['employee_id'])->whereDate('date', $d['date'])->first() ?? new PayrollAbsentDecision($match);
+                $row->fill([
+                    'decision' => $data['decision'],
+                    'remark' => $data['decision'] === 'paid' ? trim((string) $data['remark']) : null,
+                    'decided_by_id' => $request->user()?->id,
+                ])->save();
+            }
+        });
+
+        $label = ['unpaid' => 'Unpaid', 'paid' => 'Paid', 'clear' => 'Cleared'][$data['decision']];
+        AuditLog::record('Decided days without clock in', $label.' · '.$days->count().' days for '.$days->pluck('employee_id')->unique()->count().' staff · '.$data['period']
+            .($data['decision'] === 'paid' ? ' · with remark' : ''));
+
+        return response()->json(['decisions' => (object) collect(PayrollAbsentDecision::forMonth($ids->all(), $data['period']))->map(fn (array $d) => (object) $d)->all()]);
     }
 
     /**

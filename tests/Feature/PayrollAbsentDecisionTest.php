@@ -1,0 +1,312 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Models\AttendanceRecord;
+use App\Models\AuditLog;
+use App\Models\Employee;
+use App\Models\LeaveRequest;
+use App\Models\LeaveType;
+use App\Models\PayrollAbsentDecision;
+use App\Models\PayrollItem;
+use App\Models\PayrollRun;
+use App\Models\Payslip;
+use App\Models\SalaryStructure;
+use App\Models\Tenant;
+use App\Models\User;
+use App\Services\Payroll\AbsentDays;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Testing\TestResponse;
+use Tests\TestCase;
+
+/**
+ * Every day without clock in gets HR's decision, Unpaid or Paid with a remark, saved at once
+ * (SPEC-20261229-absent-remark). The run cuts the Unpaid days AbsentDays still allows, never Paid ones.
+ */
+class PayrollAbsentDecisionTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Tenant $tenant;
+
+    private User $hr;
+
+    private Employee $worker;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo(CarbonImmutable::parse('2027-01-04 10:00'));
+        $this->tenant = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC',
+            'employer_tin' => '1234567890', 'epf_employer_no' => '12345678', 'socso_employer_code' => 'A123']);
+        PayrollItem::seedFor($this->tenant);
+        $this->hr = User::create(['name' => 'Boss', 'email' => 'boss@example.com', 'password' => Hash::make('password')]);
+        $this->hr->tenants()->attach($this->tenant->id, ['role' => 'hr']);
+        $this->worker = $this->employee('Worker');
+        // Absent on 3, 8, 9, 10 and 17 Dec; clocked in on every other weekday.
+        for ($d = CarbonImmutable::parse('2026-12-01'); $d->toDateString() <= '2026-12-31'; $d = $d->addDay()) {
+            if ($d->isWeekday() && ! in_array($d->toDateString(), ['2026-12-03', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-17'], true)) {
+                AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'date' => $d->toDateString(),
+                    'clock_in' => '09:00:00', 'clock_out' => '18:00:00', 'worked_minutes' => 540, 'status' => 'on_time']);
+            }
+        }
+    }
+
+    private function employee(string $name, ?Tenant $tenant = null): Employee
+    {
+        $tid = ($tenant ?? $this->tenant)->id;
+        $emp = Employee::create(['tenant_id' => $tid, 'name' => $name, 'staff_id' => 'AC-'.$name, 'status' => 'active', 'workload' => 'green',
+            'nric' => '880101-14-5500', 'date_of_birth' => '1988-01-01', 'joined_at' => '2020-01-01', 'salary' => 3100, 'marital_status' => 'single']);
+        SalaryStructure::forceCreate(['tenant_id' => $tid, 'employee_id' => $emp->id, 'basic_salary' => 3100, 'nationality' => 'citizen',
+            'bank_name' => 'Maybank', 'bank_code' => 'MBBEMYKL', 'bank_account_no' => '1', 'epf_no' => '1', 'socso_no' => '1', 'tax_no' => 'SG'.$emp->id]);
+
+        return $emp;
+    }
+
+    /** @param  array<string, mixed>  $extra */
+    private function leave(string $type, string $from, string $to, string $status, string $created = '2026-12-01 09:00', array $extra = []): LeaveRequest
+    {
+        $leaveType = LeaveType::firstOrCreate(['tenant_id' => $this->tenant->id, 'name' => $type], ['entitlement' => 14]);
+
+        return LeaveRequest::forceCreate(array_merge(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'leave_type_id' => $leaveType->id,
+            'date_from' => $from, 'date_to' => $to, 'days' => 1, 'status' => $status, 'created_at' => $created, 'updated_at' => $created], $extra));
+    }
+
+    private function asRole(string $role): self
+    {
+        $user = $role === 'hr' ? $this->hr : User::create(['name' => ucfirst($role), 'email' => $role.'@example.com', 'password' => Hash::make('password')]);
+        if ($role !== 'hr') {
+            $user->tenants()->attach($this->tenant->id, ['role' => $role]);
+        }
+        $this->actingAs($user)->withSession(['current_tenant' => $this->tenant->id]);
+
+        return $this;
+    }
+
+    /** @param  list<string>  $dates */
+    private function decide(string $decision, array $dates, ?string $remark = null, ?Employee $employee = null): TestResponse
+    {
+        return $this->asRole('hr')->postJson(route('payroll.absent-days.decide'), ['period' => '2026-12', 'decision' => $decision, 'remark' => $remark,
+            'days' => array_map(fn (string $d) => ['employee_id' => ($employee ?? $this->worker)->id, 'date' => $d], $dates)]);
+    }
+
+    private function createRun(): TestResponse
+    {
+        return $this->asRole('hr')->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'monthly', 'payment_date' => '2026-12-31', 'pull_absent' => '1']);
+    }
+
+    private function slip(): Payslip
+    {
+        return Payslip::where('employee_id', $this->worker->id)->latest('id')->firstOrFail();
+    }
+
+    /** @return list<string> */
+    private function allDays(): array
+    {
+        return ['2026-12-03', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-17'];
+    }
+
+    public function test_unpaid_and_paid_are_saved_at_once_shown_on_the_list_and_cleared(): void
+    {
+        $this->decide('unpaid', ['2026-12-03', '2026-12-08'])->assertOk()->assertJsonPath('decisions.'.$this->worker->id.'.2026-12-03.decision', 'unpaid');
+        $this->decide('paid', ['2026-12-09'], 'Terlupa clock in')->assertOk();
+
+        $person = collect($this->asRole('hr')->getJson(route('payroll.absent-days', ['period' => '2026-12', 'kind' => 'monthly']))->json('people'))->firstWhere('id', $this->worker->id);
+        $this->assertSame(['decision' => 'paid', 'remark' => 'Terlupa clock in'], $person['decisions']['2026-12-09']);
+        $this->assertSame('unpaid', $person['decisions']['2026-12-08']['decision']);
+        $this->assertArrayNotHasKey('2026-12-10', $person['decisions']);
+
+        // Change a decided day, then clear one.
+        $this->decide('paid', ['2026-12-08'], 'Kerja luar pejabat')->assertOk();
+        $this->decide('clear', ['2026-12-03'])->assertOk();
+        $this->assertSame(['2026-12-08' => 'paid', '2026-12-09' => 'paid'], PayrollAbsentDecision::orderBy('date')->get()->mapWithKeys(fn ($d) => [$d->date->toDateString() => $d->decision])->all());
+        $this->assertSame(4, AuditLog::where('action', 'Decided days without clock in')->count());
+        // The remark stays in the decisions table only (line managers can read Audit Logs).
+        $paidLine = AuditLog::where('action', 'Decided days without clock in')->orderBy('id')->skip(1)->first()->target;
+        $this->assertSame('Paid · 1 days for 1 staff · 2026-12 · with remark', $paidLine);
+    }
+
+    public function test_paid_needs_a_remark_of_at_most_200_characters(): void
+    {
+        $this->decide('paid', ['2026-12-03'])->assertUnprocessable()->assertJsonValidationErrors('remark');
+        $this->decide('paid', ['2026-12-03'], str_repeat('a', 201))->assertUnprocessable()->assertJsonValidationErrors('remark');
+        $this->decide('paid', ['2026-12-03'], str_repeat('a', 200))->assertOk();
+    }
+
+    public function test_a_day_with_leave_waiting_cannot_be_unpaid_but_can_be_paid(): void
+    {
+        $this->leave('Annual', '2026-12-10', '2026-12-10', 'submitted');
+
+        $this->decide('unpaid', ['2026-12-03', '2026-12-10'])->assertUnprocessable();
+        $this->assertSame(0, PayrollAbsentDecision::count());
+        $this->decide('paid', ['2026-12-10'], 'Cuti belum diluluskan')->assertOk();
+    }
+
+    public function test_only_listed_days_can_be_decided(): void
+    {
+        $this->decide('unpaid', ['2026-12-04'])->assertUnprocessable();
+        $this->assertSame(0, PayrollAbsentDecision::count());
+    }
+
+    public function test_another_company_is_404_and_manager_and_staff_are_403(): void
+    {
+        $other = Tenant::create(['slug' => 'other', 'name' => 'Other', 'initials' => 'OT']);
+        $this->decide('unpaid', ['2026-12-03'], null, $this->employee('Stranger', $other))->assertNotFound();
+        foreach (['manager', 'employee'] as $role) {
+            $this->asRole($role)->postJson(route('payroll.absent-days.decide'), ['period' => '2026-12', 'decision' => 'unpaid',
+                'days' => [['employee_id' => $this->worker->id, 'date' => '2026-12-03']]])->assertForbidden();
+        }
+        $this->assertSame(0, PayrollAbsentDecision::count());
+    }
+
+    public function test_attendance_and_leave_do_not_change(): void
+    {
+        $this->leave('Annual', '2026-12-08', '2026-12-08', 'rejected');
+        [$records, $leave] = [AttendanceRecord::count(), LeaveRequest::query()->get(['id', 'status', 'updated_at'])->toArray()];
+
+        $this->decide('paid', ['2026-12-08', '2026-12-03'], 'Terlupa clock in')->assertOk();
+
+        $this->assertSame($records, AttendanceRecord::count());
+        $this->assertSame($leave, LeaveRequest::query()->get(['id', 'status', 'updated_at'])->toArray());
+    }
+
+    public function test_the_run_is_refused_until_every_listed_day_is_decided_and_creates_nothing(): void
+    {
+        $this->decide('unpaid', ['2026-12-03', '2026-12-08', '2026-12-09', '2026-12-10'])->assertOk();
+
+        $this->createRun()->assertSessionHasErrors(['absent_days' => '1 day without clock in still has no decision (Unpaid or Paid). Nothing was created.']);
+        $this->assertSame(0, PayrollRun::count());
+
+        $this->decide('paid', ['2026-12-17'], 'Masalah sistem')->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $this->assertSame(1, PayrollRun::count());
+    }
+
+    public function test_without_pulling_absent_days_or_for_people_left_out_no_decision_is_needed(): void
+    {
+        $this->asRole('hr')->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'monthly', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        PayrollRun::query()->delete();
+
+        $second = $this->employee('Second');
+        $this->asRole('hr')->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'monthly', 'payment_date' => '2026-12-31', 'pull_absent' => '1',
+            'include_employee_ids' => [$second->id]])->assertSessionHasErrors('absent_days');
+        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $second->id, 'date' => '2026-12-01', 'clock_in' => '09:00:00', 'status' => 'on_time']);
+        // Second is listed too now (every other day): decide them all; the worker, left out, stays undecided.
+        $days = collect(app(AbsentDays::class)->candidates(collect([$second]), '2026-12')[$second->id]['days'])->pluck('date')->all();
+        $this->decide('paid', $days, 'Kerja luar pejabat', $second)->assertOk();
+        $this->asRole('hr')->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'monthly', 'payment_date' => '2026-12-31', 'pull_absent' => '1',
+            'include_employee_ids' => [$second->id]])->assertSessionHasNoErrors();
+    }
+
+    public function test_paid_days_are_never_cut_and_all_unpaid_gives_todays_figures(): void
+    {
+        $this->decide('unpaid', ['2026-12-03', '2026-12-17'])->assertOk();
+        $this->decide('paid', ['2026-12-08', '2026-12-09', '2026-12-10'], 'Terlupa clock in')->assertOk();
+
+        $this->createRun()->assertSessionHasNoErrors();
+
+        $slip = $this->slip();
+        $this->assertSame(['2026-12-03', '2026-12-17'], $slip->absent_dates);
+        // Same as the worked example with two ticked days: 3,100 / 31 x 2 = 200.00.
+        $this->assertEqualsWithDelta(2.0, (float) $slip->unpaid_days, 0.001);
+        $this->assertEqualsWithDelta(200.00, (float) $slip->unpaid_deduction, 0.001);
+    }
+
+    public function test_recalculating_a_draft_follows_the_decisions_both_ways_after_the_warning(): void
+    {
+        $this->decide('unpaid', ['2026-12-03', '2026-12-17'])->assertOk();
+        $this->decide('paid', ['2026-12-08', '2026-12-09', '2026-12-10'], 'Terlupa clock in')->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+
+        $this->decide('unpaid', ['2026-12-08'])->assertOk();
+        $this->decide('paid', ['2026-12-17'], 'Masalah sistem')->assertOk();
+        // The payslip keeps its days until HR recalculates; finalize warns and refuses meanwhile.
+        $this->assertSame(['2026-12-03', '2026-12-17'], $this->slip()->absent_dates);
+        $stale = app(AbsentDays::class)->staleForRun($run);
+        $this->assertSame(['2026-12-08', '2026-12-17'], array_keys(array_values($stale)[0]['dates']));
+        $this->assertStringContainsString('Masalah sistem', array_values($stale)[0]['dates']['2026-12-17'][0]);
+        $this->asRole('hr')->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-12-31'])->assertSessionHasErrors('absent_stale');
+
+        $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))->assertRedirect()
+            ->assertSessionHas('ok', fn (string $m) => str_contains($m, 'Days now cut: Worker: 2026-12-08. / Hari kini dipotong: Worker: 2026-12-08.')
+                && str_contains($m, 'Days no longer cut: Worker: 2026-12-17. / Hari tidak lagi dipotong: Worker: 2026-12-17.'));
+
+        $this->assertSame(['2026-12-03', '2026-12-08'], $this->slip()->absent_dates);
+        $this->assertEqualsWithDelta(200.00, (float) $this->slip()->unpaid_deduction, 0.001);
+        $this->assertSame([], app(AbsentDays::class)->staleForRun($run->fresh()));
+    }
+
+    public function test_a_finalized_run_never_changes(): void
+    {
+        $this->decide('unpaid', $this->allDays())->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        $this->asRole('hr')->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        $before = $this->slip()->only(['absent_dates', 'unpaid_days', 'unpaid_deduction', 'net_pay']);
+
+        // A day on a finalized payslip is no longer listed and cannot be decided again.
+        $this->decide('paid', ['2026-12-03'], 'Terlupa clock in')->assertUnprocessable();
+
+        $this->assertSame('finalized', $run->fresh()->status);
+        $this->assertSame($before, $this->slip()->fresh()->only(['absent_dates', 'unpaid_days', 'unpaid_deduction', 'net_pay']));
+        $this->assertSame(5, PayrollAbsentDecision::count());
+    }
+
+    public function test_deleting_a_draft_keeps_the_decisions(): void
+    {
+        $this->decide('unpaid', $this->allDays())->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $this->asRole('hr')->post(route('payroll.runs.delete', PayrollRun::firstOrFail()))->assertRedirect();
+
+        $this->assertSame(0, PayrollRun::count());
+        $this->assertSame(5, PayrollAbsentDecision::where('decision', 'unpaid')->count());
+        $this->createRun()->assertSessionHasNoErrors();
+        $this->assertSame($this->allDays(), $this->slip()->absent_dates);
+    }
+
+    public function test_a_locked_payslip_only_ever_loses_days_on_recheck(): void
+    {
+        $this->decide('unpaid', ['2026-12-03'])->assertOk();
+        $this->decide('paid', ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-17'], 'Terlupa clock in')->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        $this->asRole('hr')->post(route('payroll.payslips.lock', $this->slip()))->assertRedirect();
+
+        $this->decide('unpaid', ['2026-12-17'])->assertOk();
+        $this->assertSame([], app(AbsentDays::class)->staleForRun($run));
+        $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))->assertRedirect();
+        $this->assertSame(['2026-12-03'], $this->slip()->absent_dates);
+    }
+
+    public function test_a_recheck_that_only_adds_days_does_not_say_no_longer_cut(): void
+    {
+        $this->decide('unpaid', ['2026-12-03'])->assertOk();
+        $this->decide('paid', ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-17'], 'Terlupa clock in')->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        $this->decide('unpaid', ['2026-12-17'])->assertOk();
+
+        $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))
+            ->assertSessionHas('ok', fn (string $m) => str_contains($m, 'Days now cut: Worker: 2026-12-17. / Hari kini dipotong: Worker: 2026-12-17.')
+                && ! str_contains($m, 'no longer cut') && ! str_contains($m, 'tidak lagi dipotong'));
+        $this->assertSame(['2026-12-03', '2026-12-17'], $this->slip()->absent_dates);
+    }
+
+    public function test_a_recheck_that_only_removes_days_says_so_in_both_languages(): void
+    {
+        $this->decide('unpaid', ['2026-12-03', '2026-12-17'])->assertOk();
+        $this->decide('paid', ['2026-12-08', '2026-12-09', '2026-12-10'], 'Terlupa clock in')->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        $this->decide('paid', ['2026-12-17'], 'Masalah sistem')->assertOk();
+
+        $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))
+            ->assertSessionHas('ok', fn (string $m) => str_contains($m, 'Days no longer cut: Worker: 2026-12-17. / Hari tidak lagi dipotong: Worker: 2026-12-17.')
+                && ! str_contains($m, 'now cut') && ! str_contains($m, 'kini dipotong'));
+    }
+}
