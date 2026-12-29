@@ -47,6 +47,14 @@ class LeaveYearReport extends Command
             return self::FAILURE;
         }
 
+        // A typo must not read as "nothing to recount": (int) 'abc' is year 0.
+        $calendarYear = $this->option('calendar-year');
+        if ($calendarYear !== null && preg_match('/^\d{4}$/', (string) $calendarYear) !== 1) {
+            $this->error('--calendar-year must be a four-digit year, e.g. 2027.');
+
+            return self::FAILURE;
+        }
+
         DB::beginTransaction();
         try {
             foreach ($tenants as $tenant) {
@@ -58,8 +66,8 @@ class LeaveYearReport extends Command
                 $this->emergency($legacyYear);
                 $this->belowZero();
                 $this->setupGaps();
-                if ($this->option('calendar-year')) {
-                    $this->dayCounts((int) $this->option('calendar-year'));
+                if ($calendarYear !== null) {
+                    $this->dayCounts((int) $calendarYear);
                 }
             }
         } finally {
@@ -84,7 +92,7 @@ class LeaveYearReport extends Command
         $rows = [];
         $wrong = [];
 
-        $requests = LeaveRequest::with(['employee', 'leaveType'])
+        $requests = LeaveRequest::with(['employee', 'parts', 'partOf.parts'])
             ->where('status', 'approved')
             ->where('approved_at', '<', $before)
             ->where(fn ($q) => $q->whereDate('date_from', '<', $legacyYear.'-01-01')->orWhereDate('date_to', '>', $legacyYear.'-12-31'))
@@ -194,7 +202,9 @@ class LeaveYearReport extends Command
      * working Saturday added after it was sent). This lists the pending or approved requests
      * touching $year whose stored day count differs from what the same dates cost under
      * today's calendar, so HR can decide on each. Each stored row is compared on its own:
-     * an approval split into paid and unpaid parts lists the part that differs.
+     * an approval split into paid and unpaid parts lists the part that differs, and names
+     * the other parts so HR sees the whole application. No leave type: it can show health
+     * or family details, and HR opens the request in the app.
      */
     private function dayCounts(int $year): void
     {
@@ -215,22 +225,24 @@ class LeaveYearReport extends Command
                 continue;
             }
 
+            $whole = ($request->partOf ?? $request)->wholeRequest();
+
             $rows[] = [
                 $request->id,
                 $request->employee?->name,
-                $request->leaveType?->name,
                 $request->status,
                 $request->date_from->toDateString().($request->date_to->isSameDay($request->date_from) ? '' : ' – '.$request->date_to->toDateString())
                     .($request->isHalfDay() ? ' ('.$request->half_day_period.')' : ''),
                 $this->num((float) $request->days),
                 $this->num($now),
+                $whole->pluck('id')->reject(fn (int $id) => $id === $request->id)->implode(', '),
             ];
         }
 
         $this->line("Leave touching {$year} whose stored days differ from today's calendar (not recounted):");
         $rows === []
             ? $this->line('  none')
-            : $this->table(['Request', 'Person', 'Type', 'Status', 'Dates', 'Stored days', 'Days now'], $rows);
+            : $this->table(['Request', 'Person', 'Status', 'Dates', 'Stored days', 'Days now', 'Split with'], $rows);
     }
 
     /**
