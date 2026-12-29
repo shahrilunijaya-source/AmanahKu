@@ -274,4 +274,94 @@ class ClaimsMenuSettingsTest extends TestCase
 
         $this->actingAs($super)->get('/admin/companies/acme/features')->assertOk()->assertSee('step="0.01"', false);
     }
+
+    private function fileClaim(Employee $as, string $type, string $date, array $extra = []): TestResponse
+    {
+        return $this->as($as)->post('/app/claims', [
+            'type' => $type, 'title' => "{$type} {$date}", 'amount' => 40, 'date' => $date,
+            'receipt' => UploadedFile::fake()->create('r.pdf', 40, 'application/pdf'),
+            ...$extra,
+        ]);
+    }
+
+    private function setMedicalLastDate(Employee $hr, string $date): void
+    {
+        $this->as($hr)->post('/app/claims/settings', $this->validSettings([
+            'claims_cutoff_day' => '25', 'claims_medical_cap' => '500',
+            'claims_mileage_rate_car' => '0.60', 'claims_mileage_rate_motorcycle' => '0.30',
+            'claims_medical_last_date' => $date,
+        ]))->assertSessionHasNoErrors();
+    }
+
+    public function test_medical_receipts_up_to_the_last_date_are_taken_and_later_ones_refused(): void
+    {
+        $hr = $this->member('hr');
+        $employee = $this->member('employee');
+        // A claim already waiting with a later receipt date is not touched by the setting.
+        $waiting = $employee->claims()->create(['tenant_id' => $this->tenant->id, 'type' => 'medical', 'title' => 'Waiting', 'amount' => 30, 'date' => '2027-01-03', 'status' => 'submitted']);
+
+        $this->setMedicalLastDate($hr, '2026-12-31');
+        $this->assertSame('2026-12-31', Claim::medicalLastDate($this->tenant));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'Updated claims setting']);
+
+        $this->fileClaim($employee, 'medical', '2026-12-31')->assertSessionHasNoErrors();
+        $this->fileClaim($employee, 'medical', '2027-01-01')->assertSessionHasErrors('date');
+        $this->assertStringContainsString('01/01/2027', session('errors')->first('date'));
+        // Other claim types never change.
+        $this->fileClaim($employee, 'expense', '2027-01-01')->assertSessionHasNoErrors();
+
+        $this->assertSame(1, Claim::where('type', 'medical')->whereDate('date', '2026-12-31')->count());
+        $this->assertSame(0, Claim::where('type', 'medical')->whereDate('date', '2027-01-01')->count());
+        $this->assertSame('submitted', $waiting->fresh()->status);
+        $this->assertSame(30.0, $waiting->fresh()->amount);
+
+        $this->as($employee)->get('/app/claims')->assertOk()->assertSee('31/12/2026')->assertSee("medLast: '2026-12-31'", false);
+    }
+
+    public function test_hr_filing_on_behalf_is_held_to_the_same_last_date(): void
+    {
+        $hr = $this->member('hr');
+        $employee = $this->member('employee');
+        $this->setMedicalLastDate($hr, '2026-12-31');
+
+        $this->fileClaim($hr, 'medical', '2027-01-02', ['employee_id' => $employee->id])->assertSessionHasErrors('date');
+        $this->fileClaim($hr, 'medical', '2026-12-30', ['employee_id' => $employee->id])->assertSessionHasNoErrors();
+        $this->assertSame(1, $employee->claims()->count());
+    }
+
+    public function test_an_empty_last_date_keeps_medical_claims_as_today(): void
+    {
+        $hr = $this->member('hr');
+        $employee = $this->member('employee');
+
+        $this->assertNull(Claim::medicalLastDate($this->tenant));
+        $this->fileClaim($employee, 'medical', '2027-03-01')->assertSessionHasNoErrors();
+
+        // Set then cleared again: no end.
+        $this->setMedicalLastDate($hr, '2026-12-31');
+        $this->setMedicalLastDate($hr, '');
+        $this->assertNull(Claim::medicalLastDate($this->tenant));
+        $this->fileClaim($employee, 'medical', '2027-03-02')->assertSessionHasNoErrors();
+        $this->as($employee)->get('/app/claims')->assertOk()->assertSee('medLast: null', false);
+    }
+
+    public function test_the_last_date_belongs_to_one_company_only(): void
+    {
+        $other = Tenant::create(['slug' => 'other', 'name' => 'Other', 'initials' => 'OT']);
+        $otherHr = $this->member('hr', $other);
+        $employee = $this->member('employee');
+
+        $this->setMedicalLastDate($otherHr, '2026-12-31');
+
+        $this->assertNull(Claim::medicalLastDate($this->tenant));
+        $this->fileClaim($employee, 'medical', '2027-01-05')->assertSessionHasNoErrors();
+    }
+
+    public function test_a_bad_last_date_is_refused(): void
+    {
+        $hr = $this->member('hr');
+
+        $this->as($hr)->post('/app/claims/settings', $this->validSettings(['claims_medical_last_date' => '31/12/2026']))->assertSessionHasErrors('claims_medical_last_date');
+        $this->assertNull(Claim::medicalLastDate($this->tenant));
+    }
 }

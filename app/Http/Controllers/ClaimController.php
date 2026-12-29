@@ -72,6 +72,18 @@ class ClaimController extends Controller
             $data['amount'] = round(round($trip['distance_km'] * $trip['mileage_rate'], 2) + $trip['toll'] + $trip['parking'], 2);
         }
 
+        // After the last receipt date staff use the medical panel. Goes by the receipt date, so
+        // a receipt dated up to the last day can still be sent afterwards.
+        $medicalLast = Claim::medicalLastDate(app(CurrentTenant::class)->get());
+        if ($data['type'] === 'medical' && $medicalLast !== null && Carbon::parse($data['date'])->toDateString() > $medicalLast) {
+            $last = Carbon::parse($medicalLast);
+            throw ValidationException::withMessages([
+                'date' => app()->isLocale('ms')
+                    ? 'Tuntutan perubatan hanya untuk resit sehingga '.$last->format('d/m/Y').'. Mulai '.$last->copy()->addDay()->format('d/m/Y').', guna panel perubatan.'
+                    : 'Medical claims are only for receipts up to '.$last->format('d/m/Y').'. From '.$last->copy()->addDay()->format('d/m/Y').', use the medical panel.',
+            ]);
+        }
+
         // Medical claims share an annual reimbursement ceiling per employee, counted by
         // expense-date year across all non-rejected claims (and the take-on medical the
         // old system already paid). Reject anything that would push it past the cap.
@@ -416,7 +428,7 @@ class ClaimController extends Controller
     }
 
     /** Claims Settings keys, in the order the page shows them. */
-    private const SETTING_KEYS = ['claims.cutoff_day', 'claims.medical_cap', 'claims.mileage_rate_car', 'claims.mileage_rate_motorcycle'];
+    private const SETTING_KEYS = ['claims.cutoff_day', 'claims.medical_cap', 'claims.medical_last_date', 'claims.mileage_rate_car', 'claims.mileage_rate_motorcycle'];
 
     /**
      * The Claims Settings page: each setting with its value, limits and lock state, plus
@@ -435,8 +447,8 @@ class ClaimController extends Controller
             $settings[$key] = [
                 'value' => $features->value($tenant, $key),
                 'locked' => $features->platformLocked($key),
-                'min' => $meta['min'],
-                'max' => $meta['max'],
+                'min' => $meta['min'] ?? null,
+                'max' => $meta['max'] ?? null,
             ];
         }
 
@@ -458,17 +470,29 @@ class ClaimController extends Controller
         foreach (self::SETTING_KEYS as $key) {
             $meta = Features::meta($key);
             $field = str_replace('.', '_', $key);
-            $rules[$field] = $key === 'claims.cutoff_day'
-                ? ['required', 'integer', 'between:'.$meta['min'].','.$meta['max']]
-                : ['required', 'numeric', 'decimal:0,2', 'between:'.$meta['min'].','.$meta['max']];
+            $rules[$field] = match ($meta['type'] === 'date' ? 'date' : $key) {
+                'date' => ['nullable', 'date_format:Y-m-d'],
+                'claims.cutoff_day' => ['required', 'integer', 'between:'.$meta['min'].','.$meta['max']],
+                default => ['required', 'numeric', 'decimal:0,2', 'between:'.$meta['min'].','.$meta['max']],
+            };
         }
         $data = $request->validate($rules);
 
         $changes = [];
         foreach (self::SETTING_KEYS as $key) {
-            $new = $key === 'claims.cutoff_day' ? (int) $data[str_replace('.', '_', $key)] : round((float) $data[str_replace('.', '_', $key)], 2);
+            // A field left out of the post (an old form) keeps its value; an empty date clears it.
+            if (! array_key_exists(str_replace('.', '_', $key), $data)) {
+                continue;
+            }
+            $raw = $data[str_replace('.', '_', $key)];
+            $isDate = Features::meta($key)['type'] === 'date';
+            $new = match (true) {
+                $isDate => (string) $raw,
+                $key === 'claims.cutoff_day' => (int) $raw,
+                default => round((float) $raw, 2),
+            };
             $old = $features->value($tenant, $key);
-            if ((float) $old === (float) $new) {
+            if ($isDate ? (string) $old === $new : (float) $old === (float) $new) {
                 continue;
             }
             if ($features->platformLocked($key)) {
@@ -479,7 +503,7 @@ class ClaimController extends Controller
 
         foreach ($changes as $key => [$old, $new]) {
             $features->setTenant($tenant, $key, $new);
-            AuditLog::record('Updated claims setting', Features::label($key).': '.$old.' → '.$new);
+            AuditLog::record('Updated claims setting', Features::label($key).': '.($old ?: '-').' → '.($new ?: '-'));
         }
 
         return redirect()->route('app.screen', 'claims-settings')->with('ok', app()->isLocale('ms') ? 'Tetapan tuntutan disimpan.' : 'Claims settings saved.');

@@ -44,6 +44,14 @@ class Claim extends Model
         return array_map(fn (string $key) => round((float) $features->value($tenant, $key), 2), self::MILEAGE_RATE_SETTINGS);
     }
 
+    /** The last receipt date (Y-m-d) a medical claim may carry here, or null when there is no end. */
+    public static function medicalLastDate(?Tenant $tenant): ?string
+    {
+        $date = app(FeatureManager::class)->value($tenant, 'claims.medical_last_date');
+
+        return is_string($date) && $date !== '' ? $date : null;
+    }
+
     /** The rate this claim was really priced at, or null when it is not a trip. */
     public function rateUsed(): ?float
     {

@@ -164,7 +164,15 @@ class Features
             'help' => 'Claims submitted up to 11:59pm on this day (Malaysian time) go into that month\'s payroll. From the next day they go into the next month\'s payroll. Claims still waiting follow the new day.',
             'help_ms' => 'Tuntutan yang dihantar sehingga 11:59 malam hari ini (waktu Malaysia) masuk gaji bulan itu. Mulai hari berikutnya ia masuk gaji bulan depan. Tuntutan yang masih menunggu ikut hari baharu.',
         ],
-        // Read by Claim::mileageRates(). Each new mileage claim stores the rate it was priced at.
+        // Read by Claim::medicalLastDate(). Empty = no end date (medical claims as before).
+        'claims.medical_last_date' => [
+            'label' => 'Last receipt date for medical claims',
+            'label_ms' => 'Tarikh akhir resit perubatan',
+            'type' => 'date', 'scope' => 'tenant', 'default' => null,
+            'help' => 'From the next day staff use the medical panel, and medical claims are not accepted here.',
+            'help_ms' => 'Mulai hari berikutnya staf guna panel perubatan, dan tuntutan perubatan tidak diterima di sini.',
+        ],
+        // Read by Claim::currentMileageRates(). Each new mileage claim stores the rate it was priced at.
         'claims.mileage_rate_car' => [
             'label' => 'Mileage rate, car (RM per km)',
             'label_ms' => 'Kadar mileage, kereta (RM setiap km)',

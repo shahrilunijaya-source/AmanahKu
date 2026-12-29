@@ -76,6 +76,15 @@
                    value="{{ $rm($old('claims.medical_cap')) }}" @readonly($cs['claims.medical_cap']['locked'])>
             @error($field('claims.medical_cap'))<span class="ucs-err">{{ $message }}</span>@enderror
             <p class="ucs-help" x-text="$store.ui.lang==='en' ? 'The most one person can be paid back for medical claims in a calendar year.' : 'Jumlah paling tinggi seorang boleh dibayar balik untuk tuntutan perubatan dalam satu tahun kalendar.'">The most one person can be paid back for medical claims in a calendar year.</p>
+
+            <label for="ucs-medical-last" class="ucs-label" style="margin-top:14px;">
+                <span x-text="$store.ui.lang==='en' ? 'Last receipt date for medical claims' : 'Tarikh akhir resit perubatan'">Last receipt date for medical claims</span>
+                @if ($cs['claims.medical_last_date']['locked'])<span class="ucs-lock" x-text="$store.ui.lang==='en' ? 'Locked' : 'Dikunci'">Locked</span>@endif
+            </label>
+            <input id="ucs-medical-last" name="{{ $field('claims.medical_last_date') }}" type="date" class="uj-field ucs-input" style="width:180px;"
+                   value="{{ $old('claims.medical_last_date') }}" @readonly($cs['claims.medical_last_date']['locked'])>
+            @error($field('claims.medical_last_date'))<span class="ucs-err">{{ $message }}</span>@enderror
+            <p class="ucs-help" x-text="$store.ui.lang==='en' ? 'Leave empty for no end. From the next day staff use the medical panel, and medical claims are not accepted here. Goes by the receipt date: a receipt dated up to this day can still be sent later.' : 'Biarkan kosong jika tiada tarikh akhir. Mulai hari berikutnya staf guna panel perubatan, dan tuntutan perubatan tidak diterima di sini. Ikut tarikh resit: resit bertarikh sehingga hari ini masih boleh dihantar kemudian.'">Leave empty for no end. From the next day staff use the medical panel, and medical claims are not accepted here. Goes by the receipt date: a receipt dated up to this day can still be sent later.</p>
         </div>
 
         {{-- Mileage rates --}}
