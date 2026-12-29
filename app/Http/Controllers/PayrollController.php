@@ -2129,7 +2129,9 @@ class PayrollController extends Controller
 
         // Spec F13: staff see nothing until the run is published. HR may do both at once.
         if ($request->boolean('publish_now')) {
-            $this->publish($run);
+            if (! $this->publish($run)) {
+                return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized. It was already published, so nobody was notified again.');
+            }
 
             return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized, payslips published and employees notified in the app and by email.');
         }
@@ -2149,8 +2151,8 @@ class PayrollController extends Controller
         $this->assertTenant($run);
         abort_unless($run->status === 'finalized', 422, 'Only a finalized run can be published.');
         abort_if($run->isPublished(), 422, 'This run has already been published.');
-
-        $this->publish($run);
+        // Checked again under a row lock inside publish(): two requests at once publish once.
+        abort_unless($this->publish($run), 422, 'This run has already been published.');
 
         return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payslips published and employees notified in the app and by email.');
     }
@@ -2158,18 +2160,29 @@ class PayrollController extends Controller
     /**
      * Stamps published_at, sends the in-app notice and queues the PayslipPublished email
      * to every employee with a login, each about their own slip only (an employee with no
-     * user account gets neither and HR hands over the PDF). The emails go out only after
-     * the transaction commits, and a mail failure is reported but never undoes the publish.
-     * totals.emailed_on_publish tells payroll:payslip-ready on the 5th not to send them again;
-     * a republish after unlock emails again, as the slip has changed.
+     * user account gets neither and HR hands over the PDF). An archived leaver keeps the
+     * in-app notice but gets no email, since they can no longer open payroll-my or the PDF
+     * and the link would be dead. The emails go out only after the transaction commits, and
+     * a mail failure is reported but never undoes the publish. totals.emailed_on_publish
+     * tells payroll:payslip-ready on the 5th not to send them again; a republish after
+     * unlock emails again, as the slip has changed.
+     *
+     * The run row is locked and published_at read again inside the transaction, so of two
+     * requests at the same moment exactly one publishes, notifies and emails. Returns false,
+     * having changed and sent nothing, when another request already published the run.
      */
-    private function publish(PayrollRun $run): void
+    private function publish(PayrollRun $run): bool
     {
         $payslips = $run->payslips()->with('employee.user')->get();
 
-        DB::transaction(function () use ($run, $payslips) {
+        $published = DB::transaction(function () use ($run, $payslips) {
+            $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->first();
+            if ($locked === null || $locked->published_at !== null) {
+                return false;
+            }
+
             // totals is the computed cache column; the mark rides along until the run is next recalculated in draft.
-            $run->forceFill(['published_at' => now(), 'totals' => [...($run->totals ?? []), 'emailed_on_publish' => true]])->save();
+            $run->forceFill(['published_at' => now(), 'totals' => [...($locked->totals ?? []), 'emailed_on_publish' => true]])->save();
 
             foreach ($payslips as $payslip) {
                 $userId = $payslip->employee?->user_id;
@@ -2184,12 +2197,19 @@ class PayrollController extends Controller
                 );
             }
 
-            AuditLog::record('Published payroll run', $run->label.' · '.$payslips->count().' payslips released to staff, in-app notice and email to those with a login');
+            AuditLog::record('Published payroll run', $run->label.' · '.$payslips->count().' payslips released to staff, in-app notice to those with a login, email to those who can still open it');
+
+            return true;
         });
 
+        if (! $published) {
+            return false;
+        }
+
         foreach ($payslips as $payslip) {
-            $user = $payslip->employee?->user;
-            if ($user === null) {
+            $employee = $payslip->employee;
+            $user = $employee?->user;
+            if ($user === null || $employee->isArchived()) {
                 continue;
             }
             try {
@@ -2198,6 +2218,8 @@ class PayrollController extends Controller
                 report($e);
             }
         }
+
+        return true;
     }
 
     /**

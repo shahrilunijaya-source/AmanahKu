@@ -16,7 +16,8 @@ use Illuminate\Support\Carbon;
  * ready to download, for a published run whose staff were not already emailed when HR
  * published it. Since publishing sends that email itself (and marks totals.emailed_on_publish),
  * this only catches runs published before that change, so nobody gets two emails for one
- * publish. A run HR has not released yet stays quiet until they publish it.
+ * publish. A run HR has not released yet stays quiet until they publish it, and an
+ * archived leaver, who can no longer open the slip, gets no email.
  */
 class PayslipReadyReminder extends Command
 {
@@ -40,7 +41,8 @@ class PayslipReadyReminder extends Command
 
                 foreach ($payslips as $payslip) {
                     $user = $payslip->employee?->user;
-                    if ($user !== null) {
+                    // An archived leaver can no longer open payroll-my, so the link would be dead.
+                    if ($user !== null && ! $payslip->employee->isArchived()) {
                         $user->notify(new PayslipPublished($payslip));
                         $sent++;
                     }

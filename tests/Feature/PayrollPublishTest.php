@@ -135,7 +135,7 @@ class PayrollPublishTest extends TestCase
 
         // One in-app notice and one email, only their own slip, for the employee with a login; nothing for the one without.
         Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 1);
-        Notification::assertSentTo($this->staffUser, PayslipPublished::class, fn (PayslipPublished $n) => $n->payslip->is($slip));
+        Notification::assertSentTo($this->staffUser, PayslipPublished::class, fn (PayslipPublished $n) => $n->payslipId === $slip->id);
         Notification::assertCount(1);
         $this->assertSame(1, AppNotification::where('title', 'Payslip ready')->count());
         $this->assertSame($this->staffUser->id, AppNotification::where('title', 'Payslip ready')->value('user_id'));
@@ -167,7 +167,7 @@ class PayrollPublishTest extends TestCase
         $this->assertNotNull($run->published_at);
         $this->actingStaff()->get(route('payroll.payslips.pdf', $this->slipFor($this->staff)))->assertOk();
         Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 1);
-        Notification::assertSentTo($this->staffUser, PayslipPublished::class, fn (PayslipPublished $n) => $n->payslip->is($this->slipFor($this->staff)));
+        Notification::assertSentTo($this->staffUser, PayslipPublished::class, fn (PayslipPublished $n) => $n->payslipId === $this->slipFor($this->staff)->id);
         Notification::assertCount(1);
         $this->assertSame(1, AppNotification::where('title', 'Payslip ready')->count());
     }
@@ -216,6 +216,96 @@ class PayrollPublishTest extends TestCase
 
         Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 2);
         Notification::assertCount(2);
+    }
+
+    public function test_a_publish_that_loses_the_race_sends_nothing_and_is_rejected(): void
+    {
+        $run = $this->finalizedRun();
+        // Another request publishes the run after this one loaded it but before it writes:
+        // the route-bound model still reads unpublished, only the row in the database knows.
+        $raced = false;
+        PayrollRun::retrieved(function (PayrollRun $loaded) use (&$raced) {
+            if (! $raced) {
+                $raced = true;
+                PayrollRun::whereKey($loaded->id)->toBase()->update(['published_at' => now()]);
+            }
+        });
+
+        $this->actingHr()->post(route('payroll.runs.publish', $run))->assertStatus(422);
+
+        $this->assertTrue($raced);
+        Notification::assertNothingSent();
+        $this->assertSame(0, AppNotification::where('title', 'Payslip ready')->count());
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'Published payroll run']);
+    }
+
+    public function test_publish_now_at_finalize_that_loses_the_race_sends_nothing(): void
+    {
+        $this->actingHr()->post(route('payroll.runs.create'), ['period' => '2026-06', 'payment_date' => '2026-06-30'])
+            ->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        // Published by another request the moment finalize commits, before publish() runs.
+        AuditLog::created(function (AuditLog $log) use ($run) {
+            if ($log->action === 'Finalized payroll run') {
+                PayrollRun::whereKey($run->id)->toBase()->update(['published_at' => now()]);
+            }
+        });
+
+        $this->actingHr()->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-06-30', 'publish_now' => '1'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        Notification::assertNothingSent();
+        $this->assertSame(0, AppNotification::where('title', 'Payslip ready')->count());
+    }
+
+    public function test_an_archived_leaver_gets_the_in_app_notice_but_no_email(): void
+    {
+        $run = $this->finalizedRun();
+        // Archived staff are locked out of payroll-my and the PDF, so the email link would be dead.
+        $this->staff->forceFill(['archived_at' => now()])->save();
+
+        $this->actingHr()->post(route('payroll.runs.publish', $run))->assertSessionHasNoErrors();
+
+        Notification::assertNothingSent();
+        $this->assertSame(1, AppNotification::where('title', 'Payslip ready')->where('user_id', $this->staffUser->id)->count());
+    }
+
+    public function test_the_email_leaves_out_the_payment_date_for_final_pay_held_for_cp22a(): void
+    {
+        $this->finalizedRun();
+        $slip = $this->slipFor($this->staff);
+
+        $normal = (new PayslipPublished($slip))->toMail($this->staffUser)->render();
+        $this->assertStringContainsString('Payment date: 30 June 2026', (string) $normal);
+
+        $slip->forceFill(['held_for_cp22a' => true])->save();
+        $held = (string) (new PayslipPublished($slip->fresh()))->toMail($this->staffUser)->render();
+        $this->assertStringNotContainsString('Payment date', $held);
+        $this->assertStringContainsString('View payslip', $held);
+    }
+
+    public function test_the_email_and_its_queued_job_carry_no_money_amount(): void
+    {
+        $run = $this->finalizedRun();
+        $slip = $this->slipFor($this->staff);
+        $slip->forceFill(['net_pay' => 2468.13])->save();
+
+        $notification = new PayslipPublished($slip->fresh());
+        $mail = $notification->toMail($this->staffUser);
+        $html = (string) $mail->render();
+        $text = implode("\n", [$mail->subject, ...$mail->introLines, ...$mail->outroLines, $mail->actionText]);
+
+        foreach ([$html, $text] as $body) {
+            $this->assertDoesNotMatchRegularExpression('/\bRM\b|\d[\d,]*\.\d{2}/', strip_tags($body));
+        }
+        $this->assertStringContainsString($run->label, $mail->subject);
+        $this->assertSame('View payslip', $mail->actionText);
+        $this->assertStringContainsString('payroll-my?payslip='.$slip->id, $mail->actionUrl);
+
+        // The queued job holds only the payslip id and the words for the email, not the payslip itself.
+        $payload = serialize(clone $notification);
+        $this->assertStringNotContainsString('2468', $payload);
+        $this->assertStringNotContainsString('net_pay', $payload);
     }
 
     public function test_the_job_on_the_5th_does_not_repeat_an_email_sent_at_publish(): void
