@@ -456,6 +456,12 @@ function payrollWizard(seed) {
         absentAllOn(people) { const days = people.flatMap(p => this.absentTickable(p).map(d => this.absentKey(p, d))); return days.length > 0 && days.every(k => this.absentOn[k]); },
         absentDay(date) { return new Date(date + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { weekday: 'short', day: 'numeric', month: 'short' }); },
         absentUntil() { return this.absent.until ? new Date(this.absent.until + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; },
+        /** Enter never submits the run form from a field or a submit button; it still adds a line in a textarea and presses an ordinary (type="button") button. */
+        enterGuard(e) {
+            const el = e.target;
+            if (el.tagName === 'TEXTAREA' || (el.tagName === 'BUTTON' && el.type === 'button')) return;
+            e.preventDefault();
+        },
         canProcess() { return this.includedIds().length > 0 && this.blockers().length === 0 && this.employerGaps.length === 0; },
     };
 }
@@ -489,7 +495,7 @@ function payrollWizard(seed) {
             </div>
         @endif
         <form method="post" action="{{ route('payroll.runs.create') }}" id="create-run-form"
-              @keydown.enter="if ($event.target.tagName !== 'TEXTAREA') $event.preventDefault()">
+              @keydown.enter="enterGuard($event)">
             @csrf
             @include('partials.payroll.process.wizard-period')
             @include('partials.payroll.process.wizard-selected')

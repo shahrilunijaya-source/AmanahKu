@@ -226,7 +226,8 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         },
         /** Select all acts only on open days the filter shows (popup: all open days): these shadow the wizard's own for this section. */
         absentShownTickable(p) { return this.absentShownDays(p).filter(d => this.absentIsOpen(p, d)); },
-        absentEveryone() { return this.absentShown().filter(p => ! p.no_clock && this.absentShownTickable(p).length); },
+        /** Under a lens filter (late, short, ...) there is no Select all for everyone: it would tick absent days, not the days the filter names. */
+        absentEveryone() { return this.attLenses.includes(this.absentFilter) ? [] : this.absentShown().filter(p => ! p.no_clock && this.absentShownTickable(p).length); },
         absentTickAll(people, value, days = p => this.absentShownTickable(p)) { people.forEach(p => days(p).forEach(d => { this.absentOn[this.absentKey(p, d)] = value; })); },
         absentAllOn(people, days = p => this.absentShownTickable(p)) { const keys = people.flatMap(p => days(p).map(d => this.absentKey(p, d))); return keys.length > 0 && keys.every(k => this.absentOn[k]); },
         absentTickCount(people, days = p => this.absentShownTickable(p)) { return people.reduce((n, p) => n + days(p).length, 0); },

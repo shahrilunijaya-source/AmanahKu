@@ -8,7 +8,7 @@
         <span style="font-weight:500;white-space:nowrap;" x-text="absentDay(d.date)"></span>
         <span x-show="absentDecision({{ $person }}, d)" :style="{ color: absentDecisionTone({{ $person }}, d) === 'red' ? 'var(--red)' : '#1f7a4d' }" style="font-weight:700;" :aria-label="absentDecisionLabel({{ $person }}, d)" x-text="absentDecisionIcon({{ $person }}, d)"></span>
         <template x-if="! absentIsOpen({{ $person }}, d)">
-            <button type="button" class="pw-absent-change" @click.prevent.stop="absentChange({{ $person }}, d, $el)" @keydown.enter.prevent.stop="absentChange({{ $person }}, d, $el)"
+            <button type="button" class="pw-absent-change" @click.prevent.stop="absentChange({{ $person }}, d, $el)"
                     :aria-label="t('Change the decision for ' + absentDay(d.date), 'Ubah keputusan untuk ' + absentDay(d.date))" x-text="t('Change', 'Ubah')"></button>
         </template>
     </span>
