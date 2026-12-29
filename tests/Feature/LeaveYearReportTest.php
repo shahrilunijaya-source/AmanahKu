@@ -13,6 +13,7 @@ use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -137,13 +138,20 @@ class LeaveYearReportTest extends TestCase
         // Without the option the section is not printed.
         Artisan::call('leave:year-report', ['--tenant' => 'unijaya-resources-sdn-bhd']);
         $this->assertStringNotContainsString('Leave touching 2027', Artisan::output());
+
+        // The calendar list loads each person and split part with the rows, not one query per row.
+        DB::enableQueryLog();
+        Artisan::call('leave:year-report', ['--tenant' => 'unijaya-resources-sdn-bhd', '--calendar-year' => 2027]);
+        $partQueries = collect(DB::getQueryLog())->filter(fn (array $q) => str_contains($q['query'], '"part_of_id" =') || str_contains($q['query'], '"part_of_id" in'))->count();
+        DB::disableQueryLog();
+        $this->assertLessThanOrEqual(2, $partQueries, 'Split parts are eager-loaded, not fetched per request.');
     }
 
     public function test_an_invalid_calendar_year_stops_with_an_error(): void
     {
         Tenant::create(['slug' => 'unijaya-resources-sdn-bhd', 'name' => 'Unijaya', 'initials' => 'UR']);
 
-        foreach (['abc', '0', '27', '20277'] as $year) {
+        foreach (['abc', '0', '0000', '0999', '27', '20277'] as $year) {
             $this->assertSame(1, Artisan::call('leave:year-report', ['--calendar-year' => $year]), $year);
             $this->assertStringContainsString('--calendar-year must be a four-digit year, e.g. 2027.', Artisan::output());
             $this->assertStringNotContainsString('Read-only report', Artisan::output());
