@@ -45,9 +45,10 @@ final class FinaliseCheck
         $review = route('app.screen', ['screen' => 'payroll-review', 'tab' => 'individual', 'run' => $run->id]);
         $who = fn (Collection $rows) => $rows->map(fn ($r) => $names[$r->employee_id] ?? null)->filter()->unique()->sort()->values()->all();
         $points = [];
-        $add = function (string $key, array $people, string $en, string $ms, ?string $url) use (&$points) {
+        // Every count is people, never records. $en is [plural, singular]: "2 people have" / "1 person has".
+        $add = function (string $key, array $people, array $en, string $ms, ?string $url) use (&$points) {
             if ($people !== []) {
-                $points[] = ['key' => $key, 'en' => count($people).' '.$en, 'ms' => count($people).' '.$ms, 'names' => $people, 'url' => $url];
+                $points[] = ['key' => $key, 'en' => count($people).' '.$en[count($people) === 1 ? 1 : 0], 'ms' => count($people).' '.$ms, 'names' => $people, 'url' => $url];
             }
         };
         $cutoff = ClaimPayroll::firstMomentAfter($run->period);
@@ -93,29 +94,32 @@ final class FinaliseCheck
         if ($run->pulls('claims')) {
             [$leaverClaims, $otherClaims] = $waiting['claims']->partition(fn ($c) => in_array((int) $c->employee_id, $leavers, true));
             $add('claims_late', $who($otherClaims),
-                'approved claims due this month are not in this draft. They go into next month, or delete this draft and process it again.',
-                'tuntutan diluluskan yang patut dibayar bulan ini tiada dalam draf ini. Ia masuk bulan depan, atau padam draf ini dan proses semula.',
+                ['people have approved claims due this month that are not in this draft. They go into next month, or delete this draft and process it again.',
+                    'person has approved claims due this month that are not in this draft. They go into next month, or delete this draft and process it again.'],
+                'orang ada tuntutan diluluskan yang patut dibayar bulan ini tetapi tiada dalam draf ini. Ia masuk bulan depan, atau padam draf ini dan proses semula.',
                 route('app.screen', 'claims-all'));
             // A leaver has no next monthly run: the only way to pay these is a new draft.
             $add('claims_late_leaver', $who($leaverClaims),
-                'leavers have approved claims not in this draft. They have no next month: delete this draft and process it again.',
+                ['leavers have approved claims not in this draft. They have no next month: delete this draft and process it again.',
+                    'leaver has approved claims not in this draft. They have no next month: delete this draft and process it again.'],
                 'staf yang berhenti ada tuntutan diluluskan yang tiada dalam draf ini. Mereka tiada bulan depan: padam draf ini dan proses semula.',
                 route('app.screen', 'claims-all'));
         }
 
         // 2. Approved since a payslip was calculated: a save on that payslip pulls them.
         $add('recalculate', $who(collect()->merge($run->pulls('overtime') ? $waiting['overtime'] : [])->merge($run->pulls('unpaid') ? $waiting['unpaid'] : [])),
-            'payslips miss overtime or unpaid leave approved after they were calculated. Open the payslip, Save & recalculate.',
-            'slip belum ambil kira lebih masa atau cuti tanpa gaji yang diluluskan selepas ia dikira. Buka slip, Simpan & kira semula.',
+            ['people have a payslip that misses overtime or unpaid leave approved after it was calculated. Open the payslip, Save & recalculate.',
+                'person has a payslip that misses overtime or unpaid leave approved after it was calculated. Open the payslip, Save & recalculate.'],
+            'orang ada slip yang belum ambil kira lebih masa atau cuti tanpa gaji yang diluluskan selepas ia dikira. Buka slip, Simpan & kira semula.',
             $review);
 
         // 3. Still waiting for approval, dated in this month.
         $add('pending_leave', $who($overlaps(LeaveRequest::whereIn('employee_id', $ids)->whereIn('status', self::UNDECIDED))->get(['employee_id'])),
-            'people have leave this month still waiting for approval.', 'orang ada cuti bulan ini yang masih menunggu kelulusan.', route('app.screen', 'leave'));
+            ['people have leave this month still waiting for approval.', 'person has leave this month still waiting for approval.'], 'orang ada cuti bulan ini yang masih menunggu kelulusan.', route('app.screen', 'leave'));
         $add('pending_overtime', $who($inPeriod(OvertimeRequest::whereIn('employee_id', $ids)->whereIn('status', self::UNDECIDED), 'ot_date')->get(['employee_id'])),
-            'people have overtime this month still waiting for approval.', 'orang ada lebih masa bulan ini yang masih menunggu kelulusan.', route('app.screen', 'overtime'));
+            ['people have overtime this month still waiting for approval.', 'person has overtime this month still waiting for approval.'], 'orang ada lebih masa bulan ini yang masih menunggu kelulusan.', route('app.screen', 'overtime'));
         $add('pending_claims', $who(Claim::whereIn('employee_id', $ids)->whereIn('status', self::UNDECIDED)->where($dueByCutoff)->get(['employee_id'])),
-            'people have claims due this month still waiting for approval.', 'orang ada tuntutan bulan ini yang masih menunggu kelulusan.', route('app.screen', 'claims-approvals'));
+            ['people have claims due this month still waiting for approval.', 'person has claims due this month still waiting for approval.'], 'orang ada tuntutan bulan ini yang masih menunggu kelulusan.', route('app.screen', 'claims-approvals'));
 
         // 4. Days of the period attendance cannot count yet.
         $firstUncounted = ($this->absent->lastDayCounted($run->period, $today) ?? $from->subDay())->addDay();
@@ -136,13 +140,13 @@ final class FinaliseCheck
             $open = collect($this->absent->candidates($slips->pluck('employee')->filter(), $run->period, $run->id, $today))
                 ->filter(fn (array $c, int $id) => collect($c['days'])->contains(fn (array $d) => ! isset($decided[$id][$d['date']]) && ! in_array($d['date'], $held[$id] ?? [], true)))
                 ->keys()->map(fn (int $id) => $names[$id] ?? null)->filter()->sort()->values()->all();
-            $add('absent_open', $open, 'people have days without clock in not decided yet.', 'orang ada hari tanpa clock in yang belum diputuskan.', $review);
+            $add('absent_open', $open, ['people have days without clock in not decided yet.', 'person has days without clock in not decided yet.'], 'orang ada hari tanpa clock in yang belum diputuskan.', $review);
         }
 
         // 6. PCB RM0 for joiners this year whose earlier pay is unknown (PcbMissingPay, the Take On reminder).
         $zeroPcb = $slips->filter(fn (Payslip $p) => (float) $p->pcb <= 0)->pluck('employee_id')->flip();
         $add('pcb_zero', collect($this->pcb->forPeriod($run->period))->filter(fn (array $r) => $r['joined'] && $zeroPcb->has($r['id']))->pluck('name')->sort()->values()->all(),
-            'joined this year with PCB RM0 and no TP3 or opening figures.', 'masuk tahun ini dengan PCB RM0 tanpa TP3 atau angka pembukaan.',
+            ['people joined this year with PCB RM0 and no TP3 or opening figures.', 'person joined this year with PCB RM0 and no TP3 or opening figures.'], 'orang masuk tahun ini dengan PCB RM0 tanpa TP3 atau angka pembukaan.',
             route('app.screen', ['screen' => 'payroll-transaction', 'tab' => 'takeon']));
 
         // 7. In the run although they have left or are leaving.
@@ -151,8 +155,9 @@ final class FinaliseCheck
             || ($p->employee->resigned_at !== null && $p->employee->resigned_at->lt($today))
             || ($p->employee->last_working_day !== null && $p->employee->last_working_day->lt($today))))
             ->map(fn (Payslip $p) => $p->employee->name)->sort()->values()->all(),
-            'in this run have resigned, passed their last working day, or have an open offboarding.',
-            'dalam run ini sudah berhenti, melepasi hari bekerja terakhir, atau ada offboarding terbuka.',
+            ['people in this run have resigned, passed their last working day, or have an open offboarding.',
+                'person in this run has resigned, passed their last working day, or has an open offboarding.'],
+            'orang dalam run ini sudah berhenti, melepasi hari bekerja terakhir, atau ada offboarding terbuka.',
             route('app.screen', 'offboarding'));
 
         // 8. Current staff not in this run, and last month's finalized run people missing now.
@@ -162,14 +167,15 @@ final class FinaliseCheck
             ->whereNotIn('id', Payslip::whereHas('payrollRun', fn ($r) => $r->where('period', $run->period)->where('kind', 'final'))->select('employee_id'))
             ->where(fn ($q) => $q->whereNull('joined_at')->orWhere('joined_at', '<=', $to->toDateString()))
             ->orderBy('name')->pluck('name')->all(),
-            'active staff are not in this run (left out, or with red gaps). To include them: delete the draft and process again. Manual PCB and overridden figures must be entered again.',
+            ['active staff are not in this run (left out, or with red gaps). To include them: delete the draft and process again. Manual PCB and overridden figures must be entered again.',
+                'active staff member is not in this run (left out, or with red gaps). To include them: delete the draft and process again. Manual PCB and overridden figures must be entered again.'],
             'staf aktif tiada dalam run ini (dikecualikan, atau ada ruangan merah). Untuk masukkan mereka: padam draf dan proses semula. PCB manual dan angka yang ditindih perlu diisi semula.',
             route('app.screen', ['screen' => 'payroll-process', 'tab' => 'monthly']));
         $previous = PayrollRun::where('kind', 'monthly')->where('status', 'finalized')->where('period', $from->subMonth()->format('Y-m'))->first();
         if ($previous !== null) {
             $add('missing_since', $previous->payslips()->whereNotIn('employee_id', $ids)->with('employee:id,name')->get()
                 ->map(fn (Payslip $p) => $p->employee?->name)->filter()->sort()->values()->all(),
-                'people in '.$previous->label.' are not in this run.', 'orang dalam '.$previous->label.' tiada dalam run ini.', null);
+                ['people in '.$previous->label.' are not in this run.', 'person in '.$previous->label.' is not in this run.'], 'orang dalam '.$previous->label.' tiada dalam run ini.', null);
         }
 
         return $points;

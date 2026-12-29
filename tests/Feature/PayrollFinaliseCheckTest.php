@@ -101,16 +101,23 @@ class PayrollFinaliseCheckTest extends TestCase
 
     public function test_claim_approved_after_the_draft_is_listed(): void
     {
+        $other = $this->employee('Other', '2020-01-01', 2500);
         $run = $this->makeRun();
-        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'type' => 'expense',
-            'title' => 'Taxi', 'amount' => 40, 'status' => 'approved', 'date' => '2026-12-10', 'created_at' => '2026-12-10 10:00']);
+        $claim = fn (Employee $e, string $title, string $at) => Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $e->id, 'type' => 'expense',
+            'title' => $title, 'amount' => 40, 'status' => 'approved', 'date' => substr($at, 0, 10), 'created_at' => $at]);
+        // One person with two claims: the number counts people, and EN says "person".
+        $claim($this->worker, 'Taxi', '2026-12-10 10:00');
+        $claim($this->worker, 'Parking', '2026-12-11 10:00');
         // Submitted after the cut-off: due next month, not a miss.
-        Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'type' => 'expense',
-            'title' => 'Late', 'amount' => 40, 'status' => 'approved', 'date' => '2026-12-27', 'created_at' => '2026-12-27 10:00']);
+        $claim($this->worker, 'Late', '2026-12-27 10:00');
 
         $point = $this->points($run)['claims_late'];
         $this->assertSame(['Worker'], $point['names']);
-        $this->assertStringStartsWith('1 approved claims', $point['en']);
+        $this->assertSame('1 person has approved claims due this month that are not in this draft. They go into next month, or delete this draft and process it again.', $point['en']);
+        $this->assertSame('1 orang ada tuntutan diluluskan yang patut dibayar bulan ini tetapi tiada dalam draf ini. Ia masuk bulan depan, atau padam draf ini dan proses semula.', $point['ms']);
+
+        $claim($other, 'Fuel', '2026-12-12 10:00');
+        $this->assertStringStartsWith('2 people have approved claims due this month', $this->points($run)['claims_late']['en']);
     }
 
     public function test_overtime_and_unpaid_leave_approved_after_calculation_ask_for_a_recalculate(): void
@@ -143,7 +150,7 @@ class PayrollFinaliseCheckTest extends TestCase
         foreach (['pending_leave', 'pending_overtime', 'pending_claims'] as $key) {
             $this->assertSame(['Worker'], $points[$key]['names'], $key);
         }
-        $this->assertStringStartsWith('1 ', $points['pending_leave']['en']);
+        $this->assertSame('1 person has leave this month still waiting for approval.', $points['pending_leave']['en']);
     }
 
     public function test_pcb_zero_for_a_joiner_this_year_without_tp3(): void
@@ -191,7 +198,7 @@ class PayrollFinaliseCheckTest extends TestCase
 
         $this->get('/app/payroll-payment?tab=payout&year=2026&run='.$run->id)->assertOk()
             ->assertSee('Semakan sebelum muktamad')->assertSee('Before you finalise')
-            ->assertSee('approved claims due this month')->assertSee('Newbie')->assertDontSee('Tiada apa yang tertinggal');
+            ->assertSee('has approved claims due this month')->assertSee('Newbie')->assertDontSee('Tiada apa yang tertinggal');
 
         $this->assertSame($before, $snapshot());
     }
