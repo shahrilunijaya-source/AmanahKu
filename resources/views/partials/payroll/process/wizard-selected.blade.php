@@ -12,6 +12,14 @@
         <div><template x-for="id in includedIds()" :key="id"><input type="hidden" name="include_employee_ids[]" :value="id"></template></div>
     </template>
 
+    {{-- Spec A0: a box left unticked with something waiting this month. Warns only; the boxes stay unticked by default. --}}
+    <div x-show="untickedWaiting().length" x-cloak class="pw-out" role="status" data-unticked style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;padding:10px 16px;">
+        <span x-text="untickedLine()"></span>
+        <span style="display:flex;align-items:center;gap:12px;">
+            <button type="button" class="pw-fixlink" style="background:none;border:0;padding:0;cursor:pointer;" @click="step = 1" x-text="t('Back to Month', 'Kembali ke Bulan')">Back to Month</button>
+            <button type="button" class="pw-pillbtn" @click="tickWaiting()" x-text="t('Include all', 'Masukkan semua')">Include all</button>
+        </span>
+    </div>
     <div class="pw-sumbar">
         <button type="button" class="pw-pillbtn" style="padding:0 26px;" @click="step = 1" x-text="t('Back', 'Kembali')">Back</button>
         <div style="text-align:center;">
@@ -50,6 +58,8 @@
             <div id="pw-out-title" style="font-size:13px;font-weight:600;" x-text="outside.length + ' ' + t('staff will not be paid in this run (no pay details)', 'kakitangan tidak akan dibayar dalam run ini (tiada butiran gaji)')"></div>
             <button type="button" class="pw-fixlink" style="background:none;border:0;padding:0;cursor:pointer;" @click="openOutside = ! openOutside" :aria-expanded="openOutside" x-text="openOutside ? t('Hide', 'Sembunyi') : t('See', 'Lihat')"></button>
         </div>
+        {{-- Nobody can be added to a run once it is made: only deleting the draft and processing again takes them in. --}}
+        <p style="margin:3px 0 0;font-size:12.5px;font-weight:500;" x-text="t('They cannot be added after payroll is processed. Complete their details first.', 'Mereka tidak boleh ditambah selepas gaji diproses. Lengkapkan butiran dahulu.')"></p>
         <div x-show="openOutside">
         <p style="margin:3px 0 0;font-size:12.5px;line-height:1.5;max-width:75ch;" x-text="t('They still work here but have no pay details yet. Set up each one (it opens in a new tab), then reload this page to add them. If someone should not be paid, you can leave them.', 'Mereka masih bekerja di sini tetapi belum ada butiran gaji. Tetapkan setiap seorang (dibuka dalam tab baharu), kemudian muat semula halaman ini untuk memasukkan mereka. Jika seseorang tidak patut dibayar, biarkan sahaja.')"></p>
         <ul>
@@ -98,6 +108,9 @@
     </section>
     <div x-show="blockers().length" style="margin-bottom:12px;background:var(--red-tint);border:1px solid var(--red);color:var(--error);font-size:12.5px;border-radius:8px;padding:9px 12px;"
          x-text="blockers().length + ' ' + t('switched-on employees have a red gap. Fix their profile, or switch them off to leave them out of this run.', 'pekerja yang dihidupkan ada jurang merah. Betulkan profil mereka, atau matikan untuk mengecualikan daripada run ini.')"></div>
+    {{-- Switched off on this list: not paid in this run, and nobody can be added once it is processed. Text only. --}}
+    <div x-show="kind !== 'final' && selection.filter(id => ! on[id]).length" x-cloak class="pw-out" role="status" data-switched-off style="font-size:12.5px;padding:10px 16px;"
+         x-text="selection.filter(id => ! on[id]).length + ' ' + t('staff switched off. They are not paid in this run and cannot be added after payroll is processed.', 'staf dimatikan. Mereka tidak dibayar dalam run ini dan tidak boleh ditambah selepas gaji diproses.')"></div>
 
     {{-- Pull Absent As Unpaid: days with no clock in, minus leave and holidays. Only ticked days are cut; the server checks each again on submit. --}}
     <section x-show="absentWanted()" x-data="absentLeave(@js(route('payroll.absent-days.leave', ['employee' => '__ID__'])), @js(route('payroll.absent-days.decide')), @js(route('payroll.attendance')), @js(url('/app/attendance-report')))" :style="absentChosen().length ? { paddingBottom: '140px' } : {}" style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;min-width:0;" aria-labelledby="pw-absent-title">

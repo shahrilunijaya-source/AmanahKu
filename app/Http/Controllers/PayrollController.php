@@ -2589,6 +2589,11 @@ class PayrollController extends Controller
 
             if ($wasFinalized) {
                 $this->releaseConsumedRecords($payslips);
+            } elseif (! PayrollRun::where('tenant_id', $run->tenant_id)->where('period', $nextPeriod = $this->periodStart($run->period)->addMonth()->format('Y-m'))->exists()) {
+                // The shortfall this draft carried forward goes with it (same remark tag syncCarriedForward() uses), or a redo deducts it again.
+                // Left alone once next month has a run: that run's payslip already holds it.
+                IndividualTransaction::whereIn('employee_id', $payslips->where('carried_forward_amount', '>', 0)->pluck('employee_id'))
+                    ->forPeriod($nextPeriod)->where('remarks', 'Carried forward from '.$run->label)->delete();
             }
 
             foreach ($payslips as $payslip) {

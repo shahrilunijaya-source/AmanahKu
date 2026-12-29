@@ -175,6 +175,8 @@ function payrollWizard(seed) {
             this.$watch('filters', () => { if (this.step === 3 && this.method === 'all') this.refilter(); });
             this.loadPreview();
             ['period', 'kind', 'employeeId'].forEach(k => this.$watch(k, () => this.loadPreview()));
+            // Review needs the Lihat counts for its "not ticked" line: load them if they are not in yet.
+            this.$watch('step', s => { if (s === 3) this.loadPreview(); });
             this.reviewPrune();
             this.$watch(() => JSON.stringify(this.reviewState()), () => this.reviewSave());
         },
@@ -276,6 +278,21 @@ function payrollWizard(seed) {
         attendanceAll() { return this.pulls.overtime && this.pulls.unpaid && this.pulls.absent; },
         attendanceSome() { return ! this.attendanceAll() && (this.pulls.overtime || this.pulls.unpaid || this.pulls.absent); },
         setAttendance(on) { this.pulls.overtime = on; this.pulls.unpaid = on; this.pulls.absent = on; },
+        // Review: a source left unticked that has something waiting this month (the Lihat counts; unknown counts show nothing).
+        untickedWaiting() {
+            if (this.kind !== 'monthly') return [];
+            return [['fixed', 'Monthly allowance/deduction', 'Elaun/Potongan bulanan'], ['claims', 'Claims', 'Tuntutan'], ['overtime', 'Overtime', 'Lebih masa'],
+                ['unpaid', 'Unpaid leave', 'Cuti tanpa gaji'], ['absent', 'Days without clock in', 'Hari tanpa clock in']]
+                .filter(([src]) => ! this.pulls[src] && this.pvCount(src) > 0)
+                .map(([src, en, ms]) => ({ src, en, ms, n: this.pvCount(src) }));
+        },
+        untickedLine() {
+            const month = this.period ? new Date(this.period + '-01T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { month: 'long' }) : '';
+            const list = this.untickedWaiting().map(w => this.t(w.en, w.ms) + ' (' + w.n + ' ' + this.t('staff', 'staf') + ')').join(', ');
+            return this.t('Not ticked: ' + list + '. This will not go into ' + month + ' pay.', 'Tidak ditanda: ' + list + '. Ini tidak akan masuk gaji ' + month + '.');
+        },
+        // The same pulls.* the step 1 boxes are bound to, so the posted pull_* fields are what ticking by hand gives.
+        tickWaiting() { this.untickedWaiting().forEach(w => { this.pulls[w.src] = true; }); },
         pickLeaver() {
             const l = this.leavers.find(x => String(x.id) === String(this.employeeId));
             if (l && l.last_working_day) {

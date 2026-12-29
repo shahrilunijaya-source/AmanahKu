@@ -5336,6 +5336,18 @@ textarea.uj-lv-in { height: auto; min-height: 66px; padding: 11px 13px; line-hei
 .uj-payout-net { display: inline-flex; align-items: baseline; gap: 6px; font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); cursor: help; }
 .uj-payout-files { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: 9px; font-size: 12.5px; font-weight: 500; color: var(--ink); text-decoration: none; border: 1px solid var(--hairline); background: #fff; transition: border-color .15s; }
 .uj-payout-files:hover { border-color: var(--muted-soft); }
+/* "Before you finalise" on the Payment screen: a quiet list, one line per open point. */
+.uj-finalise-check { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--hairline); border-radius: 10px; font-size: 12.5px; color: var(--ink); }
+.uj-finalise-check h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.uj-finalise-check ul { margin: 0; padding: 0; list-style: none; }
+.uj-finalise-check li { padding: 7px 0; border-top: 1px solid var(--hairline); }
+.uj-finalise-check li:first-child { border-top: 0; }
+.uj-finalise-check-line { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; }
+.uj-finalise-check-line a { flex: none; color: var(--ink); font-weight: 500; text-decoration: underline; }
+.uj-finalise-check details { margin-top: 3px; color: var(--muted); }
+.uj-finalise-check summary { cursor: pointer; font-size: 12px; }
+.uj-finalise-check details p { margin: 4px 0 0; line-height: 1.5; }
+.uj-finalise-check-clear { margin: 0; color: var(--success-ink); }
 .uj-payout-actions { display: flex; align-items: flex-end; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .uj-payout-finalize { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
 .uj-payout-delete-form { margin-right: auto; }
