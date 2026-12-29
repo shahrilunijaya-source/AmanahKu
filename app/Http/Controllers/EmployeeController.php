@@ -19,6 +19,7 @@ use App\Services\JoinedDateBulkUpdate;
 use App\Services\Payroll\BackPay;
 use App\Services\StaffArchiver;
 use App\Support\CsvImport;
+use App\Support\StaffImportText;
 use App\Support\StatutoryOptions;
 use App\Support\Xlsx;
 use App\Tenancy\CurrentTenant;
@@ -421,7 +422,7 @@ class EmployeeController extends Controller
     {
         $this->authorizePermission('staff.update');
         $tenantId = app(CurrentTenant::class)->id();
-        $request->validate(['file' => ['required', 'file', 'extensions:xlsx', 'max:2048']], ['file.extensions' => 'Upload the Excel template (.xlsx).']);
+        $request->validate(['file' => ['required', 'file', 'extensions:xlsx', 'max:2048']], ['file.extensions' => app()->isLocale('ms') ? 'Muat naik templat Excel (.xlsx).' : 'Upload the Excel template (.xlsx).']);
 
         try {
             // +1 for the header row.
@@ -443,15 +444,16 @@ class EmployeeController extends Controller
         $tenantId = app(CurrentTenant::class)->id();
         $plan = $request->session()->pull('joined_dates_plan');
         if (! is_array($plan) || $plan['tenant_id'] !== $tenantId || ! hash_equals((string) $plan['token'], (string) $request->input('token'))) {
-            return back()->with('error', 'That preview has expired. Upload the file again.');
+            return back()->with('error', app()->isLocale('ms') ? 'Pratonton itu sudah tamat tempoh. Muat naik fail sekali lagi.' : 'That preview has expired. Upload the file again.');
         }
 
         [$applied, $skipped] = $bulk->apply($plan['changes'], $tenantId, $this->joinedDateStaffIds($request));
-        $msg = $applied.' joined '.($applied === 1 ? 'date' : 'dates').' updated.';
+        $ms = app()->isLocale('ms');
+        $msg = $ms ? $applied.' tarikh mula kerja dikemas kini.' : $applied.' joined '.($applied === 1 ? 'date' : 'dates').' updated.';
 
         return $skipped === []
             ? back()->with('ok', $msg)
-            : back()->with('error', $msg.' Not applied: '.implode(' ', $skipped));
+            : back()->with('error', $msg.($ms ? ' Tidak digunakan: ' : ' Not applied: ').implode(' ', $skipped));
     }
 
     /**
@@ -484,7 +486,7 @@ class EmployeeController extends Controller
 
         [$handle, $col, $error] = CsvImport::open($request->file('file'));
         if ($error !== null) {
-            return back()->with('error', $error);
+            return back()->with('error', app()->isLocale('ms') ? StaffImportText::ms($error) : $error);
         }
 
         // Tenant-scoped FK lookups (match by name/title, case-insensitively). Position
@@ -762,7 +764,9 @@ class EmployeeController extends Controller
         if ($linked > 0) {
             $bits[] = "$linked reporting line(s) set.";
         }
-        $msg = CsvImport::summary($created, 'staff imported', $errors, implode(' ', $bits));
+        $msg = app()->isLocale('ms')
+            ? StaffImportText::summary($created, $updated, $linked, $errors)
+            : CsvImport::summary($created, 'staff imported', $errors, implode(' ', $bits));
 
         return back()->with($errors !== [] ? 'error' : 'ok', $msg)->with('import_report', $report);
     }
