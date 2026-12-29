@@ -4,6 +4,7 @@ namespace Tests\Acceptance;
 
 use App\Models\AttendanceRecord;
 use App\Models\AuditLog;
+use App\Models\Branch;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
@@ -197,33 +198,39 @@ class CR17Test extends TestCase
         $this->actingInTenantAs($this->director)->postJson("/app/management/overdue/{$card->id}/nudge")->assertStatus(422);
     }
 
-    // ── 5. Late 4h14m vs approved flexi shift ────────────────────────
+    // ── 5. Late 4h14m; a confirmed shift follows the report ───────────
+    // Changed 2026-12-29 (SPEC dashboard-lateness item 5): the panel used to read a
+    // confirmed shift as "On time" whatever the punch said. It now follows the attendance
+    // report, which reads the stored late status ClockService wrote at the punch.
 
     public function test_acceptance_5_a_13_14_clock_in_is_late_4h14m_on_a_9am_shift_and_on_time_on_an_approved_13_00_flexi_shift(): void
     {
         $this->lateRecord($this->emysha, '13:14:00');
-        $this->lateRecord($this->adri, '13:14:00');
+        $adri = $this->lateRecord($this->adri, '13:14:00');
         Shift::create([
             'tenant_id' => $this->tenant()->id, 'employee_id' => $this->adri->id,
             'date' => self::TODAY, 'start_time' => '13:00:00', 'end_time' => '22:00:00',
             'location' => 'HQ', 'status' => 'confirmed',
         ]);
+        // The punch against the confirmed 13:00 shift was stored on time, as the report shows it.
+        $adri->update(['status' => 'on_time', 'flags' => []]);
 
         $html = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()->getContent();
 
         $this->assertStringContainsString('Late 4h14m', $this->row($html, $this->emysha));
-        $this->assertStringContainsString('On time', $this->row($html, $this->adri));
-        $this->assertStringNotContainsString('Late', $this->row($html, $this->adri));
+        $this->assertStringNotContainsString('data-late-row="'.$this->adri->id.'"', $html);
 
-        // A shift that is only scheduled, not confirmed, is not an approved flexi.
-        Shift::where('employee_id', $this->adri->id)->update(['status' => 'scheduled']);
+        // A confirmed shift alone does not hide a punch stored as late: the report lists it, so does the panel.
+        $adri->update(['status' => 'late', 'flags' => ['late']]);
         $html = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()->getContent();
         $this->assertStringContainsString('Late 4h14m', $this->row($html, $this->adri));
     }
 
-    // ── 6. Leave, WFH, client site: not late ─────────────────────────
+    // ── 6. Leave: not late; WFH and client site: late when late ───────
+    // Changed 2026-12-29 (SPEC dashboard-lateness item 1): WFH and client-site staff
+    // used to be left off; they now count when late, exactly as the report lists them.
 
-    public function test_acceptance_6_staff_on_approved_leave_wfh_or_client_site_are_not_in_the_late_list(): void
+    public function test_acceptance_6_staff_on_approved_leave_are_not_in_the_late_list_but_late_wfh_and_client_site_staff_are(): void
     {
         $onLeave = $this->person('Leila', 'employee', ['reports_to_id' => $this->kussairi->id]);
         $wfh = $this->person('Wan', 'employee', ['reports_to_id' => $this->kussairi->id]);
@@ -247,12 +254,14 @@ class CR17Test extends TestCase
 
         $html = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()->getContent();
 
-        foreach ([$onLeave, $wfh, $client] as $person) {
-            $this->assertStringNotContainsString('data-late-row="'.$person->id.'"', $html, "{$person->name} listed as late");
+        $this->assertStringNotContainsString('data-late-row="'.$onLeave->id.'"', $html, 'Leila on leave listed');
+        foreach ([$wfh, $client] as $person) {
+            $this->assertStringContainsString('Late', $this->row($html, $person));
         }
-        // Someone who has simply not clocked in is listed, as not clocked in, without a minutes figure.
+        // Someone who has simply not clocked in is listed, in its own group, without a minutes figure.
         $this->assertStringContainsString('data-late-row="'.$notIn->id.'"', $html);
         $this->assertStringContainsString('Not clocked in', $this->row($html, $notIn));
+        $this->assertGreaterThan(strpos($html, 'data-not-in'), strpos($html, 'data-late-row="'.$notIn->id.'"'));
         $this->assertStringContainsString('Late 0h30m', $this->row($html, $this->emysha));
     }
 
@@ -417,12 +426,22 @@ class CR17Test extends TestCase
     private function lateRecord(Employee $employee, string $clockIn): AttendanceRecord
     {
         $late = $clockIn > '09:10:00';
+        // The report counts late minutes from the branch start time (LedgerBuilder::lateMinutes).
+        $employee->update(['branch_id' => $this->branch()->id]);
 
         return AttendanceRecord::create([
             'tenant_id' => $this->tenant()->id, 'employee_id' => $employee->id, 'date' => self::TODAY,
             'clock_in' => $clockIn, 'expected_start' => '09:00:00', 'expected_end' => '18:00:00',
             'status' => $late ? 'late' : 'on_time', 'type' => 'standard', 'flags' => $late ? ['late'] : [],
         ]);
+    }
+
+    private function branch(): Branch
+    {
+        return Branch::firstOrCreate(
+            ['tenant_id' => $this->tenant()->id, 'name' => 'HQ'],
+            ['work_start' => '09:00:00', 'work_end' => '18:00:00'],
+        );
     }
 
     /** A card whose locked due date passed $daysAgo days ago. */

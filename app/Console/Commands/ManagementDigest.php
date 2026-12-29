@@ -45,8 +45,7 @@ class ManagementDigest extends Command
                     continue;
                 }
 
-                $lateCount = collect($exceptions->lateness(null))
-                    ->filter(fn (array $r) => str_starts_with($r['status_en'], 'Late'))->count();
+                $lateCount = count($exceptions->lateness(null)['late']);
                 $overdueCards = collect($exceptions->overdue(null))->sum(fn (array $g) => count($g['cards']));
 
                 $bodyEn = "{$lateCount} people are late today. {$overdueCards} cards are overdue.";

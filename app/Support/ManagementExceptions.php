@@ -2,125 +2,85 @@
 
 namespace App\Support;
 
+use App\Attendance\ReportLedger;
+use App\Attendance\ReportPeriod;
 use App\Models\AttendanceIncident;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
-use App\Models\LeaveRequest;
 use App\Models\ManagementMeetingSettings;
 use App\Models\Scopes\ParentOnly;
-use App\Models\Shift;
 use App\Models\WorkItem;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 
 /**
  * CR-17: the lateness-today and overdue-by-owner figures shown on the management
  * dashboard band and on the dedicated /app/management/exceptions page. Both callers
  * read this one service so the two views can never disagree.
+ *
+ * @phpstan-type LatenessRow array{employee_id:int,name:string,minutes:int|null,status_en:string,status_ms:string}
  */
 class ManagementExceptions
 {
     /**
-     * One row per active employee who is worth showing on the lateness panel today:
-     * skips anyone on approved leave or clocked in as wfh/client (not shown at all),
-     * shows everyone else either "Not clocked in", "Unverified" (inside an HR
-     * incident window), "On time" or "Late {h}h{mm}m" (no grace).
+     * Today's lateness, read from the attendance report's own rows (ReportLedger, lens
+     * "late") for the same people, so the panel and the report never disagree: the
+     * stored late status carries the company grace, WFH and client-site staff count when
+     * late, and the minutes are the report's lateMinutes. One rule the report does not
+     * have: a late clock-in inside an HR incident window shows "Unverified", uncounted.
+     *
+     * - late: counted, most minutes first;
+     * - unverified: late per the report but inside an incident window, not counted;
+     * - not_in: no punch yet today (report status "pending"; leave, public holidays,
+     *   days off and clock-exempt staff are already left out by the ledger).
      *
      * @param  list<int>|null  $employeeIds  null = every active employee (company-wide)
-     * @return list<array{employee_id:int,name:string,status_en:string,status_ms:string}>
+     * @return array{late: list<LatenessRow>, unverified: list<LatenessRow>, not_in: list<LatenessRow>}
      */
     public function lateness(?array $employeeIds): array
     {
-        $today = Carbon::now()->toDateString();
+        $today = CarbonImmutable::now()->startOfDay();
+        $rows = app(ReportLedger::class)
+            ->build(ReportPeriod::fromRequest(['gran' => 'day'], $today), $today, $employeeIds)['rows'];
 
-        $employees = Employee::query()->active()->clockRequired()
-            ->when($employeeIds !== null, fn ($q) => $q->whereIn('id', $employeeIds))
+        $incidents = AttendanceIncident::where('starts_at', '<=', $today->toDateString().' 23:59:59')
+            ->where('ends_at', '>=', $today->toDateString().' 00:00:00')
             ->get();
 
-        if ($employees->isEmpty()) {
-            return [];
+        $late = $rows->where('status', 'late')->sortByDesc(fn (array $r) => $r['lateMinutes'] ?? -1);
+        // The ledger row trims the clock-in to HH:MM; the incident boundary needs the seconds.
+        $clockIns = AttendanceRecord::whereIn('id', $late->pluck('recordId')->all())->pluck('clock_in', 'id');
+        $out = ['late' => [], 'unverified' => [], 'not_in' => []];
+
+        foreach ($late as $r) {
+            $clockInAt = Carbon::parse($r['date'].' '.$clockIns[$r['recordId']]);
+            if ($incidents->contains(fn (AttendanceIncident $w) => $clockInAt->betweenIncluded($w->starts_at, $w->ends_at))) {
+                $out['unverified'][] = $this->row($r, null, 'Unverified', 'Tidak disahkan');
+
+                continue;
+            }
+
+            $minutes = $r['lateMinutes'];
+            [$en, $ms] = $minutes === null
+                ? ['Late', 'Lewat']
+                : [sprintf('Late %dh%02dm', intdiv($minutes, 60), $minutes % 60), sprintf('Lewat %dj%02dm', intdiv($minutes, 60), $minutes % 60)];
+            $out['late'][] = $this->row($r, $minutes, $en, $ms);
         }
 
-        $ids = $employees->pluck('id')->all();
-
-        $onLeaveIds = LeaveRequest::whereIn('employee_id', $ids)
-            ->where('status', 'approved')
-            ->whereDate('date_from', '<=', $today)
-            ->whereDate('date_to', '>=', $today)
-            ->pluck('employee_id')->all();
-
-        $records = AttendanceRecord::whereIn('employee_id', $ids)->onDate($today)->get()->keyBy('employee_id');
-
-        $confirmedShiftIds = Shift::whereIn('employee_id', $ids)
-            ->whereDate('date', $today)
-            ->where('status', 'confirmed')
-            ->pluck('employee_id')->all();
-
-        $incidents = AttendanceIncident::where('starts_at', '<=', $today.' 23:59:59')
-            ->where('ends_at', '>=', $today.' 00:00:00')
-            ->get();
-
-        $rows = [];
-
-        foreach ($employees as $employee) {
-            if (in_array($employee->id, $onLeaveIds, true)) {
-                continue;
-            }
-
-            $record = $records->get($employee->id);
-
-            if ($record && in_array($record->type, ['wfh', 'client'], true)) {
-                continue;
-            }
-
-            $clockIn = $record?->clock_in;
-
-            if ($clockIn === null) {
-                $rows[] = $this->row($employee, 'Not clocked in', 'Belum log masuk');
-
-                continue;
-            }
-
-            $clockInAt = Carbon::parse($today.' '.$clockIn);
-            $inIncident = $incidents->contains(fn (AttendanceIncident $w) => $clockInAt->betweenIncluded($w->starts_at, $w->ends_at));
-
-            if ($inIncident) {
-                $rows[] = $this->row($employee, 'Unverified', 'Tidak disahkan');
-
-                continue;
-            }
-
-            // A confirmed shift is a pre-approved flexi start: whenever they clocked in
-            // against it, they are on time. A merely scheduled (not confirmed) shift is not.
-            if (in_array($employee->id, $confirmedShiftIds, true)) {
-                $rows[] = $this->row($employee, 'On time', 'Tepat masa');
-
-                continue;
-            }
-
-            $expected = $record->expected_start ?? '09:00:00';
-
-            if ($clockIn <= $expected) {
-                $rows[] = $this->row($employee, 'On time', 'Tepat masa');
-
-                continue;
-            }
-
-            $minutes = Carbon::parse($today.' '.$expected)->diffInMinutes($clockInAt, true);
-            $minutes = (int) $minutes;
-            $h = intdiv($minutes, 60);
-            $m = $minutes % 60;
-            $rows[] = $this->row($employee, sprintf('Late %dh%02dm', $h, $m), sprintf('Lewat %dj%02dm', $h, $m));
+        foreach ($rows->where('status', 'pending')->sortBy('name') as $r) {
+            $out['not_in'][] = $this->row($r, null, 'Not clocked in', 'Belum clock-in');
         }
 
-        return $rows;
+        return $out;
     }
 
     /**
-     * @return array{employee_id:int,name:string,status_en:string,status_ms:string}
+     * @param  array<string, mixed>  $ledgerRow
+     * @return LatenessRow
      */
-    private function row(Employee $employee, string $en, string $ms): array
+    private function row(array $ledgerRow, ?int $minutes, string $en, string $ms): array
     {
-        return ['employee_id' => $employee->id, 'name' => $employee->display_name, 'status_en' => $en, 'status_ms' => $ms];
+        return ['employee_id' => $ledgerRow['employeeId'], 'name' => $ledgerRow['name'], 'minutes' => $minutes, 'status_en' => $en, 'status_ms' => $ms];
     }
 
     /**

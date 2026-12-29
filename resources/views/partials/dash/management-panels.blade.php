@@ -5,11 +5,14 @@
     same figures. Text only — nothing here needs a "Keep it plain" variant.
 
     $mgmt  DashboardBands::managementSlot() shape:
-           ['lateness' => list<{employee_id,name,status_en,status_ms}>,
+           ['lateness' => {late, unverified, not_in: list<{employee_id,name,minutes,status_en,status_ms}>},
             'overdue' => list<{owner_id,owner_name,cards:list<{id,title,days_overdue}>}>]
 --}}
 @php
-    $lateness = $mgmt['lateness'] ?? [];
+    // Late (counted) then Unverified (incident window, not counted); "Not clocked in" is its own group.
+    $lateCount = count($mgmt['lateness']['late'] ?? []);
+    $lateness = [...($mgmt['lateness']['late'] ?? []), ...($mgmt['lateness']['unverified'] ?? [])];
+    $notIn = $mgmt['lateness']['not_in'] ?? [];
     $overdue = $mgmt['overdue'] ?? [];
     // On the dashboard only the first few rows show; every row is still in the markup
     // (CR17Test reads them) and "Show all" or the exceptions page reveals the rest.
@@ -66,7 +69,7 @@
     @endif
     <div class="uj-mgmt-panel" data-panel="lateness">
         <button type="button" class="uj-mgmt-head" @click="lateOpen = ! lateOpen">
-            <span><span x-text="$store.ui.lang==='en' ? 'Lateness today' : 'Lewat hari ini'">Lateness today</span> <span class="uj-mgmt-n" :data-tip="$store.ui.lang==='en' ? 'People late today' : 'Orang lewat hari ini'">{{ count($lateness) }}</span></span>
+            <span><span x-text="$store.ui.lang==='en' ? 'Lateness today' : 'Lewat hari ini'">Lateness today</span> <span class="uj-mgmt-n" data-late-count :data-tip="$store.ui.lang==='en' ? 'People late today' : 'Orang lewat hari ini'">{{ $lateCount }}</span></span>
             <span aria-hidden="true" x-text="lateOpen ? '−' : '+'">&minus;</span>
         </button>
         <div class="uj-mgmt-body" x-show="lateOpen">
@@ -78,13 +81,31 @@
             @empty
                 <div class="uj-mgmt-empty" x-text="$store.ui.lang==='en' ? 'Nobody late today.' : 'Tiada yang lewat hari ini.'">Nobody late today.</div>
             @endforelse
-            @if ($compact && count($lateness) > $peek)
-                <div class="uj-mgmt-more">
-                    <button type="button" class="uj-mgmt-btn" @click="lateAll = ! lateAll"
-                            x-text="lateAll ? ($store.ui.lang==='en' ? 'Show fewer' : 'Tunjuk kurang') : ($store.ui.lang==='en' ? @js('Show all '.count($lateness)) : @js('Tunjuk semua '.count($lateness)))">Show all {{ count($lateness) }}</button>
-                    <a href="{{ route('management.exceptions') }}" x-text="$store.ui.lang==='en' ? 'Open exceptions page' : 'Buka halaman pengecualian'">Open exceptions page</a>
+            @if ($notIn !== [])
+                <div class="uj-mgmt-group" data-not-in>
+                    <span x-text="$store.ui.lang==='en' ? 'Not clocked in' : 'Belum clock-in'">Not clocked in</span>
+                    <span class="uj-mgmt-n" data-not-in-count :data-tip="$store.ui.lang==='en' ? 'No clock-in yet today' : 'Belum clock-in hari ini'">{{ count($notIn) }}</span>
                 </div>
+                @foreach ($notIn as $i => $row)
+                    <div class="uj-mgmt-row" data-late-row="{{ $row['employee_id'] }}" x-show="{{ $i >= $peek ? 'lateAll && ' : '' }}hit(@js($row['name']))">
+                        <span class="uj-mgmt-name">{{ $row['name'] }}</span>
+                        <span class="uj-mgmt-status" x-text="$store.ui.lang==='en' ? @js($row['status_en']) : @js($row['status_ms'])">{{ $row['status_en'] }}</span>
+                    </div>
+                @endforeach
             @endif
+            @if (! $compact && isset($mgmt['sub']))
+                <p class="uj-mgmt-rule" x-text="$store.ui.lang==='en' ? @js($mgmt['sub']['en']) : @js($mgmt['sub']['ms'])">{{ $mgmt['sub']['en'] }}</p>
+            @endif
+            <div class="uj-mgmt-more">
+                @if ($compact && (count($lateness) > $peek || count($notIn) > $peek))
+                    <button type="button" class="uj-mgmt-btn" @click="lateAll = ! lateAll"
+                            x-text="lateAll ? ($store.ui.lang==='en' ? 'Show fewer' : 'Tunjuk kurang') : ($store.ui.lang==='en' ? 'Show all' : 'Tunjuk semua')">Show all</button>
+                    <a href="{{ route('management.exceptions') }}" x-text="$store.ui.lang==='en' ? 'Open exceptions page' : 'Buka halaman pengecualian'">Open exceptions page</a>
+                @endif
+                @isset($mgmt['reportUrl'])
+                    <a href="{{ $mgmt['reportUrl'] }}" data-report-link x-text="$store.ui.lang==='en' ? 'Today\'s attendance report' : 'Laporan kehadiran hari ini'">Today's attendance report</a>
+                @endisset
+            </div>
         </div>
     </div>
     <div class="uj-mgmt-panel" data-panel="overdue">

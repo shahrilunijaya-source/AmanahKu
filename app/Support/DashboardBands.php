@@ -8,6 +8,7 @@ use App\Attendance\HolidayEve;
 use App\Models\BigDeal;
 use App\Models\Employee;
 use App\Models\VictoryBell;
+use App\Tenancy\CurrentTenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
@@ -351,15 +352,26 @@ final class DashboardBands
      * FINAL_APPROVAL_ROLES (CR32Test pins exactly one band, quiet day or not) — an
      * empty panel just shows its own "nothing to show" line.
      *
-     * @param  list<array{employee_id:int,name:string,status_en:string,status_ms:string}>  $lateness
+     * The sub line states the report's own rule, with the grace read from the company setting.
+     *
+     * @param  array{late: list<array<string, mixed>>, unverified: list<array<string, mixed>>, not_in: list<array<string, mixed>>}  $lateness  ManagementExceptions::lateness()
      * @param  list<array{owner_id:int,owner_name:string,cards:list<array{id:int,title:string,days_overdue:int}>}>  $overdue
      */
     public static function managementSlot(array $lateness, array $overdue, string $scope = 'company'): array
     {
+        $grace = (int) (app(CurrentTenant::class)->get()->late_grace_minutes ?? 0);
+        [$afterEn, $afterMs] = $grace > 0
+            ? ["more than {$grace} minutes after", "lebih {$grace} minit selepas"]
+            : ['after', 'selepas'];
+
         return [
             'kicker' => ['en' => 'Management', 'ms' => 'Pengurusan'],
             'title' => ['en' => 'Lateness today and overdue tasks', 'ms' => 'Lewat hari ini dan tugasan tertunggak'],
-            'sub' => ['en' => 'Excludes leave, WFH and client-site staff. No grace applied.', 'ms' => 'Tidak termasuk cuti, WFH dan lapangan pelanggan. Tiada tempoh bertolak ansur.'],
+            'sub' => [
+                'en' => "Late means clocking in {$afterEn} the start time, as in the attendance report. Minutes count from the start time. Staff on leave, a public holiday or a day off are not listed.",
+                'ms' => "Lewat bermaksud clock-in {$afterMs} waktu mula, sama seperti laporan kehadiran. Minit dikira dari waktu mula. Staf yang bercuti, cuti umum atau hari rehat tidak disenaraikan.",
+            ],
+            'reportUrl' => route('app.screen', 'attendance-report').'?gran=day&lens=late',
             'lateness' => $lateness,
             'overdue' => $overdue,
             'scope' => $scope,

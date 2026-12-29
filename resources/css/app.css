@@ -5665,6 +5665,8 @@ form.uj-or-fields { padding: 20px; }
 .uj-mgmt-empty { color:var(--muted-soft); font-size:12.5px; padding:4px 2px; }
 .uj-mgmt-more { display:flex; align-items:center; gap:12px; padding:8px 2px 2px; font-size:12px; }
 .uj-mgmt-more a { color:inherit; opacity:.85; text-decoration:underline; text-underline-offset:2px; }
+.uj-mgmt-group { display:flex; align-items:center; gap:8px; margin-top:8px; padding:6px 2px 2px; border-top:1px solid var(--hairline-soft); font:600 12px var(--font-sans); color:var(--muted); }
+.uj-mgmt-rule { margin:8px 2px 0; font-size:12px; color:var(--muted); line-height:1.45; }
 .uj-mgmt-acts { display:inline-flex; gap:6px; flex-shrink:0; margin-left:auto; }
 .uj-mgmt-card .uj-mgmt-card-title { flex:1 1 200px; }
 .uj-mgmt-n { display:inline-block; min-width:18px; padding:0 6px; border-radius:999px; background:rgba(0,0,0,.12); font:600 11px/18px var(--font-sans); text-align:center; vertical-align:1px; }

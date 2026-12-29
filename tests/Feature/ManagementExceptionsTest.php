@@ -116,9 +116,9 @@ class ManagementExceptionsTest extends TestCase
         $atEnd = $this->person($this->tenant, 'At End');
         $justAfter = $this->person($this->tenant, 'Just After');
 
-        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $atStart->id, 'date' => self::TODAY, 'clock_in' => '09:00:00', 'expected_start' => '09:00:00', 'type' => 'standard']);
-        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $atEnd->id, 'date' => self::TODAY, 'clock_in' => '10:00:00', 'expected_start' => '09:00:00', 'type' => 'standard']);
-        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $justAfter->id, 'date' => self::TODAY, 'clock_in' => '10:00:01', 'expected_start' => '09:00:00', 'type' => 'standard']);
+        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $atStart->id, 'date' => self::TODAY, 'clock_in' => '09:00:00', 'expected_start' => '09:00:00', 'type' => 'standard', 'status' => 'late']);
+        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $atEnd->id, 'date' => self::TODAY, 'clock_in' => '10:00:00', 'expected_start' => '09:00:00', 'type' => 'standard', 'status' => 'late']);
+        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $justAfter->id, 'date' => self::TODAY, 'clock_in' => '10:00:01', 'expected_start' => '09:00:00', 'type' => 'standard', 'status' => 'late']);
 
         $this->actingIn($this->tenant, $hr)
             ->postJson('/app/attendance/incidents', ['starts_at' => self::TODAY.' 09:00:00', 'ends_at' => self::TODAY.' 10:00:00', 'note' => 'Outage'])
@@ -136,6 +136,8 @@ class ManagementExceptionsTest extends TestCase
         $start = strpos($html, 'data-late-row="'.$justAfter->id.'"');
         $end = strpos($html, 'data-late-row=', $start + 10);
         $this->assertStringNotContainsString('Unverified', substr($html, $start, $end === false ? 600 : $end - $start));
+        // Unverified rows are listed but not counted: only Just After is late.
+        $this->assertMatchesRegularExpression('/data-late-count[^>]*>1</', $html);
     }
 
     #[Test]
