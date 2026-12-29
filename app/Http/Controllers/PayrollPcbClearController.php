@@ -26,7 +26,7 @@ class PayrollPcbClearController extends Controller
     {
         [$employee, $year] = $this->target($request);
         PayrollPcbClear::firstOrCreate(['employee_id' => $employee->id, 'year' => $year], ['cleared_by_id' => $request->user()?->id]);
-        // A TP3 joiner with our own months missing is "checked", not "no other pay" (PcbMissingPay tp3_gap).
+        // A TP3 joiner marked before the take-on row could hold their own months is "checked", not "no other pay".
         if ($this->hasTp3($employee, $year)) {
             AuditLog::record('Marked checked (PCB reminder)', $employee->name.' · '.$year);
 
@@ -49,7 +49,7 @@ class PayrollPcbClearController extends Controller
     private function hasTp3(Employee $employee, int $year): bool
     {
         return PayrollOpeningFigure::where('employee_id', $employee->id)->where('year', $year)
-            ->whereNotNull('previous_employer')->where('previous_employer', '!=', '')->exists();
+            ->where('kind', PayrollOpeningFigure::TP3)->exists();
     }
 
     /** @return array{0: Employee, 1: int} */

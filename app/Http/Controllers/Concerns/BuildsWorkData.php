@@ -783,7 +783,8 @@ trait BuildsWorkData
             // Current staff, plus leavers who have take-on figures so HR can still check them.
             'openingEmployees' => Employee::where(fn ($q) => $q->whereNull('archived_at')
                 ->orWhereIn('id', PayrollOpeningFigure::select('employee_id')))->with(['department', 'employmentType'])->orderBy('name')->get(),
-            'openingFigures' => PayrollOpeningFigure::get()->groupBy('employee_id'),
+            // The take-on rows only; a previous employer's TP3 is edited on the profile.
+            'openingFigures' => PayrollOpeningFigure::where('kind', PayrollOpeningFigure::TAKEON)->get()->groupBy('employee_id'),
             // PCB reminder: staff whose earlier pay this year is missing (PcbMissingPay), for this month's payroll.
             // Same default payroll month as the Process Payroll wizard.
             'pcbPeriod' => $pcbPeriod = $request->route('screen') === 'payroll-transaction' ? $this->defaultPayrollPeriod() : null,

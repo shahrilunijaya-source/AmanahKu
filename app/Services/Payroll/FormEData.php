@@ -91,8 +91,7 @@ final class FormEData
             ->where(fn ($q) => $q->where('pcb', '>', 0)->orWhere('pcb_additional', '>', 0))
             ->distinct()->pluck('employee_id')
             ->merge(PayrollOpeningFigure::where('tenant_id', $tenant->id)->where('year', $year)->where('pcb_paid', '>', 0)
-                ->where(fn ($q) => $q->whereNull('previous_employer')->orWhere('previous_employer', ''))
-                ->pluck('employee_id'))
+                ->where('kind', PayrollOpeningFigure::TAKEON)->pluck('employee_id'))
             ->unique()->count();
 
         // A3 — joined within the calendar year.

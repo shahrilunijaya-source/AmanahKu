@@ -19,7 +19,7 @@
 @endphp
 
 @if ($canEditSalaryStructure ?? false)
-    {{-- TP3 / previous employment figures: one PayrollOpeningFigure per year, posted to payroll.opening (back() returns here). --}}
+    {{-- TP3 / previous employment figures: the TP3 PayrollOpeningFigure of each year, posted to payroll.opening (back() returns here). The take-on row lives on Transaction > Take On. --}}
     <div style="display:flex;flex-direction:column;gap:10px;">
         <div class="uj-section-head">{!! $L('Previous Employment Figures (TP3)', 'Angka Pekerjaan Terdahulu (TP3)') !!}</div>
         @forelse ($openingFigures as $o)

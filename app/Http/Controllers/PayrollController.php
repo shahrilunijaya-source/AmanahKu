@@ -234,6 +234,7 @@ class PayrollController extends Controller
         $data = $request->validate([
             'employee_id' => ['required', Rule::exists('employees', 'id')->where('tenant_id', $tid)],
             'year' => ['required', 'integer', 'min:2000', 'max:2100'],
+            'kind' => ['nullable', Rule::in([PayrollOpeningFigure::TP3, PayrollOpeningFigure::TAKEON])],
             'gross' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
             'epf' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
             'pcb_paid' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
@@ -252,9 +253,11 @@ class PayrollController extends Controller
             ...array_fill_keys(array_map(fn ($k) => 'ea.'.$k, PayrollOpeningFigure::EA_TEXT), ['nullable', 'string', 'max:200']),
         ]);
 
-        // Only the fields the form sent are written: the profile's TP3 form and the
-        // Take On tab each hold a different part of the same row.
-        $row = PayrollOpeningFigure::firstOrNew(['tenant_id' => $tid, 'employee_id' => $data['employee_id'], 'year' => $data['year']]);
+        // The profile's TP3 form sends kind=tp3 and the Take On tab kind=takeon, so each edits
+        // its own row. Without a kind, the old rule decides: a named previous employer is a TP3.
+        // Only the fields the form sent are written.
+        $kind = $data['kind'] ?? (blank($data['previous_employer'] ?? null) ? PayrollOpeningFigure::TAKEON : PayrollOpeningFigure::TP3);
+        $row = PayrollOpeningFigure::firstOrNew(['tenant_id' => $tid, 'employee_id' => $data['employee_id'], 'year' => $data['year'], 'kind' => $kind]);
         foreach (['gross', 'epf', 'pcb_paid', 'zakat_paid', 'additional_gross', 'additional_epf', 'socso', 'eis', 'optional_deductions', 'exempt_allowances', 'medical_claimed'] as $f) {
             if (array_key_exists($f, $data)) {
                 $row->{$f} = $data[$f] ?? 0;
@@ -272,7 +275,7 @@ class PayrollController extends Controller
         $row->save();
 
         $name = Employee::find($data['employee_id'])?->name;
-        AuditLog::record('Updated payroll opening figures', $name.' · '.$data['year']);
+        AuditLog::record('Updated payroll opening figures', $name.' · '.$data['year'].' · '.($kind === PayrollOpeningFigure::TP3 ? 'TP3' : 'take-on'));
 
         return back()->with('ok', 'Opening figures saved for '.$name.' ('.$data['year'].').');
     }
@@ -280,8 +283,8 @@ class PayrollController extends Controller
     /**
      * Take On in bulk: HR uploads the Summary tab of their own salary listing instead of
      * keying each person in (see TakeOnImport for how its columns map). All or nothing:
-     * one bad row saves no one. Only the fields the listing carries are written, so TP3
-     * details and EA lines it has no column for stay as they were.
+     * one bad row saves no one. It writes the take-on row only, and only the fields the
+     * listing carries, so EA lines it has no column for stay as they were.
      */
     /**
      * Step 1 of the salary listing import: read the file into rows for HR to review on the
@@ -308,7 +311,6 @@ class PayrollController extends Controller
         return response()->json([
             'rows' => $rows,
             'staff' => $employees->map(fn (Employee $e) => ['id' => $e->id, 'name' => $e->name, 'staff_id' => $e->staff_id, 'current' => $e->status !== 'resigned'])->values(),
-            'tp3' => $this->tp3EmployeeIds((int) $data['year'], $employees->pluck('id')->all()),
         ]);
     }
 
@@ -335,16 +337,11 @@ class PayrollController extends Controller
         }
 
         $employees = Employee::whereIn('id', array_column($picked, 'employee_id'))->get(['id', 'name', 'status']);
-        $tp3 = $this->tp3EmployeeIds((int) $data['year'], $employees->pluck('id')->all());
         $problems = [];
         foreach ($picked as $r) {
             $rowProblems = $import->problems($r['values']);
             if (! $employees->contains('id', $r['employee_id'])) {
                 $rowProblems['employee_id'] = 'Not a staff member here.';
-            } elseif (in_array($r['employee_id'], $tp3, true)) {
-                // A previous employer's Form TP3 is a different kind of take-on (see
-                // PayrollOpeningFigure::isTakeOn()); the listing must not overwrite it.
-                $rowProblems['employee_id'] = 'Already has a previous employer\'s Form TP3 for '.$data['year'].'. Enter their figures by hand.';
             }
             if ($rowProblems !== []) {
                 $problems[$r['line']] = $rowProblems;
@@ -357,7 +354,8 @@ class PayrollController extends Controller
         $figures = $import->figures(array_map(fn ($r) => ['employee_id' => (int) $r['employee_id'], 'values' => $r['values']], $picked));
         DB::transaction(function () use ($figures, $tid, $data) {
             foreach ($figures as $employeeId => ['columns' => $columns, 'ea' => $ea]) {
-                $row = PayrollOpeningFigure::firstOrNew(['tenant_id' => $tid, 'employee_id' => $employeeId, 'year' => $data['year']]);
+                // The take-on row only: a previous employer's TP3 is a row of its own and stays as it is.
+                $row = PayrollOpeningFigure::firstOrNew(['tenant_id' => $tid, 'employee_id' => $employeeId, 'year' => $data['year'], 'kind' => PayrollOpeningFigure::TAKEON]);
                 $row->fill($columns);
                 // A zero from the listing clears the line, the same way a blank does on the form.
                 $row->ea_lines = array_filter(array_merge($row->ea_lines ?? [], $ea), fn ($v) => ! is_numeric($v) || (float) $v != 0);
@@ -375,19 +373,6 @@ class PayrollController extends Controller
         session()->flash('ok', $msg);
 
         return response()->json(['message' => $msg]);
-    }
-
-    /**
-     * Which of these employees already hold a previous employer's Form TP3 for the year.
-     *
-     * @param  list<int>  $employeeIds
-     * @return list<int>
-     */
-    private function tp3EmployeeIds(int $year, array $employeeIds): array
-    {
-        return PayrollOpeningFigure::where('year', $year)->whereIn('employee_id', $employeeIds)
-            ->whereNotNull('previous_employer')->where('previous_employer', '!=', '')
-            ->pluck('employee_id')->map(fn ($id) => (int) $id)->values()->all();
     }
 
     // ── Fixed Transactions (recurring per-employee pay/deduction lines) ────────────

@@ -20,7 +20,7 @@ use App\Models\Payslip;
  * payslip being viewed — a draft/approved run can still change, so it must never leak
  * into another month's YTD.
  *
- * Employer-side and SKBBK openings come from the take-on row's `ea_lines`
+ * Employer-side and SKBBK openings come from the opening rows' `ea_lines`
  * (employer_epf, employer_socso, employer_eis, skbbk); a row without them starts at 0.
  */
 final class PayslipYearToDate
@@ -34,10 +34,11 @@ final class PayslipYearToDate
         $run = $payslip->payrollRun;
         [$year] = explode('-', $run->period);
 
-        $opening = PayrollOpeningFigure::where('tenant_id', $employee->tenant_id)
+        // A previous employer's TP3 and this company's own take-on row both count, as PCB does.
+        $openings = PayrollOpeningFigure::where('tenant_id', $employee->tenant_id)
             ->where('employee_id', $employee->id)
             ->where('year', (int) $year)
-            ->first();
+            ->get();
 
         $priorPaid = Payslip::where('tenant_id', $employee->tenant_id)
             ->where('employee_id', $employee->id)
@@ -51,16 +52,12 @@ final class PayslipYearToDate
             'ytd' => round($opening + $priorSum + $month, 2),
         ];
 
-        // Larastan false-positives "nullsafe.neverNull" on `$opening?->x ?? 0` below even
-        // though ->first() is genuinely nullable — an employee with no take-on row is the
-        // common case, not an edge case, so this is NOT dead code. Written as an explicit
-        // null check instead of ?-> to sidestep the false positive rather than silence it.
-        $openingEpf = ($opening !== null ? $opening->epf : null) ?? 0;
-        $openingAdditionalEpf = ($opening !== null ? $opening->additional_epf : null) ?? 0;
-        $openingSocso = ($opening !== null ? $opening->socso : null) ?? 0;
-        $openingEis = ($opening !== null ? $opening->eis : null) ?? 0;
-        $openingPcbPaid = ($opening !== null ? $opening->pcb_paid : null) ?? 0;
-        $line = fn (string $box) => $opening !== null ? $opening->line($box) : 0.0;
+        $openingEpf = $openings->sum('epf');
+        $openingAdditionalEpf = $openings->sum('additional_epf');
+        $openingSocso = $openings->sum('socso');
+        $openingEis = $openings->sum('eis');
+        $openingPcbPaid = $openings->sum('pcb_paid');
+        $line = fn (string $box) => (float) $openings->sum(fn (PayrollOpeningFigure $o) => $o->line($box));
 
         return [
             'epf' => [

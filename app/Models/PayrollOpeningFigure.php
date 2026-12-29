@@ -8,10 +8,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * "Payroll Figures Take On" — what a previous employer or previous payroll system
- * already paid an employee earlier in a calendar year. One row per tenant/employee/
- * year. Without this, anyone who joins mid-year (or any company switching to this app
- * mid-year) gets a wrong PCB for the rest of the year and a wrong EA form, because
- * PcbYearToDate has no way to see pay that happened outside this app.
+ * already paid an employee earlier in a calendar year. Up to two rows per tenant/
+ * employee/year, one of each `kind`: 'tp3' (a previous employer, profile > Experience)
+ * and 'takeon' (this company before AmanahKu, Transaction > Take On). Without this,
+ * anyone who joins mid-year (or any company switching to this app mid-year) gets a
+ * wrong PCB for the rest of the year and a wrong EA form, because PcbYearToDate has
+ * no way to see pay that happened outside this app.
  *
  * Most of this table is LHDN's Form TP3 in database form. `previous_employer` and
  * `previous_employer_tin` are TP3 section A; `optional_deductions` is section D's ∑LP.
@@ -26,8 +28,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * The same row is also Worksy's "Payroll Figures Take On": what THIS company already
  * paid before it moved its payroll here, one year-to-date figure per Form EA line.
  * Lines without a column of their own sit in `ea_lines` (EA_AMOUNTS, EA_TEXT).
- * A row with no `previous_employer` is this company's own pay and is counted on its
- * EA form; a row naming a previous employer is a TP3 and is not (see isTakeOn()).
+ * A take-on row is this company's own pay and is counted on its EA form; a TP3 row is
+ * not (see isTakeOn()). PCB counts both.
  *
  * `medical_claimed` is not pay at all: medical claims the old system already paid this
  * year, counted only against the yearly medical claim cap (Employee::medicalClaimedIn()).
@@ -38,10 +40,15 @@ class PayrollOpeningFigure extends Model
 {
     use BelongsToTenant;
 
+    public const string TP3 = 'tp3';
+
+    public const string TAKEON = 'takeon';
+
     /** @var list<string> */
     protected $fillable = [
         'employee_id',
         'year',
+        'kind',
         'gross',
         'epf',
         'pcb_paid',
@@ -104,14 +111,18 @@ class PayrollOpeningFigure extends Model
         return (float) ($this->ea_lines[$box] ?? 0);
     }
 
-    /**
-     * This company's own earlier pay (Worksy take-on) rather than a previous employer's
-     * Form TP3. ponytail: told apart by whether a previous employer is named; add an
-     * explicit flag if one person ever needs both kinds in the same year.
-     */
+    /** A row saved without a kind gets the rule used before `kind` existed: a named previous employer is a TP3. */
+    protected static function booted(): void
+    {
+        static::creating(function (self $row) {
+            $row->kind ??= blank($row->previous_employer) ? self::TAKEON : self::TP3;
+        });
+    }
+
+    /** This company's own earlier pay (Worksy take-on) rather than a previous employer's Form TP3. */
     public function isTakeOn(): bool
     {
-        return blank($this->previous_employer);
+        return $this->kind === self::TAKEON;
     }
 
     public function employee(): BelongsTo

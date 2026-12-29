@@ -1,0 +1,601 @@
+{
+    "tp3": {
+        "payslip_pcb": [
+            [
+                "2026-05",
+                181.9,
+                0.0
+            ],
+            [
+                "2026-06",
+                181.9,
+                0.0
+            ],
+            [
+                "2026-07",
+                181.9,
+                0.0
+            ],
+            [
+                "2026-08",
+                181.9,
+                0.0
+            ]
+        ],
+        "pcb_ytd_2026_09": {
+            "grossY": 45000.0,
+            "epfK": 4950.0,
+            "zakatZ": 50.0,
+            "mtdPaidX": 1327.6,
+            "optionalDeductions": 500.0,
+            "currentOptionalDeductions": 0.0,
+            "currentZakat": 0.0
+        },
+        "payslip_ytd_aug": {
+            "epf": {
+                "employee": {
+                    "month": 660.0,
+                    "ytd": 4950.0
+                },
+                "employer": {
+                    "month": 720.0,
+                    "ytd": 2880.0
+                }
+            },
+            "socso": {
+                "employee": {
+                    "month": 29.75,
+                    "ytd": 219.0
+                },
+                "employer": {
+                    "month": 104.15,
+                    "ytd": 416.6
+                }
+            },
+            "eis": {
+                "employee": {
+                    "month": 11.9,
+                    "ytd": 67.6
+                },
+                "employer": {
+                    "month": 11.9,
+                    "ytd": 47.6
+                }
+            },
+            "pcb": {
+                "employee": {
+                    "month": 181.9,
+                    "ytd": 1327.6
+                }
+            },
+            "hrdf": {
+                "employer": {
+                    "month": 0.0,
+                    "ytd": 0.0
+                }
+            },
+            "skbbk": {
+                "employee": {
+                    "month": 0.0,
+                    "ytd": 0.0
+                }
+            }
+        },
+        "ea": {
+            "year": 2026,
+            "employer": {
+                "name": "Acme",
+                "address": null,
+                "income_tax_reference_no": null
+            },
+            "employee": {
+                "name": "Aina Tp3",
+                "staff_id": "AC00001",
+                "nric": "900101-14-5501",
+                "income_tax_no": "SG1"
+            },
+            "employment_income": {
+                "by_category": {
+                    "unclassified": 24000.0
+                },
+                "overtime_total": 0.0,
+                "taxable_total": 24000.0,
+                "tax_exempt_total": 0.0,
+                "exempt_cap_candidates_total": 0.0
+            },
+            "deductions": {
+                "epf_employee": 2640.0,
+                "socso_employee": 119.0,
+                "eis_employee": 47.6,
+                "skbbk_employee": 0.0,
+                "zakat": 0.0,
+                "pcb_total": 727.6,
+                "cp38": 0.0
+            },
+            "take_on": null,
+            "previous_employment": {
+                "previous_employer": "Old Co Sdn Bhd",
+                "previous_employer_tin": "C2584563200",
+                "gross": 20000.0,
+                "additional_gross": 1000.0,
+                "epf": 2200.0,
+                "additional_epf": 110.0,
+                "socso": 100.0,
+                "eis": 20.0,
+                "zakat_paid": 50.0,
+                "pcb_paid": 600.0,
+                "exempt_allowances": 300.0
+            }
+        },
+        "cp8d": {
+            "name": "Aina Tp3",
+            "tin": "1",
+            "identification": "900101145501",
+            "category": 1,
+            "employee_status": null,
+            "retirement_or_end_date": null,
+            "tax_borne_by_employer": null,
+            "children_count": null,
+            "total_qualifying_child_relief": null,
+            "total_gross_remuneration": 24000.0,
+            "benefits_in_kind": null,
+            "living_accommodation": null,
+            "esos_benefit": null,
+            "tax_exempt_allowances": 0.0,
+            "tp1_relief": null,
+            "tp1_zakat": null,
+            "epf_contribution": 2640.0,
+            "zakat_salary_deduction": 0.0,
+            "mtd": 727.6,
+            "cp38": 0.0,
+            "medical_insurance": null,
+            "socso_contribution": 119.0,
+            "incomplete": [
+                {
+                    "field": "Field 7",
+                    "label": "Tax borne by employer"
+                },
+                {
+                    "field": "Field 5",
+                    "label": "Employee status"
+                },
+                {
+                    "field": "Field 6",
+                    "label": "Date of retirement / end of contract"
+                }
+            ]
+        },
+        "cp22_e1": "Old Co Sdn Bhd",
+        "medical_claimed": 0.0
+    },
+    "takeon": {
+        "payslip_pcb": [
+            [
+                "2026-05",
+                444.75,
+                0.0
+            ],
+            [
+                "2026-06",
+                444.75,
+                0.0
+            ],
+            [
+                "2026-07",
+                444.75,
+                0.0
+            ],
+            [
+                "2026-08",
+                444.75,
+                0.0
+            ]
+        ],
+        "pcb_ytd_2026_09": {
+            "grossY": 59200.0,
+            "epfK": 6380.0,
+            "zakatZ": 40.0,
+            "mtdPaidX": 2679.0,
+            "optionalDeductions": 0.0,
+            "currentOptionalDeductions": 0.0,
+            "currentZakat": 0.0
+        },
+        "payslip_ytd_aug": {
+            "epf": {
+                "employee": {
+                    "month": 770.0,
+                    "ytd": 6380.0
+                },
+                "employer": {
+                    "month": 840.0,
+                    "ytd": 7260.0
+                }
+            },
+            "socso": {
+                "employee": {
+                    "month": 29.75,
+                    "ytd": 239.0
+                },
+                "employer": {
+                    "month": 104.15,
+                    "ytd": 916.6
+                }
+            },
+            "eis": {
+                "employee": {
+                    "month": 11.9,
+                    "ytd": 71.6
+                },
+                "employer": {
+                    "month": 11.9,
+                    "ytd": 107.6
+                }
+            },
+            "pcb": {
+                "employee": {
+                    "month": 444.75,
+                    "ytd": 2679.0
+                }
+            },
+            "hrdf": {
+                "employer": {
+                    "month": 0.0,
+                    "ytd": 0.0
+                }
+            },
+            "skbbk": {
+                "employee": {
+                    "month": 0.0,
+                    "ytd": 10.0
+                }
+            }
+        },
+        "ea": {
+            "year": 2026,
+            "employer": {
+                "name": "Acme",
+                "address": null,
+                "income_tax_reference_no": null
+            },
+            "employee": {
+                "name": "Badrul Takeon",
+                "staff_id": "AC00002",
+                "nric": "900101-14-5502",
+                "income_tax_no": "SG1"
+            },
+            "employment_income": {
+                "by_category": {
+                    "unclassified": 28000.0,
+                    "B1(a)": 30000.0,
+                    "B1(c)": 1200.0
+                },
+                "overtime_total": 0.0,
+                "taxable_total": 59200.0,
+                "tax_exempt_total": 0.0,
+                "exempt_cap_candidates_total": 0.0
+            },
+            "deductions": {
+                "epf_employee": 6380.0,
+                "socso_employee": 239.0,
+                "eis_employee": 71.6,
+                "skbbk_employee": 10.0,
+                "zakat": 0.0,
+                "pcb_total": 2679.0,
+                "cp38": 0.0
+            },
+            "take_on": {
+                "d4": 100.0,
+                "d5a": 0.0,
+                "d5b": 40.0,
+                "d6": 0.0,
+                "b1c_details": "Phone"
+            },
+            "previous_employment": null
+        },
+        "cp8d": {
+            "name": "Badrul Takeon",
+            "tin": "1",
+            "identification": "900101145502",
+            "category": 1,
+            "employee_status": null,
+            "retirement_or_end_date": null,
+            "tax_borne_by_employer": null,
+            "children_count": null,
+            "total_qualifying_child_relief": null,
+            "total_gross_remuneration": 59200.0,
+            "benefits_in_kind": null,
+            "living_accommodation": null,
+            "esos_benefit": null,
+            "tax_exempt_allowances": 0.0,
+            "tp1_relief": null,
+            "tp1_zakat": null,
+            "epf_contribution": 6380.0,
+            "zakat_salary_deduction": 0.0,
+            "mtd": 2679.0,
+            "cp38": 0.0,
+            "medical_insurance": null,
+            "socso_contribution": 239.0,
+            "incomplete": [
+                {
+                    "field": "Field 7",
+                    "label": "Tax borne by employer"
+                },
+                {
+                    "field": "Field 5",
+                    "label": "Employee status"
+                },
+                {
+                    "field": "Field 6",
+                    "label": "Date of retirement / end of contract"
+                }
+            ]
+        },
+        "cp22_e1": null,
+        "medical_claimed": 250.0
+    },
+    "neither": {
+        "payslip_pcb": [
+            [
+                "2026-05",
+                0.0,
+                0.0
+            ],
+            [
+                "2026-06",
+                0.0,
+                0.0
+            ],
+            [
+                "2026-07",
+                0.0,
+                0.0
+            ],
+            [
+                "2026-08",
+                0.0,
+                0.0
+            ]
+        ],
+        "pcb_ytd_2026_09": {
+            "grossY": 16000.0,
+            "epfK": 1760.0,
+            "zakatZ": 0.0,
+            "mtdPaidX": 0.0,
+            "optionalDeductions": 0.0,
+            "currentOptionalDeductions": 0.0,
+            "currentZakat": 0.0
+        },
+        "payslip_ytd_aug": {
+            "epf": {
+                "employee": {
+                    "month": 440.0,
+                    "ytd": 1760.0
+                },
+                "employer": {
+                    "month": 520.0,
+                    "ytd": 2080.0
+                }
+            },
+            "socso": {
+                "employee": {
+                    "month": 19.75,
+                    "ytd": 79.0
+                },
+                "employer": {
+                    "month": 69.15,
+                    "ytd": 276.6
+                }
+            },
+            "eis": {
+                "employee": {
+                    "month": 7.9,
+                    "ytd": 31.6
+                },
+                "employer": {
+                    "month": 7.9,
+                    "ytd": 31.6
+                }
+            },
+            "pcb": {
+                "employee": {
+                    "month": 0.0,
+                    "ytd": 0.0
+                }
+            },
+            "hrdf": {
+                "employer": {
+                    "month": 0.0,
+                    "ytd": 0.0
+                }
+            },
+            "skbbk": {
+                "employee": {
+                    "month": 0.0,
+                    "ytd": 0.0
+                }
+            }
+        },
+        "ea": {
+            "year": 2026,
+            "employer": {
+                "name": "Acme",
+                "address": null,
+                "income_tax_reference_no": null
+            },
+            "employee": {
+                "name": "Chong Neither",
+                "staff_id": "AC00003",
+                "nric": "900101-14-5503",
+                "income_tax_no": "SG1"
+            },
+            "employment_income": {
+                "by_category": {
+                    "unclassified": 16000.0
+                },
+                "overtime_total": 0.0,
+                "taxable_total": 16000.0,
+                "tax_exempt_total": 0.0,
+                "exempt_cap_candidates_total": 0.0
+            },
+            "deductions": {
+                "epf_employee": 1760.0,
+                "socso_employee": 79.0,
+                "eis_employee": 31.6,
+                "skbbk_employee": 0.0,
+                "zakat": 0.0,
+                "pcb_total": 0.0,
+                "cp38": 0.0
+            },
+            "take_on": null,
+            "previous_employment": null
+        },
+        "cp8d": {
+            "name": "Chong Neither",
+            "tin": "1",
+            "identification": "900101145503",
+            "category": 1,
+            "employee_status": null,
+            "retirement_or_end_date": null,
+            "tax_borne_by_employer": null,
+            "children_count": null,
+            "total_qualifying_child_relief": null,
+            "total_gross_remuneration": 16000.0,
+            "benefits_in_kind": null,
+            "living_accommodation": null,
+            "esos_benefit": null,
+            "tax_exempt_allowances": 0.0,
+            "tp1_relief": null,
+            "tp1_zakat": null,
+            "epf_contribution": 1760.0,
+            "zakat_salary_deduction": 0.0,
+            "mtd": 0.0,
+            "cp38": 0.0,
+            "medical_insurance": null,
+            "socso_contribution": 79.0,
+            "incomplete": [
+                {
+                    "field": "Field 7",
+                    "label": "Tax borne by employer"
+                },
+                {
+                    "field": "Field 5",
+                    "label": "Employee status"
+                },
+                {
+                    "field": "Field 6",
+                    "label": "Date of retirement / end of contract"
+                }
+            ]
+        },
+        "cp22_e1": null,
+        "medical_claimed": 0.0
+    },
+    "paid_in": [
+        "Aina Tp3",
+        "Badrul Takeon",
+        "Chong Neither"
+    ],
+    "form_e": {
+        "year": 2026,
+        "basic_particulars": {
+            "name": "Acme",
+            "employer_tin": "1234567890",
+            "category_of_employer": null,
+            "status_of_employer": null,
+            "tin_type_code": null,
+            "identification_no": null,
+            "passport_no": null,
+            "ssm_registration_no": null,
+            "address": null,
+            "postcode": null,
+            "city": null,
+            "state": null,
+            "country": null,
+            "telephone": null,
+            "handphone": null,
+            "email": null,
+            "furnish_of_cp8d": 1
+        },
+        "part_a": {
+            "a1": 3,
+            "a2": 2,
+            "a3": 1,
+            "a4": 0,
+            "a5": null,
+            "a6": null
+        },
+        "incomplete": [
+            {
+                "box": "Item 3",
+                "label": "Category of employer"
+            },
+            {
+                "box": "Item 4",
+                "label": "Status of employer"
+            },
+            {
+                "box": "Item 5",
+                "label": "Tax Identification No. (TIN) type code"
+            },
+            {
+                "box": "Item 7",
+                "label": "Passport no."
+            },
+            {
+                "box": "Item 9",
+                "label": "Postcode / city / state / country"
+            },
+            {
+                "box": "Item 11",
+                "label": "Handphone no."
+            },
+            {
+                "box": "A5 / A6",
+                "label": "Employees who ceased employment and left Malaysia, and whether reported to LHDNM"
+            },
+            {
+                "box": "Item 8",
+                "label": "Registration no. with SSM or others"
+            }
+        ]
+    },
+    "pcb_missing": {
+        "2026-01": [],
+        "2026-02": [
+            "Chong Neither"
+        ],
+        "2026-03": [
+            "Chong Neither"
+        ],
+        "2026-04": [
+            "Chong Neither"
+        ],
+        "2026-05": [
+            "Chong Neither"
+        ],
+        "2026-06": [
+            "Chong Neither"
+        ],
+        "2026-07": [
+            "Chong Neither"
+        ],
+        "2026-08": [
+            "Chong Neither"
+        ],
+        "2026-09": [
+            "Chong Neither"
+        ],
+        "2026-10": [
+            "Aina Tp3",
+            "Chong Neither"
+        ],
+        "2026-11": [
+            "Aina Tp3",
+            "Chong Neither"
+        ],
+        "2026-12": [
+            "Aina Tp3",
+            "Chong Neither"
+        ]
+    }
+}

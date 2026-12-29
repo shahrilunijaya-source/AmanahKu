@@ -6,6 +6,7 @@
 <form method="post" action="{{ route('payroll.opening') }}" style="display:flex;flex-direction:column;gap:10px;">
     @csrf
     <input type="hidden" name="employee_id" value="{{ $p->id }}" />
+    <input type="hidden" name="kind" value="tp3" />
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 14px;">
         <div><label style="{{ $lbl }}">{!! $L('Year', 'Tahun') !!}</label><input type="number" name="year" required min="2000" max="2100" value="{{ $ov('year', now()->year) }}" {{ $o ? 'readonly' : '' }} style="{{ $fs }}" /></div>
         <div><label style="{{ $lbl }}">{!! $L('Gross', 'Kasar') !!}</label>{!! $num('gross') !!}</div>

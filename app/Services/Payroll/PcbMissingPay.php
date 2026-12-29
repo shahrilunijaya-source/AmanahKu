@@ -13,9 +13,10 @@ use App\Models\Payslip;
 /**
  * Who may get too low a PCB because PcbYearToDate cannot see all their pay this year:
  * current payroll staff with at least one month before the payroll month that has no
- * finalized AmanahKu payslip, no PayrollOpeningFigure row for the year, and no HR
- * "no other pay this year" mark (PayrollPcbClear). Reads only; four queries whatever
- * the head count. Used by the Take On tab and the Process Payroll wizard.
+ * finalized AmanahKu payslip, no take-on row for the year (a TP3 row covers only the
+ * months before they joined), and no HR "no other pay this year" mark (PayrollPcbClear).
+ * Reads only; four queries whatever the head count. Used by the Take On tab and the
+ * Process Payroll wizard.
  */
 final class PcbMissingPay
 {
@@ -33,9 +34,9 @@ final class PcbMissingPay
         $employees = Employee::active()->whereHas('salaryStructure')
             ->where(fn ($q) => $q->whereNull('joined_at')->orWhere('joined_at', '<=', $year.'-12-31'))
             ->orderBy('name')->get(['id', 'name', 'staff_id', 'joined_at']);
-        // A take-on row (no previous employer) covers every earlier month; a TP3 row only
-        // the months before a joiner started here (PayrollOpeningFigure::isTakeOn()).
-        $openings = PayrollOpeningFigure::where('year', $year)->get(['employee_id', 'previous_employer']);
+        // A take-on row covers every earlier month; a TP3 row only the months before a
+        // joiner started here (PayrollOpeningFigure::isTakeOn()).
+        $openings = PayrollOpeningFigure::where('year', $year)->get(['employee_id', 'kind']);
         $covered = $openings->filter(fn (PayrollOpeningFigure $o) => $o->isTakeOn())->pluck('employee_id')
             ->merge(PayrollPcbClear::where('year', $year)->pluck('employee_id'))
             ->map(fn ($id) => (int) $id)->flip();
@@ -89,11 +90,10 @@ final class PcbMissingPay
                 return null;
             }
 
-            // TP3 in, but our own months still missing. One opening row per person per year
-            // cannot hold both, so there is nothing to fill in: HR checks it and marks it.
+            // TP3 in, but our own months still missing: they go in the take-on row.
             return $this->shape($e, $year, false, true, true,
-                'TP3 is in. Pay for '.$this->months($ours, self::MONTHS_EN).' '.$year.' here is not in the system yet.',
-                'TP3 dah ada. Gaji '.$this->months($ours, self::MONTHS_MS).' '.$year.' di sini belum ada dalam sistem.');
+                'TP3 is in. Pay for '.$this->months($ours, self::MONTHS_EN).' '.$year.' here is not in the system yet. Fill in Payroll Figures Take On.',
+                'TP3 dah ada. Gaji '.$this->months($ours, self::MONTHS_MS).' '.$year.' di sini belum ada dalam sistem. Isi Angka Pembukaan Gaji.');
         }
         if ($joined) {
             $date = $e->joined_at->day.' %s '.$year;
@@ -125,7 +125,7 @@ final class PcbMissingPay
             'year' => $year,
             'joined' => $joined,
             'own_missing' => $ownMissing,
-            // TP3 already in and our own months missing: no fill-in link, the button reads "Checked".
+            // TP3 already in and our own months missing: only the Take On link, no mark button.
             'tp3_gap' => $tp3Gap,
             'no_joined_date' => $e->joined_at === null,
             'en' => $en,

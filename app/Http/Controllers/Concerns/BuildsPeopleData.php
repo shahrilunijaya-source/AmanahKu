@@ -308,7 +308,7 @@ trait BuildsPeopleData
             'canEditWork' => $canEditWork,
             'attachmentGate' => $attachmentGate,
             'workSites' => $workGate && $canEditWork ? WorkSite::orderBy('name')->get(['id', 'name']) : collect(),
-            'openingFigures' => ($experienceGate && $canEditSalaryStructure) ? PayrollOpeningFigure::where('employee_id', $e->id)->orderByDesc('year')->get() : collect(),
+            'openingFigures' => ($experienceGate && $canEditSalaryStructure) ? PayrollOpeningFigure::where('employee_id', $e->id)->where('kind', PayrollOpeningFigure::TP3)->orderByDesc('year')->get() : collect(),
             // Also the Experience attachment picker, so a self-view never lists an HR-only file.
             'documents' => $experienceGate ? ($canEdit ? $e->documents : $e->documents->where('visibility', EmployeeDocument::STAFF_CAN_SEE)->values()) : collect(),
             'canAssign' => $this->hasTenantRole($request, ['manager', 'management', 'hr']),
