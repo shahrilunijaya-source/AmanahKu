@@ -47,7 +47,7 @@ class Features
         'module.cases' => ['Disciplinary Cases', ['cases'], 2],
         'module.learning' => ['Training & Learning', ['training', 'learning', 'handbook'], 2],
         'module.documents' => ['Document Vault', ['documents'], 1],
-        'module.claims' => ['Claims', ['claims', 'claim-approvals'], 2],
+        'module.claims' => ['Claims', ['claims', 'claim-approvals', 'claims-approvals', 'claims-all', 'claims-settings'], 2],
         'module.expenses' => ['Expense Reports & Travel', ['expenses', 'travel'], 2],
         'module.helpdesk' => ['Helpdesk', ['helpdesk'], 2],
         'module.assets' => ['Asset Register', ['assets'], 2],
@@ -163,6 +163,23 @@ class Features
             'min' => 1, 'max' => 28,
             'help' => 'Claims submitted up to 11:59pm on this day (Malaysian time) go into that month\'s payroll. From the next day they go into the next month\'s payroll. Claims still waiting follow the new day.',
             'help_ms' => 'Tuntutan yang dihantar sehingga 11:59 malam hari ini (waktu Malaysia) masuk gaji bulan itu. Mulai hari berikutnya ia masuk gaji bulan depan. Tuntutan yang masih menunggu ikut hari baharu.',
+        ],
+        // Read by Claim::mileageRates(). Each new mileage claim stores the rate it was priced at.
+        'claims.mileage_rate_car' => [
+            'label' => 'Mileage rate, car (RM per km)',
+            'label_ms' => 'Kadar mileage, kereta (RM setiap km)',
+            'type' => 'number', 'scope' => 'tenant', 'default' => 0.60,
+            'min' => 0.05, 'max' => 5, 'step' => 0.01,
+            'help' => 'Paid per km on a car mileage claim. A new rate applies only to claims sent after the change.',
+            'help_ms' => 'Dibayar setiap km untuk tuntutan mileage kereta. Kadar baharu hanya untuk tuntutan yang dihantar selepas perubahan.',
+        ],
+        'claims.mileage_rate_motorcycle' => [
+            'label' => 'Mileage rate, motorcycle (RM per km)',
+            'label_ms' => 'Kadar mileage, motosikal (RM setiap km)',
+            'type' => 'number', 'scope' => 'tenant', 'default' => 0.30,
+            'min' => 0.05, 'max' => 5, 'step' => 0.01,
+            'help' => 'Paid per km on a motorcycle mileage claim. A new rate applies only to claims sent after the change.',
+            'help_ms' => 'Dibayar setiap km untuk tuntutan mileage motosikal. Kadar baharu hanya untuk tuntutan yang dihantar selepas perubahan.',
         ],
         'platform.registration' => [
             'label' => 'Signup links',

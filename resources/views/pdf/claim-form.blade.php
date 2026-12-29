@@ -54,7 +54,11 @@
         </tr>
     </table>
 
-    <div class="rates">Kereta : RM{{ number_format($rates['car'], 2) }}/KM &nbsp;&nbsp; Motosikal : RM{{ number_format($rates['motorcycle'], 2) }}/KM</div>
+    {{-- The rate this month's trips were priced at; today's rate only when there is no such trip. --}}
+    @php
+        $headRate = fn (string $v) => $claims->first(fn ($c) => $c->vehicle === $v && $c->distance_km !== null)?->rateUsed() ?? $rates[$v];
+    @endphp
+    <div class="rates">Kereta : RM{{ number_format($headRate('car'), 2) }}/KM &nbsp;&nbsp; Motosikal : RM{{ number_format($headRate('motorcycle'), 2) }}/KM</div>
 
     <table class="grid">
         <thead>
@@ -74,7 +78,7 @@
         <tbody>
             @forelse ($claims as $claim)
                 @php
-                    $rate = $claim->vehicle ? ($rates[$claim->vehicle] ?? null) : null;
+                    $rate = $claim->rateUsed();
                     $hasTrip = $claim->distance_km !== null && $rate !== null;
                 @endphp
                 <tr>

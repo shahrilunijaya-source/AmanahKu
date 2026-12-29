@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
+use App\Services\FeatureManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -14,6 +15,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $verified_at
  * @property Carbon|null $approved_at
  * @property Carbon|null $paid_at
+ * @property float|null $mileage_rate RM per km this mileage claim was priced at; null = MILEAGE_RATES
  */
 class Claim extends Model
 {
@@ -21,12 +23,40 @@ class Claim extends Model
 
     protected $guarded = [];
 
-    /** Unijaya's mileage rate per km, by vehicle. The form and the server both read this. */
+    /**
+     * The mileage rate per km, by vehicle, before rates became a company setting. Still the
+     * rate of every claim with no stored `mileage_rate`, and the setting defaults.
+     */
     public const MILEAGE_RATES = ['car' => 0.60, 'motorcycle' => 0.30];
+
+    /** Setting key holding each vehicle's current rate. */
+    public const MILEAGE_RATE_SETTINGS = ['car' => 'claims.mileage_rate_car', 'motorcycle' => 'claims.mileage_rate_motorcycle'];
+
+    /**
+     * This company's current mileage rates, for pricing a claim sent now.
+     *
+     * @return array{car: float, motorcycle: float}
+     */
+    public static function currentMileageRates(?Tenant $tenant): array
+    {
+        $features = app(FeatureManager::class);
+
+        return array_map(fn (string $key) => round((float) $features->value($tenant, $key), 2), self::MILEAGE_RATE_SETTINGS);
+    }
+
+    /** The rate this claim was really priced at, or null when it is not a trip. */
+    public function rateUsed(): ?float
+    {
+        if (! $this->vehicle) {
+            return null;
+        }
+
+        return $this->mileage_rate !== null ? (float) $this->mileage_rate : (self::MILEAGE_RATES[$this->vehicle] ?? null);
+    }
 
     protected function casts(): array
     {
-        return ['date' => 'date', 'amount' => 'float', 'paid_at' => 'datetime', 'verified_at' => 'datetime', 'approved_at' => 'datetime', 'rejected_at' => 'datetime', 'distance_km' => 'float', 'toll' => 'float', 'parking' => 'float'];
+        return ['date' => 'date', 'amount' => 'float', 'paid_at' => 'datetime', 'verified_at' => 'datetime', 'approved_at' => 'datetime', 'rejected_at' => 'datetime', 'distance_km' => 'float', 'toll' => 'float', 'parking' => 'float', 'mileage_rate' => 'float'];
     }
 
     /** @return BelongsTo<Employee, $this> */

@@ -46,7 +46,7 @@
         meta: @js($applyMeta),
         cap: @js((float) $medicalCap),
         capLeft: @js((float) $medicalRemaining),
-        rates: @js(\App\Models\Claim::MILEAGE_RATES),
+        rates: @js(\App\Models\Claim::currentMileageRates(app(\App\Tenancy\CurrentTenant::class)->get())),
         vehicle: @js(old('vehicle', $again?->vehicle ?? 'car')),
         sel: @js(old('type', $again?->type)),
         {{-- A missing receipt (or a claim filed again) opens on step 3, where the receipt goes. --}}
