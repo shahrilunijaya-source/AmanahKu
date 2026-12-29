@@ -36,7 +36,7 @@ class PayslipPublished extends Notification implements ShouldQueue
     {
         $run = $payslip->payrollRun;
         $this->payslipId = $payslip->id;
-        $this->label = $run?->label ?? 'payroll';
+        $this->label = $run->label ?? 'payroll';
         $this->paymentDate = $payslip->held_for_cp22a ? null : ($run?->payment_date?->format('j F Y') ?? 'to be confirmed');
     }
 
