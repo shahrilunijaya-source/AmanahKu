@@ -49,7 +49,7 @@ class LeaveYearReport extends Command
 
         // A typo must not read as "nothing to recount": (int) 'abc' is year 0.
         $calendarYear = $this->option('calendar-year');
-        if ($calendarYear !== null && preg_match('/^\d{4}$/', (string) $calendarYear) !== 1) {
+        if ($calendarYear !== null && preg_match('/^[1-9]\d{3}$/', (string) $calendarYear) !== 1) {
             $this->error('--calendar-year must be a four-digit year, e.g. 2027.');
 
             return self::FAILURE;
@@ -92,7 +92,7 @@ class LeaveYearReport extends Command
         $rows = [];
         $wrong = [];
 
-        $requests = LeaveRequest::with(['employee', 'parts', 'partOf.parts'])
+        $requests = LeaveRequest::with(['employee', 'leaveType'])
             ->where('status', 'approved')
             ->where('approved_at', '<', $before)
             ->where(fn ($q) => $q->whereDate('date_from', '<', $legacyYear.'-01-01')->orWhereDate('date_to', '>', $legacyYear.'-12-31'))
@@ -209,7 +209,7 @@ class LeaveYearReport extends Command
     private function dayCounts(int $year): void
     {
         $rows = [];
-        $requests = LeaveRequest::with(['employee', 'leaveType'])
+        $requests = LeaveRequest::with(['employee', 'parts', 'partOf.parts'])
             ->whereIn('status', [...LeaveLedger::PENDING, 'approved'])
             ->whereDate('date_from', '<=', $year.'-12-31')
             ->whereDate('date_to', '>=', $year.'-01-01')

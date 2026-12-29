@@ -64,7 +64,9 @@ final class JoinedDateBulkUpdate
         $idColumn = $columns['id'] ?? null;
         $staffColumn = $columns['staffid'] ?? null;
         if ($newColumn === null || ($idColumn === null && $staffColumn === null)) {
-            throw new UnexpectedValueException('This is not the joined date template. Download the template and paste the dates into its "New joined date" column.');
+            throw new UnexpectedValueException(app()->isLocale('ms')
+                ? 'Ini bukan templat tarikh mula kerja. Muat turun templat dan tampal tarikh ke dalam lajur "New joined date".'
+                : 'This is not the joined date template. Download the template and paste the dates into its "New joined date" column.');
         }
 
         $staff = $this->staff($tenantId, $visibleIds);
@@ -86,24 +88,24 @@ final class JoinedDateBulkUpdate
             if ($idCell !== '') {
                 $employee = ctype_digit($idCell) ? $byId->get((int) $idCell) : null;
                 if ($employee === null) {
-                    $rows[] = ['reason' => "Unknown staff: ID {$idCell} is not a current staff member of this company."] + $row;
+                    $rows[] = ['reason' => app()->isLocale('ms') ? "Staf tidak dikenali: ID {$idCell} bukan staf semasa syarikat ini." : "Unknown staff: ID {$idCell} is not a current staff member of this company."] + $row;
 
                     continue;
                 }
                 if ($staffCell !== '' && mb_strtolower($staffCell) !== mb_strtolower((string) $employee->staff_id)) {
-                    $rows[] = ['reason' => "Staff ID {$staffCell} does not match ID {$idCell}, which is {$employee->staff_id}. Use a fresh template."] + $row;
+                    $rows[] = ['reason' => app()->isLocale('ms') ? "Staff ID {$staffCell} tidak sepadan dengan ID {$idCell}, iaitu {$employee->staff_id}. Guna templat baharu." : "Staff ID {$staffCell} does not match ID {$idCell}, which is {$employee->staff_id}. Use a fresh template."] + $row;
 
                     continue;
                 }
             } elseif ($staffCell !== '') {
                 $employee = $byStaffId->get(mb_strtolower($staffCell));
                 if ($employee === null) {
-                    $rows[] = ['reason' => "Unknown staff: Staff ID {$staffCell} is not a current staff member of this company."] + $row;
+                    $rows[] = ['reason' => app()->isLocale('ms') ? "Staf tidak dikenali: Staff ID {$staffCell} bukan staf semasa syarikat ini." : "Unknown staff: Staff ID {$staffCell} is not a current staff member of this company."] + $row;
 
                     continue;
                 }
             } else {
-                $rows[] = ['reason' => 'No ID or Staff ID on this row.'] + $row;
+                $rows[] = ['reason' => app()->isLocale('ms') ? 'Tiada ID atau Staff ID pada baris ini.' : 'No ID or Staff ID on this row.'] + $row;
 
                 continue;
             }
@@ -115,8 +117,8 @@ final class JoinedDateBulkUpdate
             $row['new'] = $date;
             $row = match (true) {
                 $error !== null => ['reason' => $error] + $row,
-                $date === null => ['outcome' => 'unchanged', 'reason' => 'No new date, kept as it is.'] + $row,
-                $date === $row['current'] => ['outcome' => 'unchanged', 'reason' => 'Same as the current date.'] + $row,
+                $date === null => ['outcome' => 'unchanged', 'reason' => app()->isLocale('ms') ? 'Tiada tarikh baharu, kekal seperti sedia ada.' : 'No new date, kept as it is.'] + $row,
+                $date === $row['current'] => ['outcome' => 'unchanged', 'reason' => app()->isLocale('ms') ? 'Sama dengan tarikh semasa.' : 'Same as the current date.'] + $row,
                 ($problem = $this->records->joinedDateProblem($employee, $date)) !== null => ['reason' => $problem] + $row,
                 default => ['outcome' => 'change'] + $row,
             };
@@ -128,7 +130,7 @@ final class JoinedDateBulkUpdate
             if (count($indexes) > 1) {
                 $numbers = implode(', ', array_map(fn (int $i) => $rows[$i]['row'], $indexes));
                 foreach ($indexes as $i) {
-                    $rows[$i] = ['outcome' => 'error', 'reason' => "This staff member appears more than once (rows {$numbers}). Keep one row."] + $rows[$i];
+                    $rows[$i] = ['outcome' => 'error', 'reason' => app()->isLocale('ms') ? "Staf ini muncul lebih daripada sekali (baris {$numbers}). Simpan satu baris sahaja." : "This staff member appears more than once (rows {$numbers}). Keep one row."] + $rows[$i];
                 }
             }
         }
@@ -160,12 +162,12 @@ final class JoinedDateBulkUpdate
             foreach ($changes as $change) {
                 $employee = $staff->get($change['id']);
                 if ($employee === null) {
-                    $skipped[] = "ID {$change['id']} is no longer a current staff member.";
+                    $skipped[] = app()->isLocale('ms') ? "ID {$change['id']} bukan lagi staf semasa." : "ID {$change['id']} is no longer a current staff member.";
 
                     continue;
                 }
                 if ($employee->joined_at?->toDateString() !== $change['from']) {
-                    $skipped[] = "{$employee->name}: joined date changed since the preview.";
+                    $skipped[] = app()->isLocale('ms') ? "{$employee->name}: tarikh mula kerja sudah berubah sejak pratonton." : "{$employee->name}: joined date changed since the preview.";
 
                     continue;
                 }
@@ -199,7 +201,7 @@ final class JoinedDateBulkUpdate
         } elseif ($cell === null || trim((string) $cell) === '') {
             return [null, null];
         } elseif (is_float($cell)) {
-            return [null, 'Not a date. Type it as dd/mm/yyyy, for example 15/11/2018.'];
+            return [null, app()->isLocale('ms') ? 'Bukan tarikh. Taip sebagai dd/mm/yyyy, contohnya 15/11/2018.' : 'Not a date. Type it as dd/mm/yyyy, for example 15/11/2018.'];
         } else {
             $text = mb_substr(trim($cell), 0, 40);
             if (preg_match('#^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$#', $text, $m)) {
@@ -207,10 +209,10 @@ final class JoinedDateBulkUpdate
             } elseif (preg_match('#^(\d{4})-(\d{2})-(\d{2})$#', $text, $m)) {
                 [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
             } else {
-                return [null, "Unclear date \"{$text}\". Use dd/mm/yyyy, for example 15/11/2018."];
+                return [null, app()->isLocale('ms') ? "Tarikh tidak jelas \"{$text}\". Guna dd/mm/yyyy, contohnya 15/11/2018." : "Unclear date \"{$text}\". Use dd/mm/yyyy, for example 15/11/2018."];
             }
             if (! checkdate($mo, $d, $y)) {
-                return [null, "\"{$text}\" is not a real date."];
+                return [null, app()->isLocale('ms') ? "\"{$text}\" bukan tarikh yang wujud." : "\"{$text}\" is not a real date."];
             }
             $date = sprintf('%04d-%02d-%02d', $y, $mo, $d);
         }

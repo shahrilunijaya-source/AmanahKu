@@ -199,14 +199,16 @@ final class EmploymentRecordService
         $nextRecord = $hire ? EmployeeProgression::where('employee_id', $e->id)->where('id', '>', $hire->id)->min('effective_on') : null;
         $nextRecord = $nextRecord === null ? null : CarbonImmutable::parse($nextRecord)->toDateString();
 
+        $ms = app()->isLocale('ms');
+
         return match (true) {
-            $joinedOn > now()->toDateString() => 'Joined date cannot be in the future.',
-            $joinedOn < self::EARLIEST_JOINED_ON => 'Joined date cannot be before '.$show(self::EARLIEST_JOINED_ON).'.',
-            $e->date_of_birth && $joinedOn < $e->date_of_birth->toDateString() => 'Joined date cannot be before the date of birth ('.$show($e->date_of_birth->toDateString()).').',
+            $joinedOn > now()->toDateString() => $ms ? 'Tarikh mula kerja tidak boleh pada masa hadapan.' : 'Joined date cannot be in the future.',
+            $joinedOn < self::EARLIEST_JOINED_ON => ($ms ? 'Tarikh mula kerja tidak boleh sebelum ' : 'Joined date cannot be before ').$show(self::EARLIEST_JOINED_ON).'.',
+            $e->date_of_birth && $joinedOn < $e->date_of_birth->toDateString() => ($ms ? 'Tarikh mula kerja tidak boleh sebelum tarikh lahir (' : 'Joined date cannot be before the date of birth (').$show($e->date_of_birth->toDateString()).').',
             // Checked without a Hired row too: seeded, older and imported staff often have none.
-            $e->resigned_at && $joinedOn > $e->resigned_at->toDateString() => 'Joined date cannot be after the resignation date ('.$show($e->resigned_at->toDateString()).').',
-            $e->last_working_day && $joinedOn > $e->last_working_day->toDateString() => 'Joined date cannot be after the last working day ('.$show($e->last_working_day->toDateString()).').',
-            $nextRecord !== null && $joinedOn > $nextRecord => 'Joined date cannot be after a later Timeline record ('.$show($nextRecord).').',
+            $e->resigned_at && $joinedOn > $e->resigned_at->toDateString() => ($ms ? 'Tarikh mula kerja tidak boleh selepas tarikh letak jawatan (' : 'Joined date cannot be after the resignation date (').$show($e->resigned_at->toDateString()).').',
+            $e->last_working_day && $joinedOn > $e->last_working_day->toDateString() => ($ms ? 'Tarikh mula kerja tidak boleh selepas hari terakhir bekerja (' : 'Joined date cannot be after the last working day (').$show($e->last_working_day->toDateString()).').',
+            $nextRecord !== null && $joinedOn > $nextRecord => ($ms ? 'Tarikh mula kerja tidak boleh selepas rekod Garis Masa yang kemudian (' : 'Joined date cannot be after a later Timeline record (').$show($nextRecord).').',
             default => null,
         };
     }

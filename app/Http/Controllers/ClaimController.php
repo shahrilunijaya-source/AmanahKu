@@ -80,8 +80,10 @@ class ClaimController extends Controller
             if ($usedThisYear + (float) $data['amount'] > $cap) {
                 $remaining = max(0, $cap - $usedThisYear);
                 throw ValidationException::withMessages([
-                    'amount' => 'Medical claims are capped at RM '.number_format($cap, 2).' per year. RM '
-                        .number_format($remaining, 2).' left for '.$year.'.',
+                    'amount' => app()->isLocale('ms')
+                        ? 'Tuntutan perubatan dihadkan RM '.number_format($cap, 2).' setahun. Baki RM '.number_format($remaining, 2).' untuk '.$year.'.'
+                        : 'Medical claims are capped at RM '.number_format($cap, 2).' per year. RM '
+                            .number_format($remaining, 2).' left for '.$year.'.',
                 ]);
             }
         }
@@ -142,6 +144,9 @@ class ClaimController extends Controller
             );
         }
 
+        if (app()->isLocale('ms')) {
+            return back()->with('ok', 'Tuntutan RM '.number_format((float) $data['amount'], 2).' dihantar'.($filedById ? ' untuk '.$employee->name : '').'.');
+        }
         $for = $filedById ? ' for '.$employee->name : '';
 
         return back()->with('ok', 'Claim submitted'.$for.' for RM '.number_format((float) $data['amount'], 2).'.');
@@ -161,7 +166,7 @@ class ClaimController extends Controller
             'verified_at' => now(),
         ]);
         if ($flipped === 0) {
-            return back()->with('ok', 'Claim verified for '.$claim->employee->name.'.');
+            return back()->with('ok', app()->isLocale('ms') ? 'Tuntutan '.$claim->employee->name.' disahkan.' : 'Claim verified for '.$claim->employee->name.'.');
         }
 
         AuditLog::record('Verified claim', $claim->employee->name.' · RM '.number_format($claim->amount, 2));
@@ -178,7 +183,9 @@ class ClaimController extends Controller
             route('app.screen', 'claims'),
         );
 
-        return back()->with('ok', 'Claim verified for '.$claim->employee->name.'. Sent to management for approval.');
+        return back()->with('ok', app()->isLocale('ms')
+            ? 'Tuntutan '.$claim->employee->name.' disahkan. Dihantar kepada pengurusan untuk kelulusan.'
+            : 'Claim verified for '.$claim->employee->name.'. Sent to management for approval.');
     }
 
     /** Step 2: management gives final approval. */
@@ -195,7 +202,7 @@ class ClaimController extends Controller
             'approved_at' => now(),
         ]);
         if ($flipped === 0) {
-            return back()->with('ok', 'Claim approved for '.$claim->employee->name.'.');
+            return back()->with('ok', app()->isLocale('ms') ? 'Tuntutan '.$claim->employee->name.' diluluskan.' : 'Claim approved for '.$claim->employee->name.'.');
         }
 
         AuditLog::record(
@@ -209,7 +216,7 @@ class ClaimController extends Controller
             route('app.screen', 'claims'),
         );
 
-        return back()->with('ok', 'Claim approved for '.$claim->employee->name.'.');
+        return back()->with('ok', app()->isLocale('ms') ? 'Tuntutan '.$claim->employee->name.' diluluskan.' : 'Claim approved for '.$claim->employee->name.'.');
     }
 
     /**
@@ -228,19 +235,21 @@ class ClaimController extends Controller
             ClaimPayroll::lockForTenant();
             // A draft run's payslip already reimburses it; cancelling would still pay it out.
             $holding = Payslip::with('payrollRun:id,label')->whereJsonContains('claim_ids', $claim->id)->first();
-            abort_if($holding !== null, 422, 'This claim is already in the '.($holding->payrollRun->label ?? 'current').' payroll, so it can no longer be cancelled. Ask HR if it needs to come out.');
+            abort_if($holding !== null, 422, app()->isLocale('ms')
+                ? 'Tuntutan ini sudah masuk gaji '.($holding->payrollRun->label ?? 'semasa').', jadi ia tidak boleh dibatalkan lagi. Sila hubungi HR jika ia perlu dikeluarkan.'
+                : 'This claim is already in the '.($holding->payrollRun->label ?? 'current').' payroll, so it can no longer be cancelled. Ask HR if it needs to come out.');
 
             // Compare-and-set so a cancel can never overtake payroll finalising the claim.
             $flipped = Claim::whereKey($claim->id)
                 ->whereIn('status', ['submitted', 'verified', 'approved'])
                 ->whereNull('paid_at')
                 ->update(['status' => 'cancelled']);
-            abort_if($flipped === 0, 422, 'A claim already paid cannot be cancelled.');
+            abort_if($flipped === 0, 422, app()->isLocale('ms') ? 'Tuntutan yang sudah dibayar tidak boleh dibatalkan.' : 'A claim already paid cannot be cancelled.');
         });
 
         AuditLog::record('Cancelled claim', $actor->name.' · RM '.number_format($claim->amount, 2));
 
-        return back()->with('ok', 'Claim cancelled.');
+        return back()->with('ok', app()->isLocale('ms') ? 'Tuntutan dibatalkan.' : 'Claim cancelled.');
     }
 
     public function reject(Request $request, Claim $claim): RedirectResponse
@@ -254,7 +263,7 @@ class ClaimController extends Controller
             'rejected_at' => now(),
         ]);
         if ($flipped === 0) {
-            return back()->with('ok', 'Claim rejected for '.$claim->employee->name.'.');
+            return back()->with('ok', app()->isLocale('ms') ? 'Tuntutan '.$claim->employee->name.' ditolak.' : 'Claim rejected for '.$claim->employee->name.'.');
         }
 
         AuditLog::record('Rejected claim', $claim->employee->name);
@@ -265,7 +274,7 @@ class ClaimController extends Controller
             route('app.screen', 'claims'),
         );
 
-        return back()->with('ok', 'Claim rejected for '.$claim->employee->name.'.');
+        return back()->with('ok', app()->isLocale('ms') ? 'Tuntutan '.$claim->employee->name.' ditolak.' : 'Claim rejected for '.$claim->employee->name.'.');
     }
 
     /**

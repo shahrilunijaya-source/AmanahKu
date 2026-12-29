@@ -1211,4 +1211,16 @@ class BoardCardTest extends TestCase
         // rejects them, so the screen itself must still 403.
         $this->actingInTenant()->get('/app/team-board')->assertForbidden();
     }
+
+    public function test_the_drawer_add_someone_list_spans_the_people_column_so_it_stays_inside_the_drawer(): void
+    {
+        $this->card(['title' => 'Card']);
+
+        // Anchored to the People column at full width (MR !121 by ghost1), not to the small
+        // "+ Add someone" button, where a fixed width ran past the drawer edge.
+        $this->actingInTenant()->get('/app/board')->assertOk()
+            ->assertSee('<span class="wd-pval" style="position:relative;">', false)
+            ->assertSee('role="menu" style="top:100%;left:0;right:0;margin-top:4px;transform-origin:top left;max-height:220px;overflow-x:hidden;overflow-y:auto;"', false)
+            ->assertDontSee('width:300px;max-width:calc(100vw - 32px)', false);
+    }
 }
