@@ -272,6 +272,9 @@ class PayrollController extends Controller
             $lines = array_merge($row->ea_lines ?? [], $data['ea'] ?? []);
             $row->ea_lines = array_filter($lines, fn ($v) => $v !== null && $v !== '' && (! is_numeric($v) || (float) $v != 0));
         }
+        if (($twin = $this->openingTwin($tid, (int) $data['employee_id'], (int) $data['year'], $kind, (float) $row->gross, (float) $row->epf, (float) $row->pcb_paid)) !== null) {
+            throw ValidationException::withMessages(['gross' => $twin]);
+        }
         $row->save();
 
         $name = Employee::find($data['employee_id'])?->name;
@@ -352,6 +355,16 @@ class PayrollController extends Controller
         }
 
         $figures = $import->figures(array_map(fn ($r) => ['employee_id' => (int) $r['employee_id'], 'values' => $r['values']], $picked));
+        foreach ($picked as $r) {
+            $c = $figures[(int) $r['employee_id']]['columns'] ?? [];
+            $twin = $this->openingTwin($tid, (int) $r['employee_id'], (int) $data['year'], PayrollOpeningFigure::TAKEON, (float) ($c['gross'] ?? 0), (float) ($c['epf'] ?? 0), (float) ($c['pcb_paid'] ?? 0));
+            if ($twin !== null) {
+                $problems[$r['line']] = ['employee_id' => $twin];
+            }
+        }
+        if ($problems !== []) {
+            return response()->json(['message' => 'Nothing was imported. Fix the cells marked in red.', 'problems' => $problems], 422);
+        }
         DB::transaction(function () use ($figures, $tid, $data) {
             foreach ($figures as $employeeId => ['columns' => $columns, 'ea' => $ea]) {
                 // The take-on row only: a previous employer's TP3 is a row of its own and stays as it is.
@@ -373,6 +386,25 @@ class PayrollController extends Controller
         session()->flash('ok', $msg);
 
         return response()->json(['message' => $msg]);
+    }
+
+    /**
+     * The same figures already sit in this person's other opening row for the year (gross,
+     * EPF and PCB all equal, gross above zero): saving them again would make PCB count them
+     * twice. Returns the message saying where they are, or null.
+     */
+    private function openingTwin(int $tid, int $employeeId, int $year, string $kind, float $gross, float $epf, float $pcb): ?string
+    {
+        $other = PayrollOpeningFigure::where('tenant_id', $tid)->where('employee_id', $employeeId)->where('year', $year)
+            ->where('kind', $kind === PayrollOpeningFigure::TP3 ? PayrollOpeningFigure::TAKEON : PayrollOpeningFigure::TP3)->first();
+        $same = fn (float $a, float $b) => round($a, 2) === round($b, 2);
+        if ($other === null || round($gross, 2) <= 0 || ! $same($gross, (float) $other->gross) || ! $same($epf, (float) $other->epf) || ! $same($pcb, (float) $other->pcb_paid)) {
+            return null;
+        }
+
+        return $other->isTakeOn()
+            ? "These figures are already in {$year} Payroll Figures Take On (Transaction > Take On). Do not enter the same figures twice. / Angka ini sudah ada dalam Angka Pembukaan Gaji {$year} (Transaksi > Angka Pembukaan Gaji). Jangan masukkan angka yang sama dua kali."
+            : "These figures are already in the {$year} TP3 (profile > Experience). Do not enter the same figures twice. / Angka ini sudah ada dalam TP3 {$year} (profil > Pengalaman). Jangan masukkan angka yang sama dua kali.";
     }
 
     // ── Fixed Transactions (recurring per-employee pay/deduction lines) ────────────

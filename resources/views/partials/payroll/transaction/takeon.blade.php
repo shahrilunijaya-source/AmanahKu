@@ -149,6 +149,8 @@
         toggle(k, v) { this.f[k] = this.f[k] === v ? '' : v; },
         get shown() { return this.rows.filter(r => this.hit(r)).length; },
         data: @js($takeOnData),
+        tp3: @js($openingTp3 ?? []),
+        other() { return (this.tp3[this.pick] || {})[this.year] || null; },
         editing: false,
         vals: {},
         hit(r) { return (this.q.trim() === '' || r.h.includes(this.q.trim().toLowerCase())) && ['s', 't', 'd'].every(k => !this.f[k] || r[k] === this.f[k]); },
@@ -356,6 +358,14 @@
                         <button type="button" x-show="editing" x-cloak @click="editing = false" class="uj-btn-ghost" style="height:30px;padding:0 12px;font-size:12px;" x-text="$store.ui.lang==='en' ? 'Cancel' : 'Batal'">Cancel</button>
                         <button type="submit" x-show="editing" x-cloak class="uj-btn-primary" style="height:30px;padding:0 16px;font-size:12px;" x-text="$store.ui.lang==='en' ? 'Save' : 'Simpan'">Save</button>
                     </div>
+                </div>
+                {{-- The previous employer's TP3 for the same person and year, so HR does not key the same figures twice. --}}
+                <div x-show="other()" x-cloak data-opening-other="tp3" style="margin-top:14px;font-size:12.5px;line-height:1.5;padding:10px 12px;border:1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));background:color-mix(in srgb, var(--amber) 8%, #fff);border-radius:8px;color:var(--amber-ink);">
+                    <template x-if="other()"><span>
+                        <strong x-text="($store.ui.lang==='en' ? 'Previous employer\'s TP3 ' : 'TP3 majikan terdahulu ') + year + ':'"></strong>
+                        <span x-text="($store.ui.lang==='en' ? 'Gross' : 'Kasar') + ' RM ' + other().gross + ' · ' + ($store.ui.lang==='en' ? 'EPF' : 'KWSP') + ' RM ' + other().epf + ' · PCB RM ' + other().pcb + ' · ' + ($store.ui.lang==='en' ? 'Employer: ' : 'Majikan: ') + (other().employer || '—') + '.'"></span>
+                        <span x-text="$store.ui.lang==='en' ? 'Do not enter the same figures twice: Take On is only what this company paid.' : 'Jangan masukkan angka yang sama dua kali: Angka Pembukaan Gaji hanya untuk gaji daripada syarikat ini.'"></span>
+                    </span></template>
                 </div>
                 <div style="margin:14px 0;">
                     @include('partials.hint', [

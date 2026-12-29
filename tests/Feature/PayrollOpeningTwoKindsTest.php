@@ -22,6 +22,7 @@ use App\Services\Payroll\PcbYearToDate;
 use App\Services\Payroll\StaffFormData;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -219,8 +220,11 @@ class PayrollOpeningTwoKindsTest extends TestCase
         $this->takeOn($e, ['gross' => 54321]);
         $as = $this->actingAs($this->hr)->withSession(['current_tenant' => $this->tenant->id]);
 
-        $as->get("/app/profile?emp={$e->id}&tab=experience")->assertOk()->assertSee('12,345.00')->assertDontSee('54,321.00')
-            ->assertSee('name="kind" value="tp3"', false);
+        $profile = $as->get("/app/profile?emp={$e->id}&tab=experience")->assertOk()->assertSee('name="kind" value="tp3"', false)->getContent();
+        // The TP3 card list holds the TP3 only; the take-on shows up only as the notice inside the form.
+        $cards = substr($profile, 0, strpos($profile, 'data-opening-other="takeon"'));
+        $this->assertStringContainsString('12,345.00', $cards);
+        $this->assertStringNotContainsString('54,321.00', $cards);
         $as->get('/app/payroll-transaction?tab=takeon&emp='.$e->id)->assertOk()->assertSee('54321.00', false)->assertDontSee('12345.00', false)
             ->assertSee('name="kind" value="takeon"', false);
     }
@@ -277,5 +281,72 @@ class PayrollOpeningTwoKindsTest extends TestCase
         $this->artisan('payroll:report-mixed-opening-rows --tenant=nope')->assertFailed();
 
         $this->assertSame($before, PayrollOpeningFigure::orderBy('id')->get()->toArray());
+    }
+
+    /** Re-keying figures already in the other row would make PCB count them twice, so the save is refused. */
+    public function test_same_gross_epf_and_pcb_as_the_other_row_are_refused_on_both_forms(): void
+    {
+        $e = $this->staff('Dina Both', '2026-05-01', 8000, '900101-14-5504');
+        $this->takeOn($e, ['gross' => 15000, 'epf' => 1650, 'pcb_paid' => 450]);
+        $as = fn () => $this->actingAs($this->hr)->withSession(['current_tenant' => $this->tenant->id]);
+
+        $as()->post('/app/payroll/opening', ['employee_id' => $e->id, 'year' => 2026, 'kind' => 'tp3', 'previous_employer' => 'Old Co',
+            'gross' => 15000, 'epf' => 1650, 'pcb_paid' => 450])
+            ->assertSessionHasErrors(['gross' => 'These figures are already in 2026 Payroll Figures Take On (Transaction > Take On). Do not enter the same figures twice. / Angka ini sudah ada dalam Angka Pembukaan Gaji 2026 (Transaksi > Angka Pembukaan Gaji). Jangan masukkan angka yang sama dua kali.']);
+        $this->assertSame(1, PayrollOpeningFigure::where('employee_id', $e->id)->count());
+
+        // Different figures, or nothing in gross, go through.
+        $as()->post('/app/payroll/opening', ['employee_id' => $e->id, 'year' => 2026, 'kind' => 'tp3', 'gross' => 15000, 'epf' => 1650, 'pcb_paid' => 400])->assertSessionHasNoErrors();
+        $this->assertSame(2, PayrollOpeningFigure::where('employee_id', $e->id)->count());
+
+        // The Take On form, keyed to match the TP3 now, is refused and the take-on row stays as it was.
+        $as()->post('/app/payroll/opening', ['employee_id' => $e->id, 'year' => 2026, 'kind' => 'takeon', 'pcb_paid' => 400])
+            ->assertSessionHasErrors(['gross' => 'These figures are already in the 2026 TP3 (profile > Experience). Do not enter the same figures twice. / Angka ini sudah ada dalam TP3 2026 (profil > Pengalaman). Jangan masukkan angka yang sama dua kali.']);
+        $this->assertSame(450.0, PayrollOpeningFigure::where('employee_id', $e->id)->where('kind', 'takeon')->value('pcb_paid'));
+
+        // Zero gross is not a figure that can be counted twice.
+        $f = $this->staff('Zero Both', '2026-05-01', 8000, '900101-14-5505');
+        $this->takeOn($f, ['gross' => 0, 'epf' => 0, 'pcb_paid' => 0, 'ea_lines' => null]);
+        $as()->post('/app/payroll/opening', ['employee_id' => $f->id, 'year' => 2026, 'kind' => 'tp3', 'gross' => 0, 'epf' => 0, 'pcb_paid' => 0])->assertSessionHasNoErrors();
+    }
+
+    /** The import refuses a line whose gross, EPF and PCB equal the person's TP3, and saves nothing. */
+    public function test_import_refuses_a_line_that_repeats_the_tp3(): void
+    {
+        $e = $this->staff('Aina Binti Ahmad', '2026-05-01', 8000, '900101-14-5506');
+        $this->tp3($e, ['gross' => 1000, 'epf' => 110, 'pcb_paid' => 30, 'additional_gross' => 0]);
+        $as = $this->actingAs($this->hr)->withSession(['current_tenant' => $this->tenant->id]);
+        $header = 'STAFF TETAP,BASIC,BONUS,ALLOWANCE,MEDICAL,MILEAGE,OTHERS,GROSS,EPF,TAX,SOCSO,EIS,ZAKAT,UNPAID LEAVE,ADVANCE,DEDUCTION,CP38,NET SALARY,EMPLOYER EPF,EMPLOYER SOCSO,EMPLOYER EIS,#REF!';
+        $csv = fn (string $line) => UploadedFile::fake()->createWithContent('summary.csv', $header."\r\n".$line."\r\n");
+
+        $rows = $as->post('/app/payroll/opening/preview', ['year' => 2026, 'file' => $csv('Aina Binti Ahmad,"1,000.00",0.00,0.00,0.00,0.00,0.00,"1,000.00",110.00,30.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,')], ['Accept' => 'application/json'])->assertOk()->json('rows');
+        $as->postJson('/app/payroll/opening/import', ['year' => 2026, 'rows' => $rows])->assertStatus(422)
+            ->assertJsonPath('problems.2.employee_id', fn (string $m) => str_contains($m, 'already in the 2026 TP3') && str_contains($m, 'Jangan masukkan angka yang sama dua kali'));
+        $this->assertSame(1, PayrollOpeningFigure::where('employee_id', $e->id)->count());
+
+        $rows = $as->post('/app/payroll/opening/preview', ['year' => 2026, 'file' => $csv('Aina Binti Ahmad,"2,000.00",0.00,0.00,0.00,0.00,0.00,"2,000.00",220.00,60.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,')], ['Accept' => 'application/json'])->json('rows');
+        $as->postJson('/app/payroll/opening/import', ['year' => 2026, 'rows' => $rows])->assertOk();
+        $this->assertSame(2, PayrollOpeningFigure::where('employee_id', $e->id)->count());
+    }
+
+    /** Each form shows the other row above its fields, in both languages. */
+    public function test_each_form_shows_the_other_row_above_its_fields(): void
+    {
+        $e = $this->staff('Dina Both', '2026-05-01', 8000, '900101-14-5504');
+        $this->tp3($e, ['gross' => 12345, 'epf' => 1358, 'pcb_paid' => 77]);
+        $this->takeOn($e, ['gross' => 54321, 'epf' => 5975, 'pcb_paid' => 880]);
+        $as = $this->actingAs($this->hr)->withSession(['current_tenant' => $this->tenant->id]);
+
+        $as->get("/app/profile?emp={$e->id}&tab=experience")->assertOk()->assertSee('data-opening-other="takeon"', false)
+            ->assertSeeInOrder(['Payroll Figures Take On 2026', 'RM 54,321.00', 'RM 5,975.00', 'PCB RM 880.00', 'Do not enter the same figures twice', 'name="gross"'], false)
+            ->assertSee('Jangan masukkan angka yang sama dua kali', false);
+        // The edit form of the 2026 TP3 (year read-only) carries it too, not only the add form.
+        $profile = $as->get("/app/profile?emp={$e->id}&tab=experience")->getContent();
+        $edit = substr($profile, strpos($profile, 'Kasar RM 12,345.00') ?: strpos($profile, 'Gross</span> RM 12,345.00'));
+        $edit = substr($edit, 0, strpos($edit, 'readonly'));
+        $this->assertStringContainsString('data-opening-other="takeon"', $edit);
+        $as->get('/app/payroll-transaction?tab=takeon&emp='.$e->id)->assertOk()->assertSee('data-opening-other="tp3"', false)
+            ->assertSee('12,345.00', false)->assertSee('1,358.00', false)->assertSee('Old Co Sdn Bhd', false)
+            ->assertSee('Jangan masukkan angka yang sama dua kali', false);
     }
 }
