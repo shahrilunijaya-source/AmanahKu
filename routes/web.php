@@ -322,6 +322,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/position/{position}/delete', [PositionController::class, 'destroy'])->name('position.destroy');
         Route::post('/app/position/assign/{employee}', [PositionController::class, 'assign'])->name('position.assign');
         Route::post('/app/claims', [ClaimController::class, 'store'])->name('claims.store');
+        Route::post('/app/claims/settings', [ClaimController::class, 'updateSettings'])->name('claims.settings.update');
         Route::post('/app/claims/{claim}/verify', [ClaimController::class, 'verify'])->name('claims.verify');
         Route::post('/app/claims/{claim}/approve', [ClaimController::class, 'approve'])->name('claims.approve');
         Route::post('/app/claims/{claim}/reject', [ClaimController::class, 'reject'])->name('claims.reject');

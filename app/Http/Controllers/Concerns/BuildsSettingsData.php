@@ -150,6 +150,10 @@ trait BuildsSettingsData
             if (in_array($key, Features::HIDDEN_SETTINGS, true) && ! $features->enabled($tenant, $key)) {
                 continue;
             }
+            // Claims settings live on their own page (Claims Settings); the card links there.
+            if (str_starts_with($key, 'claims.')) {
+                continue;
+            }
             $settings[] = [
                 'key' => $key,
                 'label' => $meta['label'],

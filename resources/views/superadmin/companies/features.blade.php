@@ -78,7 +78,10 @@
                                         @endforeach
                                     </select>
                                 @elseif ($row['type'] === 'number')
-                                    <input type="number" name="platform_value" value="{{ $row['platformValue'] }}" step="1"
+                                    <input type="number" name="platform_value" value="{{ $row['platformValue'] }}" step="{{ \App\Support\Features::meta($row['key'])['step'] ?? 1 }}"
+                                        style="width:100%;padding:8px 10px;border:1px solid var(--hairline,#e6e6ec);border-radius:9px;font-size:13px;">
+                                @elseif ($row['type'] === 'date')
+                                    <input type="date" name="platform_value" value="{{ $row['platformValue'] }}"
                                         style="width:100%;padding:8px 10px;border:1px solid var(--hairline,#e6e6ec);border-radius:9px;font-size:13px;">
                                 @else
                                     <select name="platform_value">
@@ -103,8 +106,11 @@
                                                 @endforeach
                                             </select>
                                         @elseif ($row['type'] === 'number')
-                                            <input type="number" name="tenant_value" value="{{ $row['resolved'] }}" step="1"
+                                            <input type="number" name="tenant_value" value="{{ $row['resolved'] }}" step="{{ \App\Support\Features::meta($row['key'])['step'] ?? 1 }}"
                                                 style="width:100px;padding:8px 10px;border:1px solid var(--hairline,#e6e6ec);border-radius:9px;font-size:13px;">
+                                        @elseif ($row['type'] === 'date')
+                                            <input type="date" name="tenant_value" value="{{ $row['resolved'] }}"
+                                                style="padding:8px 10px;border:1px solid var(--hairline,#e6e6ec);border-radius:9px;font-size:13px;">
                                         @else
                                             <select name="tenant_value">
                                                 <option value="1">On</option>

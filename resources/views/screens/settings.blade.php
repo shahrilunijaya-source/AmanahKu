@@ -1096,6 +1096,17 @@
                         </div>
                     </div>
                 @endforeach
+                @if (app(\App\Services\FeatureManager::class)->screenAllowed(app(\App\Tenancy\CurrentTenant::class)->get(), 'claims-settings'))
+                    <div class="uj-cs-setr">
+                        <div>
+                            <b><span x-text="$store.ui.lang==='en' ? 'Claims' : 'Tuntutan'">Claims</span></b>
+                            <span x-text="$store.ui.lang==='en' ? 'Cut-off day, medical cap and mileage rates are set on their own page.' : 'Hari tutup, had perubatan dan kadar mileage ditetapkan di halaman sendiri.'">Cut-off day, medical cap and mileage rates are set on their own page.</span>
+                        </div>
+                        <div>
+                            <a href="{{ route('app.screen', 'claims-settings') }}" class="uj-btn-ghost" style="display:inline-flex;align-items:center;height:32px;padding:0 14px;font-size:12px;text-decoration:none;"><span x-text="$store.ui.lang==='en' ? 'Open Claims Settings' : 'Buka Tetapan Tuntutan'">Open Claims Settings</span></a>
+                        </div>
+                    </div>
+                @endif
             </div>
             <div class="uj-cs-cf">
                 <span></span>

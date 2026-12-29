@@ -95,7 +95,14 @@
     // something pending — a cleared queue must not take the decision history with it.
     $tabs = array_merge(['apply', 'mine'], $isApprover ? ['approvals'] : [], $privileged ? ['all'] : []);
     $requested = request()->query('tab');
-    $initialTab = in_array($requested, $tabs, true) ? $requested : 'apply';
+    // The Claims menu under Pay & Benefits opens this screen on its own tab.
+    $defaultTab = match ($screen ?? null) {
+        'claims-approvals' => 'approvals',
+        'claims-all' => 'all',
+        default => 'apply',
+    };
+    $defaultTab = in_array($defaultTab, $tabs, true) ? $defaultTab : 'apply';
+    $initialTab = in_array($requested, $tabs, true) ? $requested : $defaultTab;
     // The claim-approvals slug opens straight on the queue when there is one,
     // unless the link names a tab (the ledger's month picker reloads onto ?tab=all).
     if (($screen ?? null) === 'claim-approvals' && $reviewCount > 0 && ! in_array($requested, $tabs, true)) {
@@ -374,7 +381,7 @@
             this.tab = t;
             this.measure();
             const u = new URL(window.location);
-            t === 'apply' ? u.searchParams.delete('tab') : u.searchParams.set('tab', t);
+            t === @js($defaultTab) ? u.searchParams.delete('tab') : u.searchParams.set('tab', t);
             history.replaceState(null, '', u);
         },
     }" x-init="measure(); $watch('$store.ui.lang', () => tabInView())">

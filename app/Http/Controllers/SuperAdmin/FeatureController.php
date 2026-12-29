@@ -126,6 +126,10 @@ class FeatureController extends Controller
             return 'numeric|min:'.($meta['min'] ?? 0).'|max:'.($meta['max'] ?? 1000000);
         }
 
+        if ($meta && ($meta['type'] ?? null) === 'date') {
+            return 'date_format:Y-m-d';
+        }
+
         // Modules + bool settings: accept the standard truthy/falsy tokens.
         return 'in:0,1,true,false';
     }
@@ -140,6 +144,10 @@ class FeatureController extends Controller
 
         if ($meta && ($meta['type'] ?? null) === 'number') {
             return (float) $value;
+        }
+
+        if ($meta && ($meta['type'] ?? null) === 'date') {
+            return (string) $value;
         }
 
         return Features::asBool($value);
