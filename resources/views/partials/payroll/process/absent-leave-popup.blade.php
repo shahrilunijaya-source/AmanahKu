@@ -5,36 +5,43 @@
 <script>
 function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
     return {
+        /** all, undecided (days to decide), or a report lens: late, short, miss, remark (SPEC-20261229-decided-days 26). */
         absentFilter: 'all',
-        // Reading tabs beside the absent list (PayrollAbsentController::attendance): counts once, a tab's rows when opened.
-        attTab: 'absent',
-        att: { key: null, counts: {}, rows: {}, from: null, to: null, loading: false, error: false },
-        attQ: '',
-        attPage: 1,
-        attLoad(lens = null) {
+        // The report lenses for the list (PayrollAbsentController::attendance): counts per person and the people in any lens, in one call.
+        att: { key: null, counts: {}, people: [], from: null, to: null, loading: false, error: false },
+        attLoad() {
             const key = this.pvKey();
-            if (this.att.key !== key) this.att = { key, counts: {}, rows: {}, from: null, to: null, loading: false, error: false };
-            if (this.att.loading || (lens ? this.att.rows[lens] : this.att.from)) return;
+            if (this.att.key !== key) this.att = { key, counts: {}, people: [], from: null, to: null, loading: false, error: false };
+            if (this.att.loading || this.att.from) return;
             this.att.loading = true; this.att.error = false;
-            const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '', lens: lens || '' });
+            const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '' });
             fetch(attUrl + '?' + params, { headers: { Accept: 'application/json' } })
                 .then(r => r.ok ? r.json() : Promise.reject(r))
-                .then(d => { if (this.att.key !== key) return; Object.assign(this.att, { counts: d.counts, from: d.from, to: d.to, loading: false }); if (lens) this.att.rows[lens] = d.rows; })
+                .then(d => { if (this.att.key !== key) return; Object.assign(this.att, { counts: d.counts, people: d.people.map(x => ({ ...x, days: [], decisions: {}, leave: {}, ref: true })), from: d.from, to: d.to, loading: false }); })
                 .catch(() => { if (this.att.key === key) Object.assign(this.att, { loading: false, error: true }); });
         },
-        attOpen(lens) { this.attTab = lens; this.attPage = 1; if (lens !== 'absent') this.attLoad(lens); },
+        attLenses: ['late', 'short', 'miss', 'remark'],
+        /** A lens's days for the people in the run, or null while loading. */
         attCount(lens) {
-            if (lens === 'absent') return this.absentPeople().reduce((n, p) => n + p.days.length, 0);
             const by = this.att.counts[lens]; if (! by) return null;
             return this.includedIds().reduce((n, id) => n + (by[id] || 0), 0);
         },
-        attRows() {
-            const inRun = this.includedIds(), q = this.attQ.toLowerCase();
-            return (this.att.rows[this.attTab] || []).filter(r => inRun.includes(r.id) && (! q || [r.name, r.staff_id, r.department].join(' ').toLowerCase().includes(q)));
+        absentLensCount(p, lens) { return (this.att.counts[lens] || {})[p.id] || 0; },
+        /** The closed row's quiet words, e.g. "2 lewat · 1 kurang jam". Nothing here needs a decision. */
+        absentLensWords(p) {
+            const w = { late: ['late', 'lewat'], short: ['short hours', 'kurang jam'], miss: ['no clock-out', 'tiada clock-out'], remark: ['with remark', 'ada catatan'] };
+            return this.attLenses.filter(l => this.absentLensCount(p, l)).map(l => this.absentLensCount(p, l) + ' ' + this.t(w[l][0], w[l][1])).join(' · ');
         },
-        attPages() { return Math.max(1, Math.ceil(this.attRows().length / 50)); },
-        attPageRows() { return this.attRows().slice((this.attPage - 1) * 50, this.attPage * 50); },
-        attReportUrl(lens) { return reportUrl + '?' + new URLSearchParams({ gran: 'custom', from: this.att.from || '', to: this.att.to || '', lens }); },
+        attReportUrl() { return reportUrl + '?' + new URLSearchParams({ gran: 'custom', from: this.att.from || '', to: this.att.to || '', ...(this.attLenses.includes(this.absentFilter) ? { lens: this.absentFilter } : {}) }); },
+        /** People in the run with no day to decide but with a day in a lens: "for reference", closed, never counted in progress or the lock. */
+        absentRefPeople() {
+            if (this.absentFilter === 'undecided') return [];
+            const inRun = this.includedIds(), q = this.absentQ.toLowerCase(), listed = this.absent.people.map(p => p.id);
+            const lenses = this.attLenses.includes(this.absentFilter) ? [this.absentFilter] : this.attLenses;
+            return this.att.people.filter(p => inRun.includes(p.id) && ! listed.includes(p.id) && lenses.some(l => this.absentLensCount(p, l))
+                && (! q || [p.name, p.staff_id, p.department].join(' ').toLowerCase().includes(q)));
+        },
+        absentShowRef: false,
         bar: { remark: '', paidOpen: false, saving: false, error: '' },
         /** Days the server skipped on the last save because someone else had decided them meanwhile: never a silent skip. */
         absentSkipped: 0,
@@ -46,7 +53,7 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         init() {
             if (! Alpine.store('absentGate')) Alpine.store('absentGate', { left: 0 });
             const attKey = () => this.step === 3 && this.absentWanted() ? this.pvKey() : null;
-            const attSync = () => { if (attKey()) { this.attLoad(); if (this.attTab !== 'absent') this.attLoad(this.attTab); } };
+            const attSync = () => { if (attKey()) this.attLoad(); };
             this.$watch(attKey, attSync); attSync();
             this.$watch(() => this.absentLeft(), n => { Alpine.store('absentGate').left = n; });
             this.$watch(() => this.absentFor, () => { this.absentReopen = {}; this.absentCal = {}; this.absentPick = {}; });
@@ -125,20 +132,41 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         absentListed(p, date) { return p.days.find(d => d.date === date) || null; },
         absentCalDay(p, date) { return (this.absentCal[p.id]?.days || {})[date] || { s: 'none', t: null }; },
         absentLongDate(date) { return new Date(date + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', ''); },
-        /** A quiet day in words: present, late, missing clock-out, half day, the leave type, the holiday, day off, not counted yet. */
+        /** A quiet day in words: present, late, short hours, missing clock-out, reasons, half day, the leave type, the holiday, day off, not counted yet. */
         absentQuietState(p, date) {
-            const c = this.absentCalDay(p, date);
-            const late = this.t('present, in at ' + (c.in || '?') + ', ' + (c.m ?? '?') + ' minutes late', 'hadir, masuk ' + (c.in || '?') + ', lewat ' + (c.m ?? '?') + ' minit') + (c.note ? ' · ' + this.t('reason: ', 'sebab: ') + c.note : '');
-            return { ontime: this.t('present', 'hadir'), late, miss: this.t('present, no clock-out', 'hadir, tiada clock-out'), half: this.t('present, half day', 'hadir, separuh hari'),
+            const c = this.absentCalDay(p, date), k = c.k || [];
+            if (k.length) {
+                return [this.t('present', 'hadir') + (c.in ? ', ' + this.t('in at ', 'masuk ') + c.in : ''),
+                    // No minutes in the report (no site start time): just "late", never a made-up number.
+                    k.includes('late') ? (c.m == null ? this.t('late', 'lewat') : this.t(c.m + ' minutes late', 'lewat ' + c.m + ' minit')) : '',
+                    k.includes('short') ? this.t('short hours', 'kurang jam') + (c.h != null ? ' (' + c.h + ' ' + this.t('h', 'j') + ')' : '') : '',
+                    k.includes('miss') ? this.t('no clock-out', 'tiada clock-out') : ''].filter(Boolean).join(', ')
+                    + (c.note ? ' · ' + this.t('reason: ', 'sebab: ') + c.note : '') + (c.note_out ? ' · ' + this.t('reason out: ', 'sebab keluar: ') + c.note_out : '');
+            }
+            return { ontime: this.t('present', 'hadir'), miss: this.t('present, no clock-out', 'hadir, tiada clock-out'), half: this.t('present, half day', 'hadir, separuh hari'),
                 leave: c.t || this.t('leave', 'cuti'), holiday: c.t || this.t('public holiday', 'cuti umum'), off: this.t('day off', 'hari rehat'), future: this.t('not counted yet', 'belum dikira') }[c.s] || '';
         },
         absentQuietText(p, date) { const st = this.absentQuietState(p, date); return this.absentLongDate(date) + (st ? ', ' + st : ''); },
         /** Minutes late as a cell mark: "45m", "3j" (or "3h"). */
         absentLateMark(m) { return m == null ? this.t('late', 'lewat') : (m < 60 ? m + 'm' : Math.floor(m / 60) + this.t('h', 'j')); },
-        absentQuietWord(p, date) { const c = this.absentCalDay(p, date); return c.s === 'late' ? this.absentLateMark(c.m) : (['ontime', 'miss', 'half'].includes(c.s) ? '•' : (c.s === 'leave' || c.s === 'holiday' ? (c.t || '') : '')); },
-        absentQuietSym(p, date) { const c = this.absentCalDay(p, date); return c.s === 'late' ? this.absentLateMark(c.m) : (['ontime', 'miss', 'half'].includes(c.s) ? '•' : ({ leave: this.t('L', 'C'), holiday: this.t('PH', 'CU') }[c.s] || '')); },
-        /** Late days in the run month, from the reading tabs' counts (no extra call); shown quietly on the closed row. */
-        absentLateCount(p) { return (this.att.counts.late || {})[p.id] || 0; },
+        /** A day's lens marks, one each, at most two in a cell (late minutes, ◔ short hours, ⊘ no clock-out, ✎ remark); the rest are in the words when picked. */
+        absentMarks(p, date) {
+            const c = this.absentCalDay(p, date);
+            return (c.k || []).map(l => l === 'late' ? this.absentLateMark(c.m) : { short: '◔', miss: '⊘', remark: '✎' }[l]).slice(0, 2).join(' ');
+        },
+        /** The legend keys that occur in the calendars opened so far: days to decide, decisions, marks and quiet days. */
+        absentLegend() {
+            const k = new Set();
+            this.absent.people.filter(p => this.absentCal[p.id]?.days).forEach(p => p.days.forEach(d => { const x = this.absentDecision(p, d); k.add(this.absentIsOpen(p, d) ? 'open' : x.decision); }));
+            Object.values(this.absentCal).forEach(c => Object.values(c.days || {}).forEach(d => {
+                if (d.k?.length) d.k.forEach(l => k.add(l));
+                else if (['ontime', 'miss', 'half'].includes(d.s)) k.add('present');
+                else if (['leave', 'holiday', 'off'].includes(d.s)) k.add(d.s);
+            }));
+            return [...k];
+        },
+        absentQuietWord(p, date) { const c = this.absentCalDay(p, date); return this.absentMarks(p, date) || (['ontime', 'miss', 'half'].includes(c.s) ? '•' : (c.s === 'leave' || c.s === 'holiday' ? (c.t || '') : '')); },
+        absentQuietSym(p, date) { const c = this.absentCalDay(p, date); return this.absentMarks(p, date) || (['ontime', 'miss', 'half'].includes(c.s) ? '•' : ({ leave: this.t('L', 'C'), holiday: this.t('PH', 'CU') }[c.s] || '')); },
         /** The short word in a day without clock in: its leave request, or the Paid remark. */
         absentCellWord(p, d) {
             const l = this.absentDayLeave(p, d), x = this.absentDecision(p, d);
@@ -188,13 +216,14 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         absentDecisionTone(p, d) { const x = this.absentDecision(p, d); return ! x ? null : (x.decision === 'unpaid' ? 'red' : 'success'); },
         absentDecisionIcon(p, d) { const x = this.absentDecision(p, d); return ! x ? '○' : (x.decision === 'unpaid' ? '✕' : '✓'); },
         popup: { open: false, person: null, loading: false, error: false, month: [], year: [], approvalsUrl: '', showYear: false, opener: null },
-        /** none = no request; decided = rejected or cancelled; waiting = still waiting for a decision. */
         absentDayLeave(p, d) { return (p.leave || {})[d.date] || null; },
-        absentDayGroup(p, d) { const l = this.absentDayLeave(p, d); return ! l ? 'none' : (l.status === 'waiting' ? 'waiting' : 'decided'); },
-        absentShownDays(p) { return this.absentFilter === 'all' ? p.days : p.days.filter(d => this.absentMatches(p, d, this.absentFilter)); },
-        absentMatches(p, d, f) { return f === 'undecided' ? ! this.absentDecision(p, d) : this.absentDayGroup(p, d) === f; },
-        absentShown() { return this.absentPeople().filter(p => this.absentShownDays(p).length); },
-        absentFilterCount(f) { return this.absentPeople().reduce((n, p) => n + (f === 'all' ? p.days.length : p.days.filter(d => this.absentMatches(p, d, f)).length), 0); },
+        absentShownDays(p) { return this.absentFilter === 'undecided' ? p.days.filter(d => ! this.absentDecision(p, d)) : p.days; },
+        /** People with days to decide that the filter shows: a lens shows those with a day in it. */
+        absentShown() { return this.absentPeople().filter(p => this.attLenses.includes(this.absentFilter) ? this.absentLensCount(p, this.absentFilter) : this.absentShownDays(p).length); },
+        absentFilterCount(f) {
+            if (this.attLenses.includes(f)) return this.attCount(f) ?? '…';
+            return this.absentPeople().reduce((n, p) => n + (f === 'all' ? p.days.length : p.days.filter(d => ! this.absentDecision(p, d)).length), 0);
+        },
         /** Select all acts only on open days the filter shows (popup: all open days): these shadow the wizard's own for this section. */
         absentShownTickable(p) { return this.absentShownDays(p).filter(d => this.absentIsOpen(p, d)); },
         absentEveryone() { return this.absentShown().filter(p => ! p.no_clock && this.absentShownTickable(p).length); },
@@ -212,7 +241,7 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
         leaveDate(date) { return new Date(date + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { day: 'numeric', month: 'short', year: 'numeric' }); },
         leaveRange(r) { return r.from === r.to ? this.leaveDate(r.from) : this.leaveDate(r.from) + ' – ' + this.leaveDate(r.to); },
         periodLabel() { return this.period ? new Date(this.period + '-01T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { month: 'short', year: 'numeric' }) : ''; },
-        popupPerson() { return this.absent.people.find(p => p.id === this.popup.person) || Object.values(this.att.rows).flat().find(r => r.id === this.popup.person) || null; },
+        popupPerson() { return this.absent.people.find(p => p.id === this.popup.person) || this.att.people.find(p => p.id === this.popup.person) || null; },
         openLeave(p, el) {
             this.popup = { open: true, person: p.id, loading: true, error: false, month: [], year: [], approvalsUrl: '', showYear: false, opener: el };
             this.$nextTick(() => this.$refs.leaveClose?.focus());
@@ -284,13 +313,14 @@ button.pw-cal-day[data-picked] { box-shadow: inset 0 0 0 2px var(--ink); }
 .pw-cal-key[data-k="unpaid"] { background: #fdecec; color: var(--red); border-color: var(--hairline); }
 .pw-cal-key[data-k="off"] { background: var(--canvas); }
 .pw-cal-day[data-quiet][tabindex] { cursor: pointer; }
-.pw-cal-day[data-quiet][data-s="late"] .pw-cal-word, .pw-cal-day[data-quiet][data-s="late"] .pw-cal-sym, .pw-cal-key[data-k="late"] { color: #a15c00; font-weight: 700; }
-.pw-cal-key[data-k="late"] { width: auto; padding: 0 2px; background: #fff4e0; }
+.pw-cal-day[data-quiet][data-marked] .pw-cal-word, .pw-cal-day[data-quiet][data-marked] .pw-cal-sym, .pw-cal-key[data-k="late"] { color: #a15c00; font-weight: 700; }
+.pw-cal-key[data-k="late"] { width: auto; padding: 0 2px; background: #fff4e0; font-size: 10px; }
+.pw-cal-day[data-quiet][data-marked] .pw-cal-word, .pw-cal-day[data-quiet][data-marked] .pw-cal-sym { font-size: 11px; }
 .pw-cal-day[data-quiet][data-picked], .pw-cal-day[data-quiet]:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); outline: none; }
-@media (max-width: 640px) { section[aria-labelledby="pw-absent-title"] { padding: 14px 10px !important; } .pw-absent-days { padding: 0 6px 10px !important; } .pw-cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; } .pw-cal { flex-basis: 100%; } .pw-cal-word { display: none; } .pw-cal-sym { display: block; font-size: 10px; line-height: 1; text-align: center; font-weight: 600; } .pw-cal-side { min-width: 0; flex-basis: 100%; } .pw-cal-day { padding: 3px; } }
+@media (max-width: 640px) { section[aria-labelledby="pw-absent-title"] { padding: 14px 5px !important; } .pw-absent-days { padding: 0 0 10px !important; } .pw-cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; } .pw-cal { flex-basis: 100%; } .pw-cal-word { display: none; } .pw-cal-sym { display: block; font-size: 10px; line-height: 1; text-align: center; font-weight: 600; } .pw-cal-side { min-width: 0; flex-basis: 100%; } .pw-cal-day { padding: 3px; } }
 @media (max-width: 640px) { .pw-absent-tools { flex: 1 1 100%; } .pw-absent-search { flex: 1 1 100%; width: auto; } .pw-absent-filter { flex: 1 1 auto; } .pw-absent-all { flex: 1 1 auto; justify-content: center; }
     .pw-absent-row { flex-wrap: wrap; } .pw-absent-who { flex-basis: calc(100% - 30px); } .pw-absent-state { flex-basis: 100%; padding-left: 22px; } }
-@media (max-width: 640px) { .pw-absent-grid { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); } .pw-absent-days { padding-left: 10px !important; padding-right: 10px !important; } .pw-absent-day { padding: 6px 8px; } }</style>
+@media (max-width: 640px) { .pw-absent-grid { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); } .pw-absent-day { padding: 6px 8px; } }</style>
 
 <template x-teleport="body">
     <div x-show="popup.open" x-cloak class="uj-dialog-overlay" @keydown.escape.window="popup.open && closeLeave()"
@@ -324,7 +354,7 @@ button.pw-cal-day[data-picked] { box-shadow: inset 0 0 0 2px var(--ink); }
                         </div>
                     </div>
                 </div>
-                <div x-show="popupPerson()" style="border-top:1px solid var(--hairline);padding-top:12px;">
+                <div x-show="popupPerson()?.days?.length" style="border-top:1px solid var(--hairline);padding-top:12px;">
                     <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;" x-text="t('Days without clock in, ', 'Hari tanpa clock in, ') + periodLabel()"></div>
                     <div x-show="popupPerson()?.days?.length" style="display:flex;align-items:center;gap:10px;margin-bottom:8px;font-size:12px;">
                         <span x-show="absentDone(popupPerson() || {})" style="font-weight:600;color:#1f7a4d;" x-text="'✓ ' + t('Done', 'Selesai')"></span>

@@ -3,6 +3,7 @@
 namespace App\Services\Payroll;
 
 use App\Attendance\LedgerBuilder;
+use App\Attendance\LedgerTotals;
 use App\Attendance\ReportPeriod;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
@@ -251,12 +252,15 @@ final class AbsentDays
         return $slip->locked_at === null && $run->status === 'draft';
     }
 
+    /** Report lenses shown as marks in the calendar. */
+    public const MARK_LENSES = ['late', 'short', 'miss', 'remark'];
+
     /**
      * One person's payroll month for the calendar on Review: what each day was, from the attendance report's own rows
      * (present, late, missing clock-out, half day, approved leave, holiday, no clock in), plus public holiday names, days
      * off and days not counted yet. Three queries for the month, whatever its length.
      *
-     * @return list<array{date: string, s: string, t: string|null, m?: int|null, in?: string|null, note?: string|null}>
+     * @return list<array{date: string, s: string, t: string|null, k?: list<string>, m?: int|null, in?: string|null, out?: string|null, h?: float|null, note?: string|null, note_out?: string|null}>
      */
     public function calendar(Employee $employee, string $period, ?CarbonImmutable $today = null): array
     {
@@ -266,6 +270,8 @@ final class AbsentDays
         $holidays = PublicHoliday::query()->whereBetween('date', [$monthStart->toDateString(), $monthStart->endOfMonth()->toDateString()])
             ->get(['date', 'name'])->mapWithKeys(fn (PublicHoliday $h) => [$h->date->toDateString() => $h->name]);
         $workWeek = WorkWeek::for();
+        // The same lens rules as the attendance report and the list's counts, so a mark and a count never disagree.
+        $lensDates = collect(self::MARK_LENSES)->mapWithKeys(fn (string $lens) => [$lens => LedgerTotals::applyLens($rows, $lens)->keyBy('date')]);
         $joined = $employee->joined_at?->toDateString();
         $out = [];
         for ($day = $monthStart; $day->month === $monthStart->month; $day = $day->addDay()) {
@@ -280,9 +286,11 @@ final class AbsentDays
                 default => ['none', null],
             };
             $entry = ['date' => $date, 's' => $status, 't' => $text];
-            // A late day carries what the report shows: clock-in, minutes late and the reason typed. Never a decision, never a cut.
-            if ($row !== null && $row['status'] === 'late') {
-                $entry += ['m' => $row['lateMinutes'] ?? null, 'in' => $row['in'], 'note' => $row['noteIn']];
+            // A day in a report lens (late, short hours, no clock-out, remark) carries the lenses and what the report shows for them.
+            // Never a decision, never a cut.
+            $lenses = array_values(array_filter(self::MARK_LENSES, fn (string $lens) => $lensDates[$lens]->has($date)));
+            if ($lenses !== []) {
+                $entry += ['k' => $lenses, 'm' => $row['status'] === 'late' ? ($row['lateMinutes'] ?? null) : null, 'in' => $row['in'], 'out' => $row['out'], 'h' => $row['hours'], 'note' => $row['noteIn'], 'note_out' => $row['noteOut']];
             }
             $out[] = $entry;
         }

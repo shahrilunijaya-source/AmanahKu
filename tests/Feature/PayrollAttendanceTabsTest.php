@@ -243,11 +243,59 @@ class PayrollAttendanceTabsTest extends TestCase
         $this->assertNull($slip->absent_dates);
     }
 
-    public function test_the_review_step_renders_the_tabs_in_both_languages(): void
+    public function test_the_review_step_shows_one_list_with_the_lenses_in_the_filter_menu_in_both_languages(): void
     {
         $this->asRole('hr')->get('/app/payroll-process')->assertOk()
             ->assertSee(str_replace('/', '\\/', route('payroll.attendance')), false)
-            ->assertSee(['Tak hadir', 'Absent', 'Lewat', 'Late', 'Kurang jam', 'Short hours', 'Tiada clock-out', 'No clock-out', 'Ada catatan', 'With remark'])
-            ->assertSee(['Buka Laporan Kehadiran', 'Open Attendance Report']);
+            ->assertSee(['Attendance review', 'Semakan kehadiran', 'Perlu diputuskan', 'Lewat', 'Late', 'Kurang jam', 'Short hours', 'Tiada clock-out', 'No clock-out', 'Ada catatan', 'With remark'])
+            ->assertSee(['For reference', 'Untuk rujukan', 'Buka Laporan Kehadiran', 'Open Attendance Report'])
+            ->assertDontSee('role="tablist"', false);
+    }
+
+    public function test_the_people_in_any_lens_come_once_in_the_same_call_within_the_data_scope(): void
+    {
+        $colleague = $this->employee('Colleague');
+        $this->record($colleague, '2026-12-02', ['clock_in' => '09:40:00', 'status' => 'late']);
+        $quiet = $this->employee('Quiet');
+        $this->record($quiet, '2026-12-02');
+
+        $people = $this->tab()['people'];
+        $this->assertSame(['Colleague', 'Worker'], array_column($people, 'name'));
+        $this->assertSame(['id' => $colleague->id, 'name' => 'Colleague', 'staff_id' => 'AC-Colleague', 'department' => null], $people[0]);
+
+        $this->mock(DataScope::class, fn ($mock) => $mock->shouldReceive('visibleEmployeeIds')->andReturn([$colleague->id]));
+        $this->assertSame(['Colleague'], array_column($this->tab()['people'], 'name'));
+    }
+
+    /** SPEC-20261229-decided-days 29: the calendar's marks are the old tabs' rows and the report's, person by person, day by day, with the same minutes. */
+    public function test_the_calendar_marks_have_the_same_people_days_and_minutes_as_the_lens_rows_and_the_report(): void
+    {
+        $colleague = $this->employee('Colleague');
+        $this->record($colleague, '2026-12-02', ['clock_in' => '09:40:00', 'status' => 'late', 'clock_in_justification' => 'Banjir']);
+        $this->record($colleague, '2026-12-09', ['clock_out' => null, 'worked_minutes' => null]);
+        $this->record($colleague, '2026-12-10', ['clock_in' => '09:35:00', 'clock_out' => '15:00:00', 'worked_minutes' => 325, 'status' => 'late', 'flags' => ['short_hours'], 'clock_out_justification' => 'Klinik']);
+
+        $list = $this->tab();
+        foreach (['late', 'short', 'miss', 'remark'] as $lens) {
+            $marks = [];
+            $minutes = [];
+            foreach ($list['people'] as $person) {
+                $calendar = $this->asRole('hr')->getJson(route('payroll.absent-days.leave', ['employee' => $person['id'], 'period' => '2026-12']))->assertOk()->json('calendar');
+                foreach ($calendar as $day) {
+                    if (in_array($lens, $day['k'] ?? [], true)) {
+                        $marks[] = $person['id'].'|'.$day['date'];
+                        $minutes[$person['id'].'|'.$day['date']] = $day['m'];
+                    }
+                }
+            }
+            sort($marks);
+            $rows = collect($this->tab($lens)['rows']);
+            $this->assertSame($this->reportRows($lens), $marks, $lens);
+            $this->assertSame($rows->map(fn (array $r) => $r['id'].'|'.$r['date'])->sort()->values()->all(), $marks, $lens);
+            $this->assertSame(array_sum($list['counts'][$lens]), count($marks), $lens);
+            if ($lens === 'late') {
+                $this->assertSame($rows->mapWithKeys(fn (array $r) => [$r['id'].'|'.$r['date'] => $r['late_minutes']])->sortKeys()->all(), collect($minutes)->sortKeys()->all());
+            }
+        }
     }
 }
