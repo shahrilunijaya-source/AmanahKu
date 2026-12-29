@@ -11,6 +11,8 @@
         'absentUrl' => route('payroll.absent-days'),
         'previewUrl' => route('payroll.pull-preview'),
         'results' => $wizardResultRun !== null,
+        // Review progress in this browser, per company and user (the month is added in the script).
+        'reviewStoreKey' => 'amanahku-payroll-review:'.($currentTenant?->id ?? 0).':'.auth()->id(),
         'old' => [
             'period' => old('period', $payrollWizard['defaultPeriod']),
             'kind' => old('kind', ''),
@@ -173,6 +175,66 @@ function payrollWizard(seed) {
             this.$watch('filters', () => { if (this.step === 3 && this.method === 'all') this.refilter(); });
             this.loadPreview();
             ['period', 'kind', 'employeeId'].forEach(k => this.$watch(k, () => this.loadPreview()));
+            this.reviewPrune();
+            this.$watch(() => JSON.stringify(this.reviewState()), () => this.reviewSave());
+        },
+
+        // ── Save and continue the review (SPEC-20261229-decided-days 6 to 8) ──
+        // Decisions are saved on the server at once; what this browser keeps is the rest of the same review: month, dates,
+        // pull switches, who is switched off, and boxes ticked but not decided yet. Ids and dates only, per company, user and month.
+        reviewTicks: null,
+        reviewKey(period) { return seed.reviewStoreKey + ':' + period; },
+        /** Decided and total absent days for the people in the run, from the decisions the server sent. */
+        reviewProgress() {
+            const inRun = this.includedIds(), people = this.absent.people.filter(p => inRun.includes(p.id));
+            return { decided: people.reduce((n, p) => n + p.days.filter(d => (p.decisions || {})[d.date]).length, 0), total: people.reduce((n, p) => n + p.days.length, 0) };
+        },
+        reviewState() {
+            if (this.step !== 3 || this.kind !== 'monthly' || ! this.absentWanted() || this.absent.loading || this.absent.error || this.reviewTicks !== null) return null;
+            const undecided = new Set(this.absent.people.flatMap(p => p.days.filter(d => ! (p.decisions || {})[d.date]).map(d => this.absentKey(p, d))));
+            return { period: this.period, kind: this.kind, paymentDate: this.paymentDate, remarks: this.remarks, pulls: this.pulls, remarksBy: this.remarksBy,
+                method: this.method, selection: this.selection, off: this.selection.filter(id => ! this.on[id]), additional: this.additional,
+                ticks: Object.keys(this.absentOn).filter(k => this.absentOn[k] && undecided.has(k)), ...this.reviewProgress() };
+        },
+        reviewSave() { const st = this.reviewState(); if (st) { try { localStorage.setItem(this.reviewKey(st.period), JSON.stringify({ ...st, savedAt: Date.now() })); } catch (e) {} } },
+        /** Saved reviews of this company and user; a month that already has a Month End run is done and dropped. */
+        reviewSaved() {
+            const out = [];
+            try {
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (k && k.startsWith(seed.reviewStoreKey + ':')) { const v = JSON.parse(localStorage.getItem(k)); if (v && v.period) out.push(v); }
+                }
+            } catch (e) {}
+            return out;
+        },
+        reviewPrune() { this.reviewSaved().filter(v => seed.monthlyRunPeriods.includes(v.period)).forEach(v => { try { localStorage.removeItem(this.reviewKey(v.period)); } catch (e) {} }); },
+        /** The newest unfinished review, offered on step 1 as "Continue". */
+        reviewOpen() { return this.reviewSaved().filter(v => v.decided < v.total && ! seed.monthlyRunPeriods.includes(v.period)).sort((a, b) => b.savedAt - a.savedAt)[0] || null; },
+        reviewMonth(period) { return new Date(period + '-01T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { month: 'long', year: 'numeric' }); },
+        reviewContinue(v) {
+            Object.assign(this, { period: v.period, kind: v.kind, paymentDate: v.paymentDate || this.paymentDate, remarks: v.remarks || '', errs: {} });
+            this.pulls = { ...this.pulls, ...v.pulls };
+            Object.keys(this.remarksBy).forEach(src => { this.remarksBy[src] = { ...((v.remarksBy || {})[src] || {}) }; });
+            const ids = this.eligible().map(p => p.id);
+            this.method = v.method || 'all';
+            this.selection = (v.selection || []).filter(id => ids.includes(id));
+            this.on = Object.fromEntries(this.selection.map(id => [id, ! (v.off || []).includes(id)]));
+            this.additional = [];
+            this.additional = (v.additional || []).filter(id => ! this.selection.includes(id) && this.addable().some(p => p.id === id));
+            this.addPick = ''; this.q = ''; this.page = 1;
+            this.reviewTicks = v.ticks || [];
+            this.loadAbsent();
+            // Step 1 may have loaded this month already; then the ticks come back now, else when the list arrives.
+            if (! this.absent.loading && ! this.absent.error) this.reviewApplyTicks();
+            this.step = 3;
+        },
+        /** Boxes ticked before leaving come back, only on days still listed and undecided. */
+        reviewApplyTicks() {
+            if (! this.reviewTicks) return;
+            const open = new Set(this.absent.people.flatMap(p => p.days.filter(x => ! (p.decisions || {})[x.date]).map(x => this.absentKey(p, x))));
+            this.reviewTicks.filter(k => open.has(k)).forEach(k => { this.absentOn[k] = true; });
+            this.reviewTicks = null;
         },
 
         // ── Step 1, Month ──
@@ -195,7 +257,8 @@ function payrollWizard(seed) {
             this.errs = e;
             if (Object.keys(e).length) return;
             // Straight to Review with everyone available selected; Final Pay is one named leaver.
-            if (this.absentWanted()) this.loadAbsent();
+            if (this.kind === 'monthly') { const v = this.reviewSaved().find(x => x.period === this.period); if (v) this.reviewTicks = v.ticks || []; }
+            if (this.absentWanted()) { this.loadAbsent(); if (! this.absent.loading && ! this.absent.error) this.reviewApplyTicks(); }
             this.select(this.kind === 'final' ? 'final' : 'all');
         },
 
@@ -337,8 +400,12 @@ function payrollWizard(seed) {
             const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '' });
             fetch(seed.absentUrl + '?' + params, { headers: { Accept: 'application/json' } })
                 .then(r => r.ok ? r.json() : Promise.reject(r))
-                .then(d => { if (this.absentFor === key) this.absent = { ...d, loading: false, error: false }; })
-                .catch(() => { if (this.absentFor === key) this.absent = { people: [], until: null, loading: false, error: true }; });
+                .then(d => {
+                    if (this.absentFor !== key) return;
+                    this.absent = { ...d, loading: false, error: false };
+                    this.reviewApplyTicks();
+                })
+                .catch(() => { if (this.absentFor === key) { this.absent = { people: [], until: null, loading: false, error: true }; this.reviewTicks = null; } });
         },
         absentKey(p, d) { return p.id + '|' + d.date; },
         absentPeople() {

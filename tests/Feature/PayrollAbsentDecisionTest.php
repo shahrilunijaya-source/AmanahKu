@@ -493,4 +493,18 @@ class PayrollAbsentDecisionTest extends TestCase
         // The same decision with another remark is a change, so it needs Change.
         $this->decide('paid', ['2026-12-03'], 'Other remark')->assertOk()->assertJsonCount(1, 'skipped');
     }
+
+    public function test_a_repeat_of_the_same_decision_is_not_counted_in_the_audit(): void
+    {
+        $this->decide('paid', ['2026-12-03', '2026-12-08'], 'Terlupa clock in')->assertOk();
+        // Posting the same again changes nothing and logs nothing.
+        $this->decide('paid', ['2026-12-03', '2026-12-08'], 'Terlupa clock in')->assertOk();
+        // One day already Paid with that remark, one new: only the new day is counted.
+        $this->decide('paid', ['2026-12-08', '2026-12-09'], 'Terlupa clock in')->assertOk();
+        // Clearing a day that has no decision is not a change either.
+        $this->decide('clear', ['2026-12-17'])->assertOk();
+
+        $this->assertSame(['Paid · 2 days for 1 staff · 2026-12 · with remark', 'Paid · 1 days for 1 staff · 2026-12 · with remark'],
+            AuditLog::where('action', 'Decided days without clock in')->orderBy('id')->pluck('target')->all());
+    }
 }
