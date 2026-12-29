@@ -26,16 +26,20 @@ final class PcbMissingPay
     /**
      * The list for each month of $year, keyed by period (Y-m).
      *
-     * @return array<string, list<array{id: int, name: string, staff_id: ?string, year: int, joined: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}>>
+     * @return array<string, list<array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}>>
      */
     public function forYear(int $year): array
     {
         $employees = Employee::active()->whereHas('salaryStructure')
             ->where(fn ($q) => $q->whereNull('joined_at')->orWhere('joined_at', '<=', $year.'-12-31'))
             ->orderBy('name')->get(['id', 'name', 'staff_id', 'joined_at']);
-        $covered = PayrollOpeningFigure::where('year', $year)->pluck('employee_id')
+        // A take-on row (no previous employer) covers every earlier month; a TP3 row only
+        // the months before a joiner started here (PayrollOpeningFigure::isTakeOn()).
+        $openings = PayrollOpeningFigure::where('year', $year)->get(['employee_id', 'previous_employer']);
+        $covered = $openings->filter(fn (PayrollOpeningFigure $o) => $o->isTakeOn())->pluck('employee_id')
             ->merge(PayrollPcbClear::where('year', $year)->pluck('employee_id'))
             ->map(fn ($id) => (int) $id)->flip();
+        $hasTp3 = $openings->reject(fn (PayrollOpeningFigure $o) => $o->isTakeOn())->pluck('employee_id')->map(fn ($id) => (int) $id)->flip();
         $runMonths = PayrollRun::where('status', 'finalized')->countsAsRemuneration()
             ->where('period', 'like', $year.'-%')->pluck('period', 'id')
             ->map(fn (string $p) => (int) substr($p, 5, 2));
@@ -53,8 +57,8 @@ final class PcbMissingPay
                     continue;
                 }
                 $missing = array_values(array_filter($month > 1 ? range(1, $month - 1) : [], fn (int $m) => ! isset($paid[$e->id][$m])));
-                if ($missing !== []) {
-                    $byPeriod[$period][] = $this->row($e, $year, $missing);
+                if ($missing !== [] && ($row = $this->row($e, $year, $missing, $hasTp3->has($e->id))) !== null) {
+                    $byPeriod[$period][] = $row;
                 }
             }
         }
@@ -62,25 +66,34 @@ final class PcbMissingPay
         return $byPeriod;
     }
 
-    /** @return list<array{id: int, name: string, staff_id: ?string, year: int, joined: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}> */
+    /** @return list<array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}> */
     public function forPeriod(string $period): array
     {
         return $this->forYear((int) substr($period, 0, 4))[$period] ?? [];
     }
 
     /**
+     * Null when a TP3 already covers everything missing.
+     *
      * @param  list<int>  $missing
-     * @return array{id: int, name: string, staff_id: ?string, year: int, joined: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}
+     * @return array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}|null
      */
-    private function row(Employee $e, int $year, array $missing): array
+    private function row(Employee $e, int $year, array $missing, bool $hasTp3): ?array
     {
         $joined = $e->joined_at !== null && $e->joined_at->year === $year && $e->joined_at->format('m-d') !== '01-01';
+        // Months before the joined month are another employer's (TP3); later gaps are ours.
+        $ours = $joined ? array_values(array_filter($missing, fn (int $m) => $m >= $e->joined_at->month)) : $missing;
+        if ($hasTp3) {
+            if ($ours === []) {
+                return null;
+            }
+            // TP3 in, but our own months still missing: only the Take On reason is left.
+            [$joined, $missing] = [false, $ours];
+        }
         if ($joined) {
-            // Months before the joined month are another employer's (TP3); later gaps are ours.
-            $ours = array_values(array_filter($missing, fn (int $m) => $m >= $e->joined_at->month));
             $date = $e->joined_at->day.' %s '.$year;
             $en = sprintf('Joined '.$date.'. If they had pay from another company this year, fill in TP3.', self::MONTHS_EN[$e->joined_at->month]);
-            $ms = sprintf('Masuk '.$date.'. Kalau ada gaji dari syarikat lain tahun ni, isi TP3.', self::MONTHS_MS[$e->joined_at->month]);
+            $ms = sprintf('Masuk '.$date.'. Kalau ada gaji dari syarikat lain tahun ini, isi TP3.', self::MONTHS_MS[$e->joined_at->month]);
             if ($ours !== []) {
                 $en .= ' No pay for '.$this->months($ours, self::MONTHS_EN).' '.$year.' in the system either.';
                 $ms .= ' Tiada gaji '.$this->months($ours, self::MONTHS_MS).' '.$year.' dalam sistem juga.';
@@ -100,6 +113,7 @@ final class PcbMissingPay
             'staff_id' => $e->staff_id,
             'year' => $year,
             'joined' => $joined,
+            'own_missing' => $ours !== [],
             'no_joined_date' => $e->joined_at === null,
             'en' => $en,
             'ms' => $ms,

@@ -91,8 +91,15 @@
                             <div style="font-size:12.5px;font-weight:600;color:var(--ink);">{{ $r['name'] }}@if ($r['staff_id'])<span style="font-weight:400;color:var(--muted);"> · {{ $r['staff_id'] }}</span>@endif</div>
                             <div style="font-size:12px;color:var(--body);line-height:1.45;margin-top:2px;" x-text="$store.ui.lang==='en' ? @js($r['en']) : @js($r['ms'])">{{ $r['en'] }}</div>
                         </div>
-                        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
-                            <a href="{{ $r['joined'] ? $r['profile_url'] : $r['takeon_url'] }}" style="color:var(--red);font-size:12.5px;font-weight:500;" x-text="$store.ui.lang==='en' ? @js($r['joined'] ? 'Fill in TP3' : 'Fill in Take On') : @js($r['joined'] ? 'Isi TP3' : 'Isi Angka Pembukaan Gaji')">{{ $r['joined'] ? 'Fill in TP3' : 'Fill in Take On' }}</a>
+                        <div style="display:flex;gap:4px 16px;align-items:center;flex-wrap:wrap;">
+                            @if ($r['joined'])
+                                <a href="{{ $r['profile_url'] }}" style="color:var(--red);font-size:12.5px;font-weight:500;" x-text="$store.ui.lang==='en' ? 'Fill in TP3' : 'Isi TP3'">Fill in TP3</a>
+                            @endif
+                            @if (! $r['joined'] || $r['own_missing'])
+                                <a href="{{ $r['takeon_url'] }}" style="color:var(--red);font-size:12.5px;font-weight:500;" x-text="$store.ui.lang==='en' ? 'Fill in Take On' : 'Isi Angka Pembukaan Gaji'">Fill in Take On</a>
+                            @endif
+                        </div>
+                        <div>
                             <form method="post" action="{{ route('payroll.pcb-clear') }}" style="margin:0;">
                                 @csrf
                                 <input type="hidden" name="employee_id" value="{{ $r['id'] }}"><input type="hidden" name="year" value="{{ $r['year'] }}">

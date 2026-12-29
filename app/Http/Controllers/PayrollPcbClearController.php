@@ -27,7 +27,7 @@ class PayrollPcbClearController extends Controller
         PayrollPcbClear::firstOrCreate(['employee_id' => $employee->id, 'year' => $year], ['cleared_by_id' => $request->user()?->id]);
         AuditLog::record('Marked no other pay this year (PCB reminder)', $employee->name.' · '.$year);
 
-        return back()->with('ok', $employee->name.': no other pay in '.$year.'. Taken off the PCB reminder.');
+        return back()->with('ok', ['en' => $employee->name.': no other pay in '.$year.'. Taken off the PCB reminder.', 'ms' => $employee->name.': tiada gaji lain pada '.$year.'. Dikeluarkan daripada peringatan PCB.']);
     }
 
     public function destroy(Request $request): RedirectResponse
@@ -36,7 +36,7 @@ class PayrollPcbClearController extends Controller
         PayrollPcbClear::where('employee_id', $employee->id)->where('year', $year)->delete();
         AuditLog::record('Undid no other pay this year (PCB reminder)', $employee->name.' · '.$year);
 
-        return back()->with('ok', $employee->name.' is back on the PCB reminder for '.$year.'.');
+        return back()->with('ok', ['en' => $employee->name.' is back on the PCB reminder for '.$year.'.', 'ms' => $employee->name.' kembali dalam peringatan PCB bagi '.$year.'.']);
     }
 
     /** @return array{0: Employee, 1: int} */

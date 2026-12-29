@@ -568,7 +568,8 @@
         Alpine.store('toast').error(@js($errors->first()));
         @endif
         @if (session('ok'))
-        Alpine.store('toast').success(@js(session('ok')));
+        {{-- An ['en' =>, 'ms' =>] flash follows the page language. --}}
+        Alpine.store('toast').success(@if (is_array(session('ok'))) Alpine.store('ui').lang === 'en' ? @js(session('ok')['en']) : @js(session('ok')['ms']) @else @js(session('ok')) @endif);
         @endif
         {{-- A save that went through but needs a second look (e.g. pay below the minimum
              wage). Shown in the error tone, held longer, because it is easy to miss. --}}

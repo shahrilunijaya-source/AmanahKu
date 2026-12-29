@@ -89,7 +89,7 @@ class PcbMissingPayTest extends TestCase
         $row = app(PcbMissingPay::class)->forPeriod('2026-12')[0];
         $this->assertSame('Joiner', $row['name']);
         $this->assertTrue($row['joined']);
-        $this->assertSame('Masuk 1 Jul 2026. Kalau ada gaji dari syarikat lain tahun ni, isi TP3.', $row['ms']);
+        $this->assertSame('Masuk 1 Jul 2026. Kalau ada gaji dari syarikat lain tahun ini, isi TP3.', $row['ms']);
         $this->assertStringContainsString('tab=experience', $row['profile_url']);
     }
 
@@ -105,8 +105,46 @@ class PcbMissingPayTest extends TestCase
     {
         $e = $this->staff('Joiner', '2026-07-01');
         PayrollOpeningFigure::create(['employee_id' => $e->id, 'year' => 2026, 'gross' => 30000, 'previous_employer' => 'Old Co']);
+        $this->pay([$e], range(7, 11));
 
         $this->assertSame([], $this->listed());
+    }
+
+    public function test_joiner_with_tp3_but_own_months_missing_stays_listed_under_take_on_only(): void
+    {
+        $e = $this->staff('Joiner', '2026-07-01');
+        PayrollOpeningFigure::create(['employee_id' => $e->id, 'year' => 2026, 'gross' => 30000, 'previous_employer' => 'Old Co']);
+        $this->pay([$e], [7, 8]);
+
+        $row = app(PcbMissingPay::class)->forPeriod('2026-12')[0];
+        $this->assertFalse($row['joined']);
+        $this->assertSame('Tiada gaji Sep–Nov 2026 dalam sistem. Isi Angka Pembukaan Gaji.', $row['ms']);
+    }
+
+    public function test_joiner_with_own_months_missing_gets_both_links_and_the_button_on_its_own_line(): void
+    {
+        $this->travelTo('2026-12-29 10:00');
+        $e = $this->staff('Joiner', '2026-07-01');
+        $this->pay([$e], [7, 8]);
+        $row = app(PcbMissingPay::class)->forPeriod('2026-12')[0];
+        $this->assertTrue($row['joined'] && $row['own_missing']);
+
+        $this->asHr()->get('/app/payroll-transaction?tab=takeon')->assertOk()
+            ->assertSeeInOrder(['Fill in TP3', 'Fill in Take On', '</div>', 'No other pay this year'], false);
+        $this->asHr()->get('/app/payroll-process')->assertOk()
+            ->assertSee('x-show="! o.joined || o.own_missing"', false);
+    }
+
+    public function test_button_and_undo_messages_come_in_both_languages(): void
+    {
+        $e = $this->staff('First Job', '2026-07-01');
+
+        $this->asHr()->post('/app/payroll/pcb-clear', ['employee_id' => $e->id, 'year' => 2026])
+            ->assertSessionHas('ok', ['en' => 'First Job: no other pay in 2026. Taken off the PCB reminder.', 'ms' => 'First Job: tiada gaji lain pada 2026. Dikeluarkan daripada peringatan PCB.']);
+        $this->asHr()->post('/app/payroll/pcb-clear/undo', ['employee_id' => $e->id, 'year' => 2026])
+            ->assertSessionHas('ok', ['en' => 'First Job is back on the PCB reminder for 2026.', 'ms' => 'First Job kembali dalam peringatan PCB bagi 2026.']);
+        $this->asHr()->withSession(['ok' => ['en' => 'Saved EN', 'ms' => 'Disimpan BM']])->get('/app/payroll-transaction?tab=takeon')
+            ->assertSee('Disimpan BM')->assertSee('Saved EN');
     }
 
     public function test_staff_here_since_january_paid_jan_to_nov_is_not_listed(): void

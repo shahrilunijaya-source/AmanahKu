@@ -70,8 +70,11 @@
                     <div style="min-width:0;">
                         <div style="font-size:12.5px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" :title="o.name" x-text="o.name"></div>
                         <div style="font-size:11.5px;color:var(--muted);line-height:1.45;" x-text="t(o.en, o.ms)"></div>
+                        <div style="display:flex;gap:4px 16px;flex-wrap:wrap;margin-top:6px;">
+                            <a class="pw-fixlink" x-show="o.joined" target="_blank" rel="noopener" :href="o.profile_url" x-text="t('Fill in TP3', 'Isi TP3')"></a>
+                            <a class="pw-fixlink" x-show="! o.joined || o.own_missing" target="_blank" rel="noopener" :href="o.takeon_url" x-text="t('Fill in Take On', 'Isi Angka Pembukaan Gaji')"></a>
+                        </div>
                     </div>
-                    <a class="pw-fixlink" target="_blank" rel="noopener" :href="o.joined ? o.profile_url : o.takeon_url" x-text="o.joined ? t('Fill in TP3', 'Isi TP3') : t('Take On', 'Angka Pembukaan')"></a>
                 </li>
             </template>
         </ul>
