@@ -8,6 +8,7 @@ use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
+use App\Services\LeaveLedger;
 use App\Services\Payroll\PayslipPdfData;
 use App\Tenancy\CurrentTenant;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -44,6 +45,10 @@ class PayrollPdfController extends Controller
             abort_unless($payslip->payrollRun->isPublished(), 403, 'This payslip has not been published yet.');
         }
 
+        // The balances shown are this year's, opened even if the 1 January job did not run.
+        if ($payslip->employee) {
+            LeaveLedger::openYear($payslip->employee, now()->year);
+        }
         $payslip->load(['employee.salaryStructure', 'employee.department', 'employee.employmentType', 'employee.leaveBalances.leaveType', 'payrollRun', 'lines']);
 
         // Payslip PDFs carry NRIC and bank details — log every generation (I-017/I-018 pattern).
@@ -63,6 +68,10 @@ class PayrollPdfController extends Controller
         $this->authorizeTenantRole($request, self::ADMIN_ROLES);
         abort_unless($payslip->tenant_id === app(CurrentTenant::class)->id(), 403);
 
+        // The balances shown are this year's, opened even if the 1 January job did not run.
+        if ($payslip->employee) {
+            LeaveLedger::openYear($payslip->employee, now()->year);
+        }
         $payslip->load(['employee.salaryStructure', 'employee.department', 'employee.employmentType', 'employee.leaveBalances.leaveType', 'payrollRun', 'lines']);
 
         AuditLog::record('Previewed payslip PDF', $payslip->employee?->name.' · '.$payslip->payrollRun?->label);
@@ -82,6 +91,7 @@ class PayrollPdfController extends Controller
         abort_unless($run->tenant_id === app(CurrentTenant::class)->id(), 403);
         abort_unless($run->status === 'finalized', 422, 'Only finalized runs can be issued as PDF.');
 
+        LeaveLedger::openYearForStaff(now()->year);
         $payslips = $run->payslips()
             ->with(['employee.salaryStructure', 'employee.department', 'employee.employmentType', 'employee.leaveBalances.leaveType', 'payrollRun', 'lines'])
             ->get()->sortBy(fn (Payslip $p) => $p->employee?->name)->values();

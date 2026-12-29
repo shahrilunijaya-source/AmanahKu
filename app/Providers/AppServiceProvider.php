@@ -13,10 +13,12 @@ use App\Services\Ai\CannedAiProvider;
 use App\Services\Ai\ClaudeAiProvider;
 use App\Services\FeatureManager;
 use App\Services\GoogleCalendarClient;
+use App\Services\LeaveLedger;
 use App\Services\OidcClient;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Foundation\Console\AboutCommand;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\View;
@@ -62,6 +64,14 @@ class AppServiceProvider extends ServiceProvider
     {
         WorkItem::observe(WorkItemObserver::class);
         Employee::observe(EmployeeLifecycleObserver::class);
+        // Leave entitlement follows length of service, so a corrected joined date moves this
+        // year's balances with it (see LeaveLedger::followJoinedDate).
+        Employee::updated(function (Employee $employee): void {
+            if ($employee->wasChanged('joined_at')) {
+                $previous = $employee->getOriginal('joined_at');
+                LeaveLedger::followJoinedDate($employee, $previous === null ? null : Carbon::parse($previous));
+            }
+        });
 
         // Use the tenant-aware token model so /api/v1 calls resolve to the token's tenant.
         Sanctum::usePersonalAccessTokenModel(PersonalAccessToken::class);

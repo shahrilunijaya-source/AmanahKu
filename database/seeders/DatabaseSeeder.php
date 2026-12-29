@@ -294,7 +294,7 @@ class DatabaseSeeder extends Seeder
         //   Annual is planned leave → 3 days' notice. Emergency is unplanned, has no
         //   entitlement of its own and deducts from Annual (wired below).
         $types = collect([
-            ['Annual', 16, false, false, 3],
+            ['Annual', 15, false, false, 3],
             ['Medical', 14, true, false, 0],
             ['Hospitalization', 60, true, false, 0],
             ['Maternity', 98, true, false, 0],
@@ -315,6 +315,11 @@ class DatabaseSeeder extends Seeder
             'is_unpaid' => $x[0] === 'Unpaid',
             // Replacement carries no yearly entitlement — HR grants its quota a day at a time.
             'is_hr_granted_only' => $x[0] === 'Replacement',
+            // Days by completed years of service (company rule, 28 Dec 2026).
+            'service_tiers' => [
+                'Annual' => [['years' => 0, 'days' => 15], ['years' => 5, 'days' => 18]],
+                'Medical' => [['years' => 0, 'days' => 14], ['years' => 2, 'days' => 18], ['years' => 5, 'days' => 22]],
+            ][$x[0]] ?? null,
         ])->id]);
 
         // Emergency leave is not a privilege — it spends the Annual balance.

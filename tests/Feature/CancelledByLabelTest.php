@@ -61,7 +61,7 @@ class CancelledByLabelTest extends TestCase
         $this->viewingAs($this->faris);
 
         $html = $this->claimTimeline();
-        $this->assertStringContainsString('You cancelled this.', $html);
+        $this->assertStringContainsString('You cancelled this claim.', $html);
         $this->assertStringNotContainsString('Cancelled by', $html);
     }
 
@@ -71,7 +71,7 @@ class CancelledByLabelTest extends TestCase
 
         $html = $this->claimTimeline();
         $this->assertStringContainsString('Cancelled by Faris Ma', $html);
-        $this->assertStringNotContainsString('You cancelled this.', $html);
+        $this->assertStringNotContainsString('You cancelled this claim.', $html);
     }
 
     public function test_the_applicant_reads_you_cancelled_this_on_leave(): void

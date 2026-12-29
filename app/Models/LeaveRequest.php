@@ -3,10 +3,13 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
+use App\Services\LeaveLedger;
 use App\Support\WorkWeek;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * @property Carbon $date_from
@@ -14,6 +17,9 @@ use Illuminate\Support\Carbon;
  * @property int|null $verified_by_id
  * @property int|null $filed_by_id
  * @property Carbon|null $verified_at
+ * @property Carbon|null $approved_at
+ * @property int|null $part_of_id
+ * @property list<array{0: int, 1: int|null, 2: float}>|null $charged
  */
 class LeaveRequest extends Model
 {
@@ -26,7 +32,7 @@ class LeaveRequest extends Model
         return [
             'date_from' => 'date', 'date_to' => 'date', 'days' => 'float',
             'verified_at' => 'datetime', 'approved_at' => 'datetime', 'rejected_at' => 'datetime',
-            'paid_at' => 'datetime',
+            'paid_at' => 'datetime', 'charged' => 'array',
         ];
     }
 
@@ -52,6 +58,77 @@ class LeaveRequest extends Model
     public function rejectedBy(): BelongsTo
     {
         return $this->belongsTo(Employee::class, 'rejected_by_id');
+    }
+
+    /**
+     * The request this row was split off at approval (a later paid or unpaid stretch of it).
+     *
+     * @return BelongsTo<LeaveRequest, $this>
+     */
+    public function partOf(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'part_of_id');
+    }
+
+    /**
+     * The later stretches an approval split off this request, in date order.
+     *
+     * @return HasMany<LeaveRequest, $this>
+     */
+    public function parts(): HasMany
+    {
+        return $this->hasMany(self::class, 'part_of_id')->orderBy('date_from');
+    }
+
+    /**
+     * The request with the parts its approval split off, in date order: what the person
+     * applied for as one request.
+     *
+     * @return Collection<int, self>
+     */
+    public function wholeRequest(): Collection
+    {
+        return collect([$this])->concat($this->parts)->sortBy(fn (self $r) => $r->date_from->toDateString())->values();
+    }
+
+    /** Last day of the whole request, its parts included. */
+    public function wholeDateTo(): Carbon
+    {
+        return $this->wholeRequest()->max(fn (self $r) => $r->date_to) ?? $this->date_to;
+    }
+
+    /** Days of the whole request, its parts included. */
+    public function wholeDays(): float
+    {
+        return (float) $this->wholeRequest()->sum(fn (self $r) => (float) $r->days);
+    }
+
+    /**
+     * How an approved request was charged, one line per part: "29 Dec: Annual 2026.
+     * 30–31 Dec: Unpaid. 1–5 Jan: Annual 2027". Empty while nothing is charged yet.
+     */
+    public function chargedDayList(string $lang): string
+    {
+        $ms = $lang === 'ms';
+
+        return $this->wholeRequest()->filter(fn (self $r) => $r->status === $this->status)->map(function (self $r) use ($ms, $lang) {
+            // From its first to its last charged date: a part can start on a weekend.
+            $dates = array_keys(LeaveLedger::fractionsOf($r));
+            $range = $dates === []
+                ? LeaveLedger::rangeText($r->date_from, $r->date_to, $lang)
+                : LeaveLedger::rangeText(Carbon::parse($dates[0]), Carbon::parse(end($dates)), $lang);
+            $entries = $r->charged;
+            if ($entries === null && $r->leaveType && ! $r->leaveType->is_hr_granted_only) {
+                // Approved before charges were recorded: it came off the 2026 balance.
+                $balanceType = LeaveLedger::balanceTypeOf($r->leaveType);
+                $entries = $balanceType ? [[$balanceType->id, LeaveLedger::LEGACY_YEAR, (float) $r->days]] : [];
+            }
+            $years = collect($entries ?? [])->pluck(1)->filter()->unique()->sort()->values();
+            $typeName = $entries ? (LeaveType::find($entries[0][0])->name ?? $r->leaveType->name ?? '') : ($r->leaveType->name ?? '');
+            $name = $ms ? LeaveType::malayName($typeName) : LeaveType::bareName($typeName);
+
+            return $range.': '.$name.($years->isNotEmpty() ? ' '.$years->implode(', ') : '');
+        })->implode('. ');
     }
 
     /** @return BelongsTo<LeaveType, $this> */

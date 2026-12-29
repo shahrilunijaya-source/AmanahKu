@@ -275,6 +275,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/leave-setup/types', [LeaveSetupController::class, 'storeLeaveType'])->name('leave.types.store');
         Route::post('/app/leave-setup/types/standard', [LeaveSetupController::class, 'loadStandardTypes'])->name('leave.types.standard');
         Route::post('/app/leave-setup/types/{leaveType}', [LeaveSetupController::class, 'updateLeaveType'])->name('leave.types.update');
+        // Read-only: how many staff a change to this type would move, shown before saving.
+        Route::post('/app/leave-setup/types/{leaveType}/preview', [LeaveSetupController::class, 'previewLeaveType'])->name('leave.types.preview');
         Route::post('/app/leave-setup/types/{leaveType}/delete', [LeaveSetupController::class, 'deleteLeaveType'])->name('leave.types.delete');
         // Public holidays managed alongside leave types on the Leave Setup screen.
         Route::post('/app/leave-setup/holidays', [LeaveSetupController::class, 'storeHoliday'])->name('holiday.store');
@@ -322,6 +324,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/claims/{claim}/approve', [ClaimController::class, 'approve'])->name('claims.approve');
         Route::post('/app/claims/{claim}/reject', [ClaimController::class, 'reject'])->name('claims.reject');
         Route::post('/app/claims/{claim}/cancel', [ClaimController::class, 'cancel'])->name('claims.cancel');
+        // The All claims ledger as CSV, same filters and columns as the screen (management/hr).
+        Route::get('/app/claims/export', [ClaimController::class, 'export'])->name('claims.export');
         Route::get('/app/claims/{claim}/receipt', [ClaimController::class, 'receipt'])->name('claims.receipt');
         Route::get('/app/claims/form/{employee}', [ClaimController::class, 'form'])->name('claims.form');
         Route::post('/app/handbook/{section}/acknowledge', [HandbookController::class, 'acknowledge'])->name('handbook.acknowledge');
@@ -364,6 +368,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/calendar-sync/retry-event/{event}', [CalendarSyncController::class, 'retryEvent'])->name('calendar-sync.retry-event');
         Route::post('/app/employees', [EmployeeController::class, 'store'])->name('employees.store');
         Route::post('/app/employees/import', [EmployeeController::class, 'import'])->name('employees.import');
+        Route::post('/app/employees/joined-dates/preview', [EmployeeController::class, 'joinedDatesPreview'])->name('employees.joined-dates.preview');
+        Route::post('/app/employees/joined-dates/apply', [EmployeeController::class, 'joinedDatesApply'])->name('employees.joined-dates.apply');
         Route::post('/app/employees/{employee}', [EmployeeController::class, 'update'])->name('employees.update');
         Route::post('/app/employees/{employee}/employment', [EmploymentRecordController::class, 'update'])->name('employees.employment.update');
         Route::post('/app/employees/{employee}/personal', [PersonalRecordController::class, 'update'])->whereNumber('employee')->name('employees.personal.update');
@@ -821,6 +827,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/app/messages/pane', [MessageController::class, 'pane'])->name('messages.pane');
         Route::get('/app/messages/attachments/{attachment}', [MessageController::class, 'attachment'])->name('messages.attachment');
         Route::get('/app/employees/import-template', [EmployeeController::class, 'importTemplate'])->name('employees.import.template');
+        Route::get('/app/employees/joined-dates/template', [EmployeeController::class, 'joinedDatesTemplate'])->name('employees.joined-dates.template');
         Route::get('/app/position/import-template', [PositionController::class, 'importTemplate'])->name('position.import.template');
         Route::get('/app/reports/export/employees', [ReportController::class, 'exportEmployees'])->name('reports.export.employees');
         // The attendance ledger as a file. Must stay above /app/{screen?} or the

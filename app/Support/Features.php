@@ -156,6 +156,14 @@ class Features
             'help' => 'Most one employee can be reimbursed for medical claims per calendar year.',
             'help_ms' => 'Jumlah paling tinggi seorang pekerja boleh dibayar balik untuk tuntutan perubatan dalam satu tahun kalendar.',
         ],
+        'claims.cutoff_day' => [
+            'label' => 'Claims cut-off day',
+            'label_ms' => 'Hari tutup tuntutan',
+            'type' => 'number', 'scope' => 'tenant', 'default' => 25,
+            'min' => 1, 'max' => 28,
+            'help' => 'Claims submitted up to 11:59pm on this day (Malaysian time) go into that month\'s payroll. From the next day they go into the next month\'s payroll. Claims still waiting follow the new day.',
+            'help_ms' => 'Tuntutan yang dihantar sehingga 11:59 malam hari ini (waktu Malaysia) masuk gaji bulan itu. Mulai hari berikutnya ia masuk gaji bulan depan. Tuntutan yang masih menunggu ikut hari baharu.',
+        ],
         'platform.registration' => [
             'label' => 'Signup links',
             'type' => 'bool', 'scope' => 'platform', 'default' => true,

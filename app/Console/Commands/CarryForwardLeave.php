@@ -2,69 +2,85 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Employee;
 use App\Models\LeaveBalance;
 use App\Models\LeaveType;
 use App\Models\Tenant;
+use App\Services\LeaveLedger;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 /**
- * Year-boundary leave carry-forward.
+ * Year-boundary leave rollover (1 January).
  *
- * For every accruing leave type, each employee's unused balance is carried
- * into the new year up to the type's max_carry_forward; anything above that
- * cap expires. A null max_carry_forward means no carry-over — the full
- * balance expires. Accrual tracking (last_accrued_on) is reset so the new
- * year accrues fresh from the first monthly run.
+ * Every yearly leave type a person held last year gets this year's row: the year's
+ * entitlement from the rules (an accruing type starts at 0 and earns it monthly), plus
+ * last year's unused days up to the type's max_carry_forward. Anything above the cap
+ * expires; a null max_carry_forward means nothing carries. Last year's row is kept as
+ * it was, so that year's history stays readable. HR-granted quota (Replacement) has no
+ * year and is not touched. Idempotent: a row already rolled over is skipped.
  *
- * Tenant-aware: bypasses the BelongsToTenant global scope for the
- * cross-tenant read and sets tenant_id via the active-tenant context, the
- * same approach the seeders use.
+ * Tenant-aware: sets the active tenant per loop, the same approach the seeders use.
  */
 class CarryForwardLeave extends Command
 {
     protected $signature = 'leave:carry-forward';
 
-    protected $description = 'Carry unused leave up to the cap, expire the remainder, and reset accrual tracking (run at year start).';
+    protected $description = 'Open this year\'s leave balances from the rules, carry unused days up to the cap and expire the rest (run at year start).';
 
     public function handle(CurrentTenant $context): int
     {
+        $year = now()->year;
         $expiredTotal = 0.0;
-        $balancesProcessed = 0;
+        $opened = 0;
+        $failed = 0;
 
-        $tenants = Tenant::query()->orderBy('id')->get();
-
-        foreach ($tenants as $tenant) {
+        foreach (Tenant::query()->orderBy('id')->get() as $tenant) {
             $context->set($tenant);
 
             try {
                 $types = LeaveType::query()
-                    ->where('monthly_accrual_days', '>', 0)
-                    ->get()
-                    ->keyBy('id');
+                    ->where('is_hr_granted_only', false)
+                    ->whereNull('deducts_from_leave_type_id')
+                    ->get()->keyBy('id');
 
-                if ($types->isEmpty()) {
-                    continue;
-                }
-
-                $balances = LeaveBalance::query()
+                $lastYear = LeaveBalance::query()
                     ->whereIn('leave_type_id', $types->keys())
+                    ->where('year', $year - 1)->where('opted_out', false)
+                    ->whereIn('employee_id', Employee::active()->select('id'))
+                    ->with('employee')
                     ->orderBy('id')
                     ->get();
 
-                foreach ($balances as $balance) {
-                    $type = $types->get($balance->leave_type_id);
-                    $cap = $type->max_carry_forward !== null ? (float) $type->max_carry_forward : 0.0;
+                foreach ($lastYear as $previous) {
+                    $type = $types->get($previous->leave_type_id);
 
-                    $current = (float) $balance->balance;
-                    $carried = min($current, $cap);
-                    $expiredTotal += max(0.0, $current - $carried);
+                    // One person at a time, each in its own transaction with their lock
+                    // taken first (see LeaveLedger::lockPerson): a deadlock is retried,
+                    // and one person failing is reported without stopping the rest.
+                    try {
+                        $carried = DB::transaction(function () use ($previous, $type, $year): ?float {
+                            LeaveLedger::lockPerson($previous->employee_id);
+                            $done = LeaveBalance::where('employee_id', $previous->employee_id)->where('leave_type_id', $type->id)
+                                ->where('year', $year)->whereNotNull('carried_forward')->exists();
+                            $row = LeaveLedger::rowFor($previous->employee, $type, $year);
 
-                    $balance->balance = $carried;
-                    $balance->last_accrued_on = null;
-                    $balance->save();
+                            return $done || $row === null ? null : (float) $row->carried_forward;
+                        }, LeaveLedger::ATTEMPTS);
+                    } catch (\Throwable $e) {
+                        report($e);
+                        $failed++;
+                        $this->error("Carry-forward failed for {$previous->employee->name} ({$type->name}): {$e->getMessage()}");
 
-                    $balancesProcessed++;
+                        continue;
+                    }
+
+                    if ($carried === null) {
+                        continue;
+                    }
+                    $expiredTotal += max(0.0, (float) $previous->balance - $carried);
+                    $opened++;
                 }
             } catch (\Throwable $e) {
                 // Isolate per-tenant failures so one tenant's error can't abort the
@@ -76,8 +92,9 @@ class CarryForwardLeave extends Command
 
         $context->set(null);
 
-        $this->info("Carry-forward complete: {$balancesProcessed} balance(s) processed, ".rtrim(rtrim(number_format($expiredTotal, 2), '0'), '.').' day(s) expired.');
+        $this->info("Carry-forward complete: {$opened} balance(s) opened for {$year}, ".rtrim(rtrim(number_format($expiredTotal, 2), '0'), '.').' day(s) expired.'
+            .($failed > 0 ? " {$failed} failed: run it again, it only opens what is still missing." : ''));
 
-        return self::SUCCESS;
+        return $failed > 0 ? self::FAILURE : self::SUCCESS;
     }
 }

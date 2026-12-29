@@ -235,7 +235,7 @@ class LeaveScreenTabsTest extends TestCase
         $html = $this->screenAs($management)->assertOk()->getContent();
 
         $this->assertSame(1, substr_count($html, 'class="uj-ap-band"'));
-        $this->assertStringContainsString('6 days', $html);
+        $this->assertStringContainsString("6 <span x-text=\"\$store.ui.lang==='en' ? 'days' : 'hari'\">days</span>", $html);
         $this->assertStringContainsString('Requester', $html);
     }
 

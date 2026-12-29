@@ -27,6 +27,7 @@ use App\Models\WorkItem;
 use App\Models\WorkSite;
 use App\Services\DataScope;
 use App\Services\FeatureManager;
+use App\Services\LeaveLedger;
 use App\Support\DashboardPrefs;
 use App\Support\Permissions;
 use App\Tenancy\CurrentTenant;
@@ -99,6 +100,7 @@ trait BuildsPeopleData
     {
         return array_merge($this->orgOptions(), [
             'canSeeSalary' => $this->hasTenantRole($request, ['director', 'hr']),
+            'canBulkJoinedDates' => ($tenant = app(CurrentTenant::class)->get()) !== null && (bool) $request->user()?->canInTenant($tenant, 'staff.update'),
         ]);
     }
 
@@ -120,6 +122,8 @@ trait BuildsPeopleData
 
     private function profileData(Request $request): array
     {
+        // This year's leave balances, opened even if the 1 January job did not run.
+        LeaveLedger::openYearForStaff(now()->year);
         $with = ['positionBand', 'department', 'branch', 'reportsTo', 'employmentType', 'progressions.recordedBy', 'familyMembers', 'salaryStructure', 'workHistories', 'educations.document', 'certificates.document', 'awards.document', 'languages', 'documents', 'kpiItems', 'leaveBalances.leaveType', 'workItems', 'assets', 'trainingRecords', 'workSite', 'allowedWorkSites'];
 
         // A specific employee (from a directory row), else the signed-in user's own record.

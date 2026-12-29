@@ -8,7 +8,8 @@
      Field names (type, amount, title, date, reason, receipt) are unchanged, so
      ClaimController@store is untouched.
 
-     Params: $typeMeta, $medicalCap, $medicalRemaining, $approvalChain. --}}
+     Params: $typeMeta, $medicalCap, $medicalRemaining, $approvalChain, $claimCutoff (null when payroll is off),
+             $claimAgain (a declined claim of the viewer's own to start from, or null). --}}
 @php
     // Per-type facts the form reasons about client-side. Every type needs a
     // receipt now, so only `capped` (medical, which spends the cap) varies.
@@ -22,10 +23,12 @@
     $typeLabels = [
         'expense' => ['Expense', 'Perbelanjaan', 'A receipted work expense — supplies, meals, parking.', 'Perbelanjaan kerja yang ada resit — bekalan, makan, letak kereta.'],
         'mileage' => ['Mileage', 'Mileage', 'Driving your own car or motorcycle for work. Enter the distance.', 'Memandu kereta atau motosikal sendiri untuk kerja. Masukkan jarak.'],
-        'medical' => ['Medical', 'Perubatan', 'Clinic or pharmacy, against your yearly cap.', 'Klinik atau farmasi, ditolak daripada had tahunan.'],
+        'medical' => ['Medical', 'Perubatan', 'Clinic or pharmacy, against your yearly cap.', 'Klinik atau farmasi, dikira daripada had tahunan.'],
         'travel'  => ['Travel', 'Perjalanan', 'Flights, hotels and fares for a work trip.', 'Tiket, hotel dan tambang untuk perjalanan kerja.'],
         'other'   => ['Other', 'Lain-lain', 'Anything else. Add a note so finance can code it.', 'Apa-apa lagi. Tambah nota supaya finance boleh kod.'],
     ];
+    // "Claim again" from a declined claim (claims.blade.php): its details fill the form.
+    $again = $claimAgain ?? null;
     $verifierName = collect($approvalChain['verifiers'] ?? [])->first()?->name;
     $sendsTo = ($applySkipsVerification ?? false)
         ? ['en' => 'Goes straight to management for approval — no verify step for this role.',
@@ -44,15 +47,18 @@
         cap: @js((float) $medicalCap),
         capLeft: @js((float) $medicalRemaining),
         rates: @js(\App\Models\Claim::MILEAGE_RATES),
-        vehicle: @js(old('vehicle', 'car')),
-        sel: @js(old('type', null)),
-        step: @js(old('type') ? 2 : 1),
-        amt: @js(old('amount') ? (float) old('amount') : 0),
-        km: @js((string) old('distance_km', '')),
-        toll: @js((string) old('toll', '')),
-        parking: @js((string) old('parking', '')),
-        title: @js(old('title', '')),
+        vehicle: @js(old('vehicle', $again?->vehicle ?? 'car')),
+        sel: @js(old('type', $again?->type)),
+        {{-- A missing receipt (or a claim filed again) opens on step 3, where the receipt goes. --}}
+        step: @js($errors->has('receipt') || $again ? 3 : (old('type') ? 2 : 1)),
+        amt: @js(old('amount') ? (float) old('amount') : (float) ($again?->amount ?? 0)),
+        km: @js((string) old('distance_km', $again?->distance_km ?? '')),
+        toll: @js((string) old('toll', $again?->toll ?? '')),
+        parking: @js((string) old('parking', $again?->parking ?? '')),
+        title: @js(old('title', $again?->title ?? '')),
         fileName: '',
+        {{-- The receipt box turns red only once a send was refused for it; before that it just says what is needed. --}}
+        receiptRefused: @js($errors->has('receipt')),
 
         t() { return this.sel ? this.meta[this.sel] : null; },
         open(n) { if (this.reachable(n)) this.step = n; },
@@ -87,8 +93,45 @@
     @csrf
     <input type="hidden" name="type" :value="sel">
 
-    @if ($errors->any())
+    {{-- A missing receipt alone is already said in step 3, next to the field, so not twice here. --}}
+    @if ($errors->any() && ! ($errors->has('receipt') && $errors->count() === 1))
         <div class="uj-lv-note" data-tone="bad" style="margin:0 0 14px;">{{ $errors->first() }}</div>
+    @endif
+
+    {{-- Claims cut-off: which payroll this claim enters, before it is sent. --}}
+    @if ($claimCutoff ?? null)
+        @php
+            $cut = $claimCutoff;
+            $target = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $cut['period']);
+            $dueMonth = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $cut['deadlinePeriod']);
+            $alreadyRun = $cut['period'] !== $cut['deadlinePeriod'];
+            $msFmt = fn ($d, string $f) => $d->copy()->locale('ms')->translatedFormat($f);
+            $dayEn = \Illuminate\Support\Carbon::create(2000, 1, $cut['day'])->format('jS');
+            $now = now()->setTimezone(\App\Support\ClaimPayroll::TIMEZONE);
+            // Past this calendar month's cut-off: the next one is next month's.
+            $pastCutoff = $cut['deadlinePeriod'] !== $now->format('Y-m');
+            $lastCutoff = $now->copy()->startOfMonth()->addDays($cut['day'] - 1);
+            $openEn = 'Claims close on the '.$dayEn.' of each month at 11:59pm. ';
+            $openMs = 'Tuntutan ditutup pada '.$cut['day'].'hb setiap bulan, jam 11:59 malam. ';
+            [$cutEn, $cutMs] = match (true) {
+                $alreadyRun => [
+                    'HR has already run the '.$dueMonth->format('F Y').' payroll, so this claim goes into the <b>'.$target->format('F Y').' payroll</b> once it is approved.',
+                    'HR sudah memproses gaji '.$msFmt($dueMonth, 'F Y').', jadi tuntutan ini akan masuk <b>gaji '.$msFmt($target, 'F Y').'</b> selepas diluluskan.',
+                ],
+                $pastCutoff => [
+                    $openEn.'Today is after '.$lastCutoff->format('j M').', so this claim goes into the <b>'.$target->format('F Y').' payroll</b> once it is approved. Next cut-off: '.$cut['deadline']->format('j M Y').'.',
+                    $openMs.'Hari ini sudah lepas '.$msFmt($lastCutoff, 'j M').', jadi tuntutan ini akan masuk <b>gaji '.$msFmt($target, 'F Y').'</b> selepas diluluskan. Tarikh tutup seterusnya: '.$msFmt($cut['deadline'], 'j M Y').'.',
+                ],
+                default => [
+                    $openEn.'Submit by '.$cut['deadline']->format('j M Y').', 11:59pm, and this claim goes into the <b>'.$target->format('F Y').' payroll</b> once it is approved.',
+                    $openMs.'Hantar sebelum '.$msFmt($cut['deadline'], 'j M Y').', 11:59 malam, dan tuntutan ini akan masuk <b>gaji '.$msFmt($target, 'F Y').'</b> selepas diluluskan.',
+                ],
+            };
+        @endphp
+        <div class="uj-lv-note" data-tone="info" data-claim-cutoff style="margin:0 0 14px;display:flex;gap:10px;align-items:flex-start;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px;" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            <span x-html="$store.ui.lang==='en' ? @js($cutEn) : @js($cutMs)">{!! $cutEn !!}</span>
+        </div>
     @endif
 
     <div class="uj-lv-steps">
@@ -158,12 +201,12 @@
                     <div class="uj-lv-row2" style="margin-bottom:14px;">
                         <div>
                             <label class="uj-lv-field" for="cl-from" x-text="$store.ui.lang==='en' ? 'From' : 'Dari'">From</label>
-                            <input class="uj-lv-in" id="cl-from" name="trip_from" maxlength="120" value="{{ old('trip_from') }}"
+                            <input class="uj-lv-in" id="cl-from" name="trip_from" maxlength="120" value="{{ old('trip_from', $again?->trip_from) }}"
                                    :required="t() && t().mileage" :placeholder="$store.ui.lang==='en' ? 'e.g. Office, Shah Alam' : 'cth. Pejabat, Shah Alam'">
                         </div>
                         <div>
                             <label class="uj-lv-field" for="cl-to" x-text="$store.ui.lang==='en' ? 'To' : 'Ke'">To</label>
-                            <input class="uj-lv-in" id="cl-to" name="trip_to" maxlength="120" value="{{ old('trip_to') }}"
+                            <input class="uj-lv-in" id="cl-to" name="trip_to" maxlength="120" value="{{ old('trip_to', $again?->trip_to) }}"
                                    :required="t() && t().mileage" :placeholder="$store.ui.lang==='en' ? 'e.g. Client site, Klang' : 'cth. Tapak client, Klang'">
                         </div>
                     </div>
@@ -258,14 +301,14 @@
                 <div class="uj-lv-row2" style="margin-top:14px;">
                     <div>
                         <label class="uj-lv-field" for="cl-date" x-text="$store.ui.lang==='en' ? 'Date' : 'Tarikh'">Date</label>
-                        <input class="uj-lv-in" id="cl-date" name="date" type="date" required value="{{ old('date', now()->toDateString()) }}">
+                        <input class="uj-lv-in" id="cl-date" name="date" type="date" required value="{{ old('date', $again?->date?->toDateString() ?? now()->toDateString()) }}">
                     </div>
                     <div>
                         <label class="uj-lv-field" for="cl-reason">
                             <span x-text="$store.ui.lang==='en' ? 'Notes' : 'Nota'">Notes</span>
                             <span class="uj-lv-opt" x-text="$store.ui.lang==='en' ? '— optional' : '— pilihan'"></span>
                         </label>
-                        <input class="uj-lv-in" id="cl-reason" name="reason" value="{{ old('reason') }}"
+                        <input class="uj-lv-in" id="cl-reason" name="reason" value="{{ old('reason', $again?->reason) }}"
                                :placeholder="$store.ui.lang==='en' ? 'Anything finance should know' : 'Apa-apa untuk finance'">
                     </div>
                 </div>
@@ -279,10 +322,15 @@
                         <input type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png" required
                                @change="fileName = $event.target.files.length ? $event.target.files[0].name : ''">
                     </div>
-                    <div class="uj-lv-note" data-tone="bad" x-show="!fileName" x-cloak
+                    <div class="uj-lv-note" data-tone="bad" data-receipt-note="refused" x-show="!fileName && receiptRefused" x-cloak
                          x-text="$store.ui.lang==='en'
                             ? 'A receipt is required — you cannot submit this claim without one.'
                             : 'Resit diperlukan — tuntutan ini tidak boleh dihantar tanpanya.'"></div>
+                    <div class="uj-lv-note" data-receipt-note="needed" x-show="!fileName && !receiptRefused" x-cloak
+                         style="background:var(--canvas);border-color:var(--hairline-soft);color:var(--body);"
+                         x-text="$store.ui.lang==='en'
+                            ? 'Attach the receipt or supporting document for this claim.'
+                            : 'Lampirkan resit atau dokumen sokongan untuk tuntutan ini.'"></div>
                     <div class="uj-lv-note" data-tone="info" x-show="fileName" x-cloak
                          x-text="$store.ui.lang==='en'
                             ? 'Only you, your manager and finance can open it.'

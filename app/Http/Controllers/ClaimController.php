@@ -9,13 +9,17 @@ use App\Models\AppNotification;
 use App\Models\AuditLog;
 use App\Models\Claim;
 use App\Models\Employee;
+use App\Models\Payslip;
 use App\Services\FeatureManager;
 use App\Support\AttachmentName;
+use App\Support\ClaimLedger;
+use App\Support\ClaimPayroll;
 use App\Tenancy\CurrentTenant;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
@@ -87,7 +91,10 @@ class ClaimController extends Controller
         $request->validate([
             'receipt' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:8192'],
         ], [
-            'receipt.required' => 'A '.$data['type'].' claim needs a receipt or supporting document.',
+            // SetLocale has already followed the EN|BM switch, so the toast reads in the screen's language.
+            'receipt.required' => app()->isLocale('ms')
+                ? 'Setiap tuntutan perlu ada resit atau dokumen sokongan. Lampirkan di langkah 3, kemudian hantar semula.'
+                : 'Every claim needs a receipt or supporting document. Attach it in step 3, then submit again.',
         ]);
 
         $receiptPath = null;
@@ -206,22 +213,30 @@ class ClaimController extends Controller
     }
 
     /**
-     * The claimant withdraws their own claim, before or after approval. Once it's been
-     * pulled into a payslip (status 'paid', or paid_at stamped) it's locked — payroll has
-     * already accounted for it.
+     * The claimant withdraws their own claim, before or after approval. Once it has been
+     * pulled into a payslip (a draft run's included, or status 'paid' / paid_at stamped)
+     * it's locked — payroll has already accounted for it.
      */
     public function cancel(Request $request, Claim $claim): RedirectResponse
     {
         $this->assertSameTenant($claim->tenant_id);
         $actor = $request->attributes->get('employee');
         abort_unless($actor && $actor->id === $claim->employee_id, 403);
+        DB::transaction(function () use ($claim) {
+            // The same company lock a payroll run takes while it is being created, so the
+            // check below sees that run's payslips (or the run waits and skips this claim).
+            ClaimPayroll::lockForTenant();
+            // A draft run's payslip already reimburses it; cancelling would still pay it out.
+            $holding = Payslip::with('payrollRun:id,label')->whereJsonContains('claim_ids', $claim->id)->first();
+            abort_if($holding !== null, 422, 'This claim is already in the '.($holding->payrollRun->label ?? 'current').' payroll, so it can no longer be cancelled. Ask HR if it needs to come out.');
 
-        // Compare-and-set so a cancel can never overtake payroll finalising the claim.
-        $flipped = Claim::whereKey($claim->id)
-            ->whereIn('status', ['submitted', 'verified', 'approved'])
-            ->whereNull('paid_at')
-            ->update(['status' => 'cancelled']);
-        abort_if($flipped === 0, 422, 'A claim already paid cannot be cancelled.');
+            // Compare-and-set so a cancel can never overtake payroll finalising the claim.
+            $flipped = Claim::whereKey($claim->id)
+                ->whereIn('status', ['submitted', 'verified', 'approved'])
+                ->whereNull('paid_at')
+                ->update(['status' => 'cancelled']);
+            abort_if($flipped === 0, 422, 'A claim already paid cannot be cancelled.');
+        });
 
         AuditLog::record('Cancelled claim', $actor->name.' · RM '.number_format($claim->amount, 2));
 
@@ -251,6 +266,69 @@ class ClaimController extends Controller
         );
 
         return back()->with('ok', 'Claim rejected for '.$claim->employee->name.'.');
+    }
+
+    /**
+     * The All claims ledger as a CSV: the same filters, rows and columns as the screen,
+     * every page of it, then the total (rejected and cancelled listed, never added in).
+     * Management and HR only, the same people who see the tab; this company's claims only.
+     */
+    public function export(Request $request): StreamedResponse
+    {
+        abort_unless($this->hasTenantRole($request, ['management', 'hr']), 403);
+        abort_unless(app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'claims'), 404);
+
+        $ledger = ClaimLedger::build($request);
+        $ms = app()->isLocale('ms');
+        $l = fn (array $pair) => $pair[$ms ? 1 : 0];
+        $monthName = fn (string $ym) => Carbon::createFromFormat('!Y-m', $ym)->locale($ms ? 'ms' : 'en')->translatedFormat('F Y');
+        $day = fn (?\DateTimeInterface $d) => $d ? Carbon::instance($d)->locale($ms ? 'ms' : 'en')->translatedFormat('j M Y') : '';
+        // A cell starting with = + - @ would run as a formula in Excel; quote it as text.
+        $cell = fn ($v) => is_string($v) && preg_match('/^[=+\-@\t\r]/', $v) === 1 ? "'".$v : $v;
+
+        $pm = $ledger['filters']['pm'];
+        // Say what the total really adds up, which follows ClaimLedger's totals: the three
+        // steps only, so never rejected, cancelled or claims no payroll takes.
+        $totalNote = match (true) {
+            in_array($ledger['filters']['status'], ['rejected', 'cancelled'], true) => $ms ? 'tuntutan ditolak dan dibatalkan tidak dijumlahkan' : 'rejected and cancelled claims are not added up',
+            $pm === 'all' => $ms ? 'semua bulan; tidak termasuk yang ditolak, dibatalkan dan yang tiada dalam mana-mana gaji' : 'all months; excludes rejected, cancelled and claims not in any payroll',
+            default => $ms ? 'gaji '.$monthName($pm).'; tidak termasuk yang ditolak, dibatalkan dan yang tiada dalam mana-mana gaji'
+                : 'the '.$monthName($pm).' payroll; excludes rejected, cancelled and claims not in any payroll',
+        };
+        AuditLog::record('Exported company claims', ($pm === 'all' ? 'All months' : $pm).' · '.$ledger['list']->count().' claims');
+
+        return response()->streamDownload(function () use ($ledger, $l, $monthName, $day, $cell, $ms, $totalNote) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF"); // UTF-8 mark, so Excel reads Malay names right.
+            fputcsv($out, $ms
+                ? ['Tarikh tuntutan', 'Pekerja', 'ID staf', 'Jabatan', 'Jenis', 'Tuntutan', 'Resit', 'Jumlah (RM)', 'Diluluskan oleh', 'Bulan gaji', 'Langkah', 'Status', 'Dibayar pada']
+                : ['Claim date', 'Employee', 'Staff ID', 'Department', 'Type', 'Claim', 'Receipt', 'Amount (RM)', 'Approved by', 'Payroll month', 'Step', 'Status', 'Paid on'], escape: '');
+            foreach ($ledger['list'] as $c) {
+                $m = $ledger['meta'][$c->id];
+                $who = ClaimLedger::approvedBy($c, $m);
+                $st = ClaimLedger::statusLine($c, $m);
+                fputcsv($out, array_map($cell, [
+                    $c->date->toDateString(),
+                    $c->employee->name,
+                    $c->employee->staff_id ?? '',
+                    $c->employee->department->name ?? '',
+                    $l(ClaimLedger::TYPE_NAMES[$c->type]),
+                    $c->title,
+                    $c->receipt_path ? ($ms ? 'Ya' : 'Yes') : ($ms ? 'Tiada' : 'No'),
+                    number_format((float) $c->amount, 2, '.', ''),
+                    implode(' · ', array_filter([$l($who['main']), $l($who['sub'])], fn (string $v) => $v !== '')),
+                    $m['hasPayroll'] && ! $m['unpaid'] && $m['month'] !== null ? $monthName($m['month']) : '',
+                    // The same names as the screen's steps and groups.
+                    $l(ClaimLedger::GROUP_NAMES[$m['step']]),
+                    // The paid date has its own column, so the status just says Paid.
+                    $m['stage'] === 'paid' && ! $m['unpaid'] ? $l(ClaimLedger::STAGE_NAMES['paid'])
+                        : implode(' · ', array_filter([$l($st['chip']), $l($st['note']), $l($st['reason'])], fn (string $v) => $v !== '')),
+                    $day($m['paidOn']),
+                ]), escape: '');
+            }
+            fputcsv($out, [$ms ? 'JUMLAH' : 'TOTAL', '', '', '', '', '', '', number_format($ledger['totals']['amount'], 2, '.', ''), '', '', '', $totalNote, ''], escape: '');
+            fclose($out);
+        }, 'company-claims-'.$pm.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     /**
