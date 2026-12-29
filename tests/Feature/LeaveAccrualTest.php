@@ -68,11 +68,13 @@ class LeaveAccrualTest extends TestCase
         parent::tearDown();
     }
 
+    /** The latest year's row: carry-forward opens a new one each 1 January. */
     private function balance(): LeaveBalance
     {
         return LeaveBalance::withoutGlobalScopes()
             ->where('employee_id', $this->employee->id)
             ->where('leave_type_id', $this->type->id)
+            ->orderByDesc('year')
             ->firstOrFail();
     }
 
@@ -305,6 +307,7 @@ class LeaveAccrualTest extends TestCase
         $balance = LeaveBalance::withoutGlobalScopes()
             ->where('employee_id', $this->employee->id)
             ->where('leave_type_id', $noCarry->id)
+            ->where('year', 2027)
             ->firstOrFail();
         $this->assertSame(0.0, (float) $balance->balance);
     }

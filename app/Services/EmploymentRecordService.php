@@ -8,6 +8,7 @@ use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\EmployeeProgression;
 use App\Services\Payroll\BackPay;
+use App\Services\Payroll\LifecycleNotices;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -159,6 +160,61 @@ final class EmploymentRecordService
 
             return $row;
         });
+    }
+
+    /**
+     * Correct the joined date. Moves joined_at and the Hired/Rehired timeline row that set
+     * it, so the Timeline and everything reading joined_at agree. The date may not fall
+     * after a later Timeline record or the last working day. Throws before writing anything.
+     *
+     * Saved quietly so EmployeeLifecycleObserver does not reopen the hire notices: a
+     * correction opens them only under LifecycleNotices::onJoinedDateCorrected's rule.
+     */
+    public function correctJoinedDate(Employee $e, string $joinedOn): void
+    {
+        $problem = $this->joinedDateProblem($e, $joinedOn);
+        if ($problem !== null) {
+            throw new EmploymentTransitionException($problem);
+        }
+        $hire = $this->hireRow($e);
+
+        $was = $e->joined_at?->toDateString();
+        $e->forceFill(['joined_at' => $joinedOn])->saveQuietly();
+        $hire?->forceFill(['effective_on' => $joinedOn])->save();
+        AuditLog::change($e, 'joined_at', $was, $joinedOn);
+        app(LifecycleNotices::class)->onJoinedDateCorrected($e);
+    }
+
+    /** Earliest joined date accepted anywhere; older is a typo (year 0001, 1019 for 2019). */
+    public const EARLIEST_JOINED_ON = '1950-01-01';
+
+    /**
+     * Why $joinedOn (Y-m-d) cannot be this person's joined date, or null when it can. The
+     * one rule for the profile edit and the bulk Excel update.
+     */
+    public function joinedDateProblem(Employee $e, string $joinedOn): ?string
+    {
+        $show = fn (string $date) => CarbonImmutable::parse($date)->format('d M Y');
+        $hire = $this->hireRow($e);
+        $nextRecord = $hire ? EmployeeProgression::where('employee_id', $e->id)->where('id', '>', $hire->id)->min('effective_on') : null;
+        $nextRecord = $nextRecord === null ? null : CarbonImmutable::parse($nextRecord)->toDateString();
+
+        return match (true) {
+            $joinedOn > now()->toDateString() => 'Joined date cannot be in the future.',
+            $joinedOn < self::EARLIEST_JOINED_ON => 'Joined date cannot be before '.$show(self::EARLIEST_JOINED_ON).'.',
+            $e->date_of_birth && $joinedOn < $e->date_of_birth->toDateString() => 'Joined date cannot be before the date of birth ('.$show($e->date_of_birth->toDateString()).').',
+            // Checked without a Hired row too: seeded, older and imported staff often have none.
+            $e->resigned_at && $joinedOn > $e->resigned_at->toDateString() => 'Joined date cannot be after the resignation date ('.$show($e->resigned_at->toDateString()).').',
+            $e->last_working_day && $joinedOn > $e->last_working_day->toDateString() => 'Joined date cannot be after the last working day ('.$show($e->last_working_day->toDateString()).').',
+            $nextRecord !== null && $joinedOn > $nextRecord => 'Joined date cannot be after a later Timeline record ('.$show($nextRecord).').',
+            default => null,
+        };
+    }
+
+    /** The Hired or Rehired row that set the current joined date. */
+    private function hireRow(Employee $e): ?EmployeeProgression
+    {
+        return EmployeeProgression::where('employee_id', $e->id)->whereIn('type', ['hired', 'rehired'])->orderByDesc('id')->first();
     }
 
     /**

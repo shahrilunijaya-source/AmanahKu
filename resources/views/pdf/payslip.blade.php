@@ -112,13 +112,16 @@
         // types are "Annual Leave" / "Medical Leave" otherwise got whichever two rows came
         // first. A type that spends another's balance (Emergency off Annual) is not its own
         // entitlement, so it never takes one of the two places.
-        $annualRowId = $emp?->annualLeaveRow()?->id;
-        $balances = $emp?->leaveBalances->reject(fn ($b) => $b->leaveType?->is_hr_granted_only || $b->leaveType?->deducts_from_leave_type_id)
+        // The balances of the payslip's own year: a December payslip keeps showing December's year.
+        $balanceYear = $run?->period ? (int) substr((string) $run->period, 0, 4) : now()->year;
+        $yearRows = $emp?->leaveBalancesFor($balanceYear) ?? collect();
+        $annualRowId = $emp?->annualLeaveRow($yearRows)?->id;
+        $balances = $yearRows->reject(fn ($b) => $b->leaveType?->is_hr_granted_only || $b->leaveType?->deducts_from_leave_type_id)
             ->sortBy(fn ($b) => match (true) {
                 $b->id === $annualRowId => 0,
                 str_starts_with(mb_strtolower((string) $b->leaveType?->name), 'medical') => 1,
                 default => 2,
-            })->take(2) ?? collect();
+            })->take(2);
         $statRows = [['EPF', 'epf'], ['SOCSO', 'socso'], ['EIS', 'eis'], ['PCB', 'pcb'], ['HRDF', 'hrdf']];
         if ($s?->skbbk_opt_in) {
             $statRows[] = ['SKBBK', 'skbbk'];

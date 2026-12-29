@@ -18,9 +18,11 @@ class SetLocale
 
     public function handle(Request $request, Closure $next): Response
     {
-        $lang = (string) $request->cookie('amanahku-lang', '');
+        // Plain (unencrypted) cookie set by the browser: anything can arrive here,
+        // an array included, so only an exact known value changes the locale.
+        $lang = $request->cookie('amanahku-lang');
 
-        if (in_array($lang, self::SUPPORTED, true)) {
+        if (is_string($lang) && in_array($lang, self::SUPPORTED, true)) {
             App::setLocale($lang);
         }
 

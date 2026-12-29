@@ -11,18 +11,20 @@
 <div class="uj-lv-rw" x-data="{ open: false }" :data-open="open ? '' : null">
     <div class="uj-ap-row">
         @if ($showName)
-            <span class="uj-ap-name">{{ $c->employee?->display_name }}@if ($c->employee?->staff_id)<small>{{ $c->employee->staff_id }}</small>@endif</span>
+            <span class="uj-ap-name cl-ap-name">{{ $c->employee?->display_name }}@if ($c->employee?->staff_id)<small>{{ $c->employee->staff_id }}</small>@endif</span>
         @endif
-        <span>{{ $c->date?->format('d/m/Y') }}</span>
-        <span>{{ ucfirst($c->type) }}</span>
-        <span class="uj-ap-rem">
+        <span class="cl-ap-date">{{ $c->date?->format('d/m/Y') }}</span>
+        @php $typeNames = $typeName[$c->type] ?? [ucfirst($c->type), ucfirst($c->type)]; @endphp
+        <span class="cl-ap-type" x-text="$store.ui.lang==='en' ? @js($typeNames[0]) : @js($typeNames[1])">{{ $typeNames[0] }}</span>
+        <span class="uj-ap-rem cl-ap-rem">
             {{ $c->title }}
-            @if ($c->status === 'paid')<span class="uj-stamp" x-text="$store.ui.lang==='en' ? 'paid' : 'dibayar'">paid</span>@endif
+            @if ($c->status === 'paid')<span class="uj-stamp" x-text="$store.ui.lang==='en' ? 'paid' : 'dibayar'">paid</span>
+            @elseif ($c->status === 'approved' && (($claimPayroll ?? [])[$c->id]['run'] ?? null))<span class="uj-stamp" data-tone="info" x-text="$store.ui.lang==='en' ? 'in payroll' : 'dalam gaji'">in payroll</span>@endif
             @if ($mode === 'approve' && $c->status === 'submitted')<span class="uj-stamp" data-tone="error" x-text="$store.ui.lang==='en' ? 'manager has not verified' : 'pengurus belum sahkan'">manager has not verified</span>@endif
             @if ($waitingDays >= 5)<span class="uj-stamp" data-tone="error">{{ $waitingDays }}<span x-text="$store.ui.lang==='en' ? 'd waiting' : ' hari'">d waiting</span></span>@endif
         </span>
-        <span class="uj-ap-num">{{ number_format((float) $c->amount, 2) }}</span>
-        <span class="uj-ap-acts">
+        <span class="uj-ap-num cl-ap-num">{{ number_format((float) $c->amount, 2) }}</span>
+        <span class="uj-ap-acts cl-ap-acts">
             @if ($act)
                 <form method="post" action="{{ route($act[0], $c) }}">
                     @csrf

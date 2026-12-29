@@ -14,6 +14,7 @@ use App\Models\TimesheetCategory;
 use App\Models\TimesheetEntry;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -37,6 +38,9 @@ class LeaveApprovalRoutingTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // The leave dates below are fixed, so "past" and "future" must not depend on the real date.
+        $this->travelTo('2026-08-28 10:00:00');
 
         $this->tenant = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC']);
         $this->type = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Annual', 'entitlement' => 18]);
@@ -500,6 +504,8 @@ class LeaveApprovalRoutingTest extends TestCase
 
     public function test_requester_cancels_their_own_approved_future_leave_and_balance_is_restored(): void
     {
+        // Mid-year, so next month's leave belongs to the same year as the balance.
+        Carbon::setTestNow('2026-06-01 09:00:00');
         $manager = $this->member('manager', 'Manager');
         $report = $this->member('employee', 'Reportee', $manager->id);
         LeaveBalance::updateOrCreate(['employee_id' => $report->id, 'leave_type_id' => $this->type->id], ['balance' => 8]);
@@ -556,7 +562,11 @@ class LeaveApprovalRoutingTest extends TestCase
             'days' => 2, 'status' => 'approved', 'verified_by_id' => $manager->id, 'paid_at' => now(),
         ]);
 
-        $this->actingAsEmployee($report)->post("/app/leave/{$req->id}/cancel")->assertStatus(422);
+        // Back on My leave with a plain message naming the payslip, not a bare 422 page.
+        $this->actingAsEmployee($report)->post("/app/leave/{$req->id}/cancel")
+            ->assertRedirect('/app/leave?tab=mine')
+            ->assertSessionHas('leaveCancelRefused', fn (array $m) => str_contains($m['en'], 'payslip, so it cannot be cancelled here. Ask HR.')
+                && str_contains($m['ms'], 'Sila hubungi HR.'));
         $this->assertSame('approved', $req->fresh()->status);
     }
 

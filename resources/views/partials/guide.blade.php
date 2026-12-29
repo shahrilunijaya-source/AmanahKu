@@ -17,6 +17,11 @@
         @include('partials.guide', ['key' => 'x', 'title' => '...', 'body' => '...', 'who' => '...', 'steps' => [...]])
 
     Required: $key, plus either ($en) or flat ($title,$body). $who/$steps optional.
+
+    Optional second copy for a screen whose tabs serve different people: pass
+    'alt' => ['en' => [...], 'ms' => [...]] and 'altOn' => bool (shown first?). The
+    screen switches between the two with
+    window.dispatchEvent(new CustomEvent('uj-guide-alt', { detail: true|false })).
 --}}
 {{-- In embed mode (screen inlined in the Setup wizard) the guide is redundant — the
      wizard already frames the context — so skip the banner entirely. --}}
@@ -31,12 +36,16 @@
         $bag['steps'] = $bag['steps'] ?? [];
     }
     unset($bag);
+    $alt = isset($alt) ? array_map(fn (array $copy) => $copy + ['who' => null, 'steps' => []], $alt) : null;
 @endphp
 <div x-data="{
         open: false,
         copy: {{ \Illuminate\Support\Js::from(['en' => $en, 'ms' => $ms]) }},
-        get c() { return this.copy[$store.ui.lang] ?? this.copy.en; }
+        altCopy: {{ \Illuminate\Support\Js::from($alt) }},
+        alt: {{ \Illuminate\Support\Js::from((bool) ($altOn ?? false)) }},
+        get c() { const src = this.alt && this.altCopy ? this.altCopy : this.copy; return src[$store.ui.lang] ?? src.en; }
      }"
+     @uj-guide-alt.window="alt = !!$event.detail"
      x-init="$watch('open', value => {
          if (value) {
              $nextTick(() => $refs.closeBtn?.focus());

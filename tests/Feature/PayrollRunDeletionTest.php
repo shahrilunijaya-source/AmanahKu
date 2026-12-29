@@ -162,7 +162,7 @@ class PayrollRunDeletionTest extends TestCase
     {
         $claim = Claim::create([
             'tenant_id' => $this->tenant->id, 'employee_id' => $this->emp1->id,
-            'type' => 'expense', 'title' => 'Dock', 'amount' => 120, 'status' => 'approved', 'date' => now()->toDateString(),
+            'type' => 'expense', 'title' => 'Dock', 'amount' => 120, 'status' => 'approved', 'date' => '2026-06-05', 'created_at' => '2026-06-05 09:00:00',
         ]);
 
         $run = $this->createRun();

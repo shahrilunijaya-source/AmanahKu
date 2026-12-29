@@ -12,6 +12,8 @@
       seconds before showing the next step.
     - Sits above the phone dock (--uj-dock-h) and below toasts. See .uj-guide in app.css.
 --}}
+{{-- Inline so no CSS build is needed; only on pages that show the dock. --}}
+<style>.uj-main { padding-bottom: calc(var(--uj-guide-h, 0px) + 32px + var(--uj-dock-h)) !important; }</style>
 <div class="uj-guide"
      data-guide-dock
      x-data="{
@@ -27,8 +29,17 @@
         toggle() {
             this.collapsed = ! this.collapsed;
             try { localStorage.setItem('amanahku-guide-collapsed', this.collapsed ? '1' : '0'); } catch (e) {}
+            this.$nextTick(() => this.reserve());
+        },
+        /* The dock is fixed over the page: reserve its height below the content, so the
+           last buttons on any screen (Cancel, Approve) can always be scrolled clear of it. */
+        reserve() {
+            document.documentElement.style.setProperty('--uj-guide-h', this.$el.offsetHeight + 'px');
         },
         init() {
+            this.$nextTick(() => this.reserve());
+            window.addEventListener('resize', () => this.reserve());
+            this.$watch('flash', () => this.$nextTick(() => this.reserve()));
             // Step-done feedback: the step that was current last time is done now.
             let last = null;
             try { last = localStorage.getItem('amanahku-guide-last'); } catch (e) {}

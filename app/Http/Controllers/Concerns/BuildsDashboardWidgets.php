@@ -29,6 +29,7 @@ use App\Models\WorkItem;
 use App\Models\WrappedStory;
 use App\Services\DataScope;
 use App\Services\FeatureManager;
+use App\Services\LeaveLedger;
 use App\Support\ArchetypeCatalog;
 use App\Support\ArchetypeScorer;
 use App\Support\AwardBoard;
@@ -919,6 +920,8 @@ trait BuildsDashboardWidgets
             return ['rows' => [], 'pending' => 0];
         }
 
+        // This year's rows, opened even if the 1 January job did not run.
+        LeaveLedger::openYear($employee, now()->year);
         $rows = $employee->leaveBalances()->with('leaveType')->get()
             ->filter(fn (LeaveBalance $b) => $b->leaveType !== null)
             ->map(function (LeaveBalance $b) use ($employee) {

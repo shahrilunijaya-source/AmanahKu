@@ -35,7 +35,9 @@
      *
      * @var array<int, array{notice:int, unplanned:bool, doc:bool, name:string, balName:string, balLeft:float|null, balQuota:float|null, unpaidOnly:bool, calendar:bool}>
      */
-    $applyMeta = $leaveTypes->mapWithKeys(function ($t) use ($balByType, $leaveTypes) {
+    $applyYears ??= [];
+    $bareName = fn (string $name): string => preg_replace('/\s+leave$/i', '', $name) ?: $name;
+    $applyMeta = $leaveTypes->mapWithKeys(function ($t) use ($balByType, $leaveTypes, $applyYears, $bareName) {
         $balTypeId = $t->deducts_from_leave_type_id ?: $t->id;
         $balType = $t->deducts_from_leave_type_id ? $leaveTypes->firstWhere('id', $balTypeId) : $t;
         $bal = $balByType->get($balTypeId);
@@ -56,13 +58,31 @@
             'balLeft' => $bal ? (float) $bal->balance : null,
             'balQuota' => ! $unpaidOnly && $bal && $bal->effectiveEntitlement() > 0 ? $bal->effectiveEntitlement() : null,
             'unpaidOnly' => $unpaidOnly,
+            // The screen adds "leave" after the name; a type already called "Annual Leave"
+            // must not read "Annual Leave leave".
+            'n' => $bareName($t->name),
             'calendar' => (bool) $t->counts_calendar_days,
+            // Year => quota / left / free (pending counted) of the balance the days come off.
+            // quota: the days are charged per year and may split onto unpaid (see
+            // LeaveLedger::plan); false for a type with no balance at all (Unpaid).
+            'years' => (object) ($applyYears[$balTypeId] ?? []),
+            'quota' => ! $t->is_hr_granted_only && (isset($applyYears[$balTypeId]) || $t->deducts_from_leave_type_id),
+            // Malay names in their natural order ("Cuti kecemasan"), and the balance's own
+            // short names for the day list ("Annual 2026").
+            'ms' => \App\Models\LeaveType::malayName($t->name),
+            'balN' => $bareName($balType?->name ?? $t->name),
+            'balMs' => \App\Models\LeaveType::malayName($balType?->name ?? $t->name),
+            // The day tiles' names: short on a tile ("Tahunan 2026"), full on the balance line.
+            'tileName' => \App\Models\LeaveType::tileNames($balType?->name ?? $t->name),
+            'isUnpaid' => (bool) $t->is_unpaid,
         ]];
     })->toArray();
 
     // Approved leave already on the books, so overlapping dates are flagged while the
     // dates can still be changed rather than in a panel read after submitting.
-    $teamRanges = $teamLeave->map(fn ($l) => [
+    // The person applying is left out: their own leave is refused as an overlap, not
+    // listed as someone else being away.
+    $teamRanges = $teamLeave->when(isset($applyFor) && $applyFor, fn ($c) => $c->where('employee_id', '!=', $applyFor->id))->map(fn ($l) => [
         'name' => $l->employee?->display_name,
         'from' => $l->date_from->toDateString(),
         'to' => $l->date_to->toDateString(),
@@ -72,6 +92,9 @@
     // off and public holidays absent), from the same code as countDays(), so the preview can
     // never disagree with the server.
     $dayFractions = \App\Models\LeaveRequest::dayFractions(now()->subYear()->startOfDay(), now()->addYears(2)->startOfDay());
+    // Public holiday names over the same window, for the grey day tiles.
+    $holidayNames = \App\Models\PublicHoliday::whereBetween('date', [now()->subYear()->toDateString(), now()->addYears(2)->toDateString()])
+        ->get(['date', 'name'])->mapWithKeys(fn ($h) => [$h->date->toDateString() => $h->name])->all();
 
     // The four types an employee actually reaches for. The other six are a click away
     // rather than in a ten-row dropdown that buries the common case.
@@ -104,7 +127,12 @@
 <form id="apply-leave" method="post" action="{{ route('leave.store') }}" enctype="multipart/form-data" x-data="{
         meta: @js($applyMeta),
         team: @js($teamRanges),
+        mine: @js($applyOwnLeave ?? []),
         frac: @js((object) $dayFractions),
+        hol: @js((object) $holidayNames),
+        nowYear: @js(now()->year),
+        // Kept up to date by x-effect on the tiles (see dayModel()).
+        dm: null,
         sel: @js($selInit ? (int) $selInit : null),
         step: @js($selInit ? 2 : 1),
         showAll: @js($rest->isNotEmpty() && $selInit && $rest->contains('id', (int) $selInit)),
@@ -169,8 +197,129 @@
             }
             return total;
         },
-        left() { const m = this.t(); return m && m.balLeft !== null ? m.balLeft : null; },
-        overBy() { const l = this.left(); return l === null ? 0 : Math.max(0, this.days() - l); },
+        /** The year the first day falls in; the bar and the would-remain line read that year. */
+        yr() { return (this.dateFrom || this.ymd(new Date())).slice(0, 4); },
+        yrData() { const m = this.t(); return m && m.years[this.yr()] ? m.years[this.yr()] : null; },
+        /** Each chargeable date and its cost, the same map days() sums. */
+        costs() {
+            if (!this.dateFrom || !this.dateTo) return [];
+            if (this.half) return [[this.dateFrom, 0.5]];
+            const out = [];
+            for (let d = new Date(this.dateFrom + 'T00:00'); d <= new Date(this.dateTo + 'T00:00'); d.setDate(d.getDate() + 1)) {
+                const k = this.ymd(d), f = this.t()?.calendar ? 1 : (this.frac[k] || 0);
+                if (f > 0) out.push([k, f]);
+            }
+            return out;
+        },
+        /**
+         * Mirrors LeaveLedger::split(): each day comes off its own year's free balance
+         * (pending requests counted), and once a year runs short the rest of that year is
+         * unpaid. null for a type with no yearly balance.
+         */
+        /**
+         * Each chargeable date, paid off its own year's free balance or unpaid: the one walk
+         * that split(), the day tiles and the warnings all read (mirrors LeaveLedger::split()).
+         */
+        walk() {
+            const m = this.t();
+            if (!m || !m.quota) return null;
+            const out = [], free = {}, short = {};
+            for (const [k, f] of this.costs()) {
+                const y = k.slice(0, 4);
+                if (free[y] === undefined) free[y] = m.years[y] ? m.years[y].free : 0;
+                const paid = !short[y] && free[y] + 1e-9 >= f;
+                if (paid) free[y] -= f; else short[y] = true;
+                out.push({ d: k, f, y, paid });
+            }
+            return out;
+        },
+        split() {
+            const w = this.walk();
+            if (!w) return null;
+            const res = { paid: {}, unpaid: 0, unpaidYr: {} };
+            for (const { f, y, paid } of w) {
+                if (paid) res.paid[y] = (res.paid[y] || 0) + f;
+                else { res.unpaid += f; res.unpaidYr[y] = (res.unpaidYr[y] || 0) + f; }
+            }
+            return res;
+        },
+        /** The picture of the request for partials.leave-day-tiles: a tile per calendar day. */
+        dayModel() {
+            const m = this.t();
+            if (!m || !this.dateFrom || !this.dateTo || !this.days()) return null;
+            const w = this.walk(), s = this.split(), byDate = {};
+            for (const c of (w || [])) byDate[c.d] = c;
+            const charge = Object.fromEntries(this.costs());
+            const tiles = [];
+            let unpaid = 0;
+            for (let d = new Date(this.dateFrom + 'T00:00'); d <= new Date(this.dateTo + 'T00:00'); d.setDate(d.getDate() + 1)) {
+                const k = this.ymd(d), y = k.slice(0, 4), f = charge[k] || 0;
+                if (!f) { tiles.push({ d: k, k: 'off', y, f: 0, h: this.hol[k] || null }); continue; }
+                const c = byDate[k];
+                const kind = c ? (c.paid ? (+y > this.nowYear ? 'b' : 'a') : 'u') : (m.isUnpaid ? 'u' : 'p');
+                if (kind === 'u') unpaid += f;
+                tiles.push({ d: k, k: kind, y, f, h: null });
+            }
+            const bal = s
+                ? [...new Set(tiles.filter(t => t.k !== 'off').map(t => t.y))].filter(y => m.years[y]).sort()
+                    .map(y => ({ y, before: m.years[y].free, after: m.years[y].free - (s.paid[y] || 0) }))
+                : (m.balLeft !== null && !m.isUnpaid ? [{ y: '', before: m.balLeft, after: m.balLeft - this.days() }] : []);
+            return { tiles, name: m.tileName, bal, unpaid };
+        },
+        /** 4 Jan, 4–5 Jan or 30 Dec – 2 Jan, like the server's LeaveLedger::rangeText(). */
+        range(a, b) {
+            if (a === b) return this.fmt(a);
+            if (a.slice(0, 7) === b.slice(0, 7)) return String(+a.slice(8)) + '–' + this.fmt(b);
+            return this.fmt(a) + ' – ' + this.fmt(b);
+        },
+        /** Per year, the days the year's own balance does not cover: [year, short, asked]. */
+        shortYears() {
+            const s = this.split();
+            if (!s) return [];
+            return Object.keys(s.unpaidYr).sort().map(y => [y, s.unpaidYr[y], (s.paid[y] || 0) + s.unpaidYr[y]]);
+        },
+        shortText(en, sendable) {
+            const m = this.t();
+            if (!m) return '';
+            const n = v => Math.round(v * 10) / 10;
+            const d = v => n(v) + (en ? (v === 1 ? ' day' : ' days') : ' hari');
+            const each = this.shortYears().map(([y, short, asked]) => {
+                const covered = n(asked - short);
+                return en
+                    ? 'Your ' + m.balN + ' ' + y + ' balance covers ' + (covered ? covered + ' of the ' + d(asked) + ' in ' + y : 'none of the ' + d(asked) + ' in ' + y) + '.'
+                    : 'Baki ' + m.balMs.toLowerCase() + ' ' + y + ' anda ' + (covered ? 'hanya cukup untuk ' + covered + ' daripada ' + d(asked) + ' pada ' + y : 'tidak cukup untuk ' + d(asked) + ' pada ' + y) + '.';
+            }).join(' ');
+            const total = this.shortYears().reduce((a, r) => a + r[1], 0);
+            if (!sendable) {
+                return each + (en ? ' Shorten the dates, or apply for Unpaid leave instead.' : ' Pendekkan tarikh, atau mohon cuti tanpa gaji.');
+            }
+            return each + (en
+                ? ' You can still send it: ' + d(total) + ' will count as Unpaid leave, so those days are not paid.'
+                : ' Anda masih boleh hantar. ' + d(total) + ' akan dikira sebagai cuti tanpa gaji, jadi gaji tidak dibayar untuk hari itu.');
+        },
+        /** The person's own leave that overlaps these dates. A morning and an afternoon of the same day can sit together. */
+        ownClash() {
+            if (!this.dateFrom || !this.dateTo) return [];
+            return this.mine.filter(r => r.from <= this.dateTo && r.to >= this.dateFrom)
+                .filter(r => !(this.single() && r.from === r.to && r.half && this.half && r.half !== this.half))
+                .map(r => [r.from < this.dateFrom ? this.dateFrom : r.from, r.to > this.dateTo ? this.dateTo : r.to]);
+        },
+        ownClashText(en) {
+            const c = this.ownClash();
+            if (!c.length) return '';
+            const list = c.map(([a, b]) => this.range(a, b)).join(', ');
+            const other = @js($forOther ?? false);
+            return en
+                ? (other ? @js(($applyFor->display_name ?? '').' already has leave on ') : 'You already have leave on ') + list + '. Change the dates, or cancel that leave first.'
+                : (other ? @js(($applyFor->display_name ?? '').' sudah ada cuti pada ') : 'Anda sudah ada cuti pada ') + list + '. Tukar tarikh, atau batalkan cuti itu dahulu.';
+        },
+        left() { const y = this.yrData(), m = this.t(); return y ? y.free : (m && m.balLeft !== null ? m.balLeft : null); },
+        overBy() {
+            const s = this.split();
+            if (s) return s.unpaid;
+            const l = this.left();
+            return l === null ? 0 : Math.max(0, this.days() - l);
+        },
         /**
          * Unplanned leave (Emergency) is never refused for being over balance, whether it
          * spends another type's quota (off Annual) or its own: the days past it are
@@ -178,13 +327,11 @@
          * blocks this server-side either — see the comment above its balance check.
          */
         overflows() { const m = this.t(); return !!(m && m.unplanned); },
-        remains() { const l = this.left(); return l === null ? null : Math.max(0, l - this.days()); },
-        pct(v) { const m = this.t(); return m && m.balQuota ? Math.min(100, (v / m.balQuota) * 100) : 0; },
-        used() { const m = this.t(); return m && m.balQuota !== null && m.balLeft !== null ? m.balQuota - m.balLeft : 0; },
 
         clashes() {
             if (!this.dateFrom || !this.dateTo) return [];
-            return this.team.filter(r => r.from <= this.dateTo && r.to >= this.dateFrom).map(r => r.name);
+            // One name per person: an approval split into paid and unpaid rows is still one absence.
+            return [...new Set(this.team.filter(r => r.from <= this.dateTo && r.to >= this.dateFrom).map(r => r.name))];
         },
         clashText(en) {
             const n = this.clashes();
@@ -219,6 +366,7 @@
             const m = this.t();
             if (!m) return 'type';
             if (!this.days()) return 'dates';
+            if (this.ownClash().length) return 'mine';
             if (this.overBy() > 0 && !this.overflows()) return 'over';
             if (this.reason.trim().length < 3) return 'reason';
             if (m.doc && !this.fileName) return 'doc';
@@ -242,7 +390,7 @@
                 <span style="flex:1;min-width:0;">
                     <span class="uj-lv-step-q" x-text="$store.ui.lang==='en' ? 'What kind of leave?' : 'Cuti jenis apa?'">What kind of leave?</span>
                     <span class="uj-lv-step-a" x-show="step !== 1" x-cloak
-                          x-text="sel ? (t().name + ($store.ui.lang==='en' ? ' leave' : ' cuti')) : ($store.ui.lang==='en' ? 'Not chosen yet' : 'Belum dipilih')"></span>
+                          x-text="sel ? ($store.ui.lang==='en' ? t().n + ' leave' : t().ms) : ($store.ui.lang==='en' ? 'Not chosen yet' : 'Belum dipilih')"></span>
                 </span>
                 <span class="uj-lv-step-edit" x-show="step !== 1 && sel" x-cloak
                       x-text="$store.ui.lang==='en' ? 'Change' : 'Tukar'">Change</span>
@@ -251,7 +399,7 @@
                 <div class="uj-lv-types">
                     @foreach ($primary->concat($rest) as $t)
                         @php
-                            $slug = strtolower($t->name);
+                            $slug = strtolower($bareName($t->name));
                             $m = $leaveMeta[$slug] ?? [null, '#8a8f98', '#eef0f2', 'Company leave type.', 'Jenis cuti syarikat.'];
                             $isRest = $rest->contains('id', $t->id);
                             $balTypeId = $t->deducts_from_leave_type_id ?: $t->id;
@@ -269,7 +417,7 @@
                                 @include('partials.leave-type-icon', ['slug' => $slug, 'accent' => $m[1]])
                             </span>
                             <span style="flex:1;min-width:0;">
-                                <span class="uj-lv-type-n">{{ $t->name }} <span x-text="$store.ui.lang==='en' ? 'leave' : 'cuti'">leave</span></span>
+                                <span class="uj-lv-type-n" x-text="$store.ui.lang==='en' ? @js($bareName($t->name).' leave') : @js(\App\Models\LeaveType::malayName($t->name))">{{ $bareName($t->name) }} leave</span>
                                 <span class="uj-lv-type-d" x-text="$store.ui.lang==='en' ? @js($m[3]) : @js($m[4])">{{ $m[3] }}</span>
                             </span>
                             <span class="uj-lv-type-bal"
@@ -290,8 +438,18 @@
                                     <b>{{ rtrim(rtrim(number_format((float) $bal->balance, 1), '0'), '.') }}</b>
                                     <span x-text="$store.ui.lang==='en' ? 'granted' : 'diberi'"></span>
                                 @elseif ($bal)
-                                    <b>{{ rtrim(rtrim(number_format((float) $bal->balance, 1), '0'), '.') }}</b>
-                                    <span x-text="$store.ui.lang==='en' ? 'of {{ rtrim(rtrim(number_format($bal->effectiveEntitlement(), 1), '0'), '.') }} left' : 'dari {{ rtrim(rtrim(number_format($bal->effectiveEntitlement(), 1), '0'), '.') }} baki'"></span>
+                                    @php
+                                        $fmtDays = fn ($v) => rtrim(rtrim(number_format((float) $v, 1), '0'), '.');
+                                        $yearLabel = $bal->year ? ' · '.$bal->year : '';
+                                        $next = $bal->year && ($showNextYear ?? false) ? ($applyYears[$balTypeId][$bal->year + 1] ?? null) : null;
+                                    @endphp
+                                    <b>{{ $fmtDays($bal->balance) }}</b>
+                                    <span x-text="$store.ui.lang==='en' ? 'of {{ $fmtDays($bal->effectiveEntitlement()) }} left{{ $yearLabel }}' : 'dari {{ $fmtDays($bal->effectiveEntitlement()) }} baki{{ $yearLabel }}'"></span>
+                                    @if ($next)
+                                        {{-- December: next year's balance sits beside this one, since a request can reach into it. --}}
+                                        <span class="uj-lv-type-next" style="display:block;margin-top:2px;"
+                                              x-text="$store.ui.lang==='en' ? '{{ $fmtDays($next['left']) }} of {{ $fmtDays($next['quota']) }} · {{ $bal->year + 1 }}' : '{{ $fmtDays($next['left']) }} dari {{ $fmtDays($next['quota']) }} · {{ $bal->year + 1 }}'"></span>
+                                    @endif
                                 @else
                                     <b x-text="$store.ui.lang==='en' ? 'No quota' : 'Tiada kuota'">No quota</b>
                                 @endif
@@ -309,7 +467,7 @@
                 <div class="uj-lv-note" data-tone="warn" x-show="t() && t().unplanned && t().deducts" x-cloak
                      x-text="$store.ui.lang==='en'
                         ? 'Emergency leave is not extra entitlement. Every day comes off your ' + (t() ? t().deducts : '') + ' balance, and frequent use is reported to management. If you knew about this in advance, use Annual leave.'
-                        : 'Cuti kecemasan bukan kelayakan tambahan. Setiap hari ditolak daripada baki ' + (t() ? t().deducts : '') + ' anda, dan penggunaan kerap dilaporkan kepada pengurusan. Jika anda sudah tahu lebih awal, guna cuti tahunan.'"></div>
+                        : 'Cuti kecemasan bukan kelayakan tambahan. Setiap hari ditolak daripada baki ' + (t() ? t().balMs.toLowerCase() : '') + ' anda, dan penggunaan kerap dilaporkan kepada pengurusan. Jika anda sudah tahu lebih awal, guna cuti tahunan.'"></div>
                 <div class="uj-lv-note" data-tone="warn" x-show="t() && t().unpaidOnly" x-cloak
                      x-text="$store.ui.lang==='en'
                         ? 'You have no paid leave balance for this, so every day approved here is unpaid — it is deducted from your salary. Use it only for a real emergency.'
@@ -380,37 +538,25 @@
                     <div class="uj-lv-reckon-top">
                         <span class="uj-lv-reckon-n" x-text="days()">0</span>
                         <span class="uj-lv-reckon-w"
-                              x-text="dayWord() + ($store.ui.lang==='en' ? ' of ' + (t() ? t().name.toLowerCase() : '') + ' leave' : ' cuti ' + (t() ? t().name.toLowerCase() : ''))"></span>
+                              x-text="dayWord() + ($store.ui.lang==='en' ? ' of ' + (t() ? t().n.toLowerCase() : '') + ' leave' : ' ' + (t() ? t().ms.toLowerCase() : ''))"></span>
                         <span class="uj-lv-reckon-d" x-text="span()"></span>
                     </div>
-                    <template x-if="t() && t().balQuota">
-                        <div>
-                            <div class="uj-lv-bar">
-                                <i data-k="used" :style="'width:' + pct(used()) + '%'"></i>
-                                <i data-k="want" :style="'width:' + pct(Math.min(days(), left() ?? 0)) + '%'"></i>
-                            </div>
-                            <div class="uj-lv-legend">
-                                <span><s style="background:#c6c2b6;"></s><b x-text="used()"></b> <span x-text="$store.ui.lang==='en' ? 'taken' : 'diambil'">taken</span></span>
-                                <span><s style="background:var(--red);"></s><b x-text="days()"></b> <span x-text="$store.ui.lang==='en' ? 'requested' : 'dimohon'">requested</span></span>
-                                <span><s style="background:var(--shelf);"></s><b x-text="remains()"></b>
-                                    <span x-text="$store.ui.lang==='en'
-                                        ? 'would remain' + (t() && t().deducts ? ' of ' + t().balName.toLowerCase() : '')
-                                        : 'akan berbaki' + (t() && t().deducts ? ' bagi ' + t().balName.toLowerCase() : '')"></span></span>
-                            </div>
-                        </div>
-                    </template>
+                    {{-- The days as a picture: what pays for each one, each year's balance before
+                         and after, and the unpaid days. Every fact once, here. --}}
+                    <div style="padding:0 14px 12px;" x-effect="dm = dayModel()">@include('partials.leave-day-tiles')</div>
+                    <div class="uj-lv-note" data-tone="bad" x-show="ownClash().length" x-cloak style="margin:0 14px 12px;"
+                         x-text="ownClashText($store.ui.lang === 'en')"></div>
                     <div class="uj-lv-clash" x-show="clashes().length" x-cloak
                          x-text="clashText($store.ui.lang === 'en')"></div>
                 </div>
 
+                {{-- Each year is compared with its own balance only. --}}
                 <div class="uj-lv-note" data-tone="bad" x-show="overBy() > 0 && !overflows()" x-cloak
-                     x-text="$store.ui.lang==='en'
-                        ? 'That is ' + overBy() + (overBy() === 1 ? ' day' : ' days') + ' more than your ' + (t() ? t().balName.toLowerCase() : '') + ' balance. Shorten the dates, or apply for Unpaid leave instead.'
-                        : 'Itu ' + overBy() + ' hari lebih daripada baki ' + (t() ? t().balName.toLowerCase() : '') + ' anda. Pendekkan tarikh, atau mohon cuti tanpa gaji.'"></div>
-                <div class="uj-lv-note" data-tone="warn" x-show="overBy() > 0 && overflows()" x-cloak
-                     x-text="$store.ui.lang==='en'
-                        ? 'Your ' + (t() ? t().balName.toLowerCase() : '') + ' balance only covers part of this. You can still send it — the last ' + overBy() + (overBy() === 1 ? ' day' : ' days') + ' will be approved as Unpaid leave, so those days are not paid.'
-                        : 'Baki ' + (t() ? t().balName.toLowerCase() : '') + ' anda hanya menampung sebahagian. Anda masih boleh hantar — ' + overBy() + ' hari terakhir akan diluluskan sebagai cuti tanpa gaji.'"></div>
+                     x-text="split()
+                        ? shortText($store.ui.lang==='en', false)
+                        : ($store.ui.lang==='en'
+                            ? 'That is ' + overBy() + (overBy() === 1 ? ' day' : ' days') + ' more than your ' + (t() ? t().balN : '') + ' balance. Shorten the dates, or apply for Unpaid leave instead.'
+                            : 'Itu ' + overBy() + ' hari lebih daripada baki ' + (t() ? t().balMs.toLowerCase() : '') + ' anda. Pendekkan tarikh, atau mohon cuti tanpa gaji.')"></div>
 
                 <div style="margin-top:14px;">
                     <button type="button" class="uj-btn-ghost" style="height:36px;padding:0 15px;font-size:var(--t-sm);"
@@ -454,8 +600,8 @@
                     </div>
                     <div class="uj-lv-note" data-tone="info" x-show="t() && t().doc" x-cloak
                          x-text="$store.ui.lang==='en'
-                            ? (t() ? t().name : '') + ' leave needs a document by law — a medical certificate, hospital letter or equivalent. Only you, your manager and HR can open it.'
-                            : 'Cuti ' + (t() ? t().name.toLowerCase() : '') + ' perlu dokumen mengikut undang-undang — sijil sakit, surat hospital atau setara. Hanya anda, pengurus anda dan HR boleh membukanya.'"></div>
+                            ? (t() ? t().n : '') + ' leave needs a document by law — a medical certificate, hospital letter or equivalent. Only you, your manager and HR can open it.'
+                            : (t() ? t().ms : 'Cuti ini') + ' perlu dokumen mengikut undang-undang — sijil sakit, surat hospital atau setara. Hanya anda, pengurus anda dan HR boleh membukanya.'"></div>
                     <p style="font-size:var(--t-sm);color:var(--muted);margin:8px 0 0;line-height:1.5;"
                        x-show="!t() || !t().doc" x-cloak
                        x-text="$store.ui.lang==='en' ? 'PDF or photo, up to 8 MB.' : 'PDF atau gambar, sehingga 8 MB.'"></p>
@@ -468,14 +614,16 @@
     @include('partials.approval-chain')
 
     {{-- The whole request as one sentence, and the only place it can be sent from. --}}
-    <div class="uj-lv-commit">
+    {{-- Opaque: text scrolling under the sticky bar must not show through it. --}}
+    <div class="uj-lv-commit" style="background:#fff;backdrop-filter:none;-webkit-backdrop-filter:none;">
         <span class="uj-lv-commit-t">
             <b x-text="days() && t()
-                ? (days() + ' ' + dayWord() + ($store.ui.lang==='en' ? ' of ' + t().name.toLowerCase() + ' leave, ' : ' cuti ' + t().name.toLowerCase() + ', ') + span())
+                ? (days() + ' ' + dayWord() + ($store.ui.lang==='en' ? ' of ' + t().n.toLowerCase() + ' leave, ' : ' ' + t().ms.toLowerCase() + ', ') + span())
                 : ($store.ui.lang==='en' ? 'Choose a leave type to start' : 'Pilih jenis cuti untuk mula')"></b>
             <span x-text="{
                     type: $store.ui.lang==='en' ? 'Nothing is sent until you press Send.' : 'Tiada apa dihantar sehingga anda tekan Hantar.',
                     dates: $store.ui.lang==='en' ? 'Choose the days first.' : 'Pilih hari dahulu.',
+                    mine: $store.ui.lang==='en' ? 'These dates overlap leave already booked.' : 'Tarikh ini bertindih dengan cuti yang sudah ada.',
                     over: $store.ui.lang==='en' ? 'Over your balance — shorten the dates.' : 'Melebihi baki — pendekkan tarikh.',
                     reason: $store.ui.lang==='en' ? 'Say why you need this leave to send it.' : 'Nyatakan sebab cuti ini untuk hantar.',
                     doc: $store.ui.lang==='en' ? 'Attach the required document to send this.' : 'Lampirkan dokumen wajib untuk hantar.',

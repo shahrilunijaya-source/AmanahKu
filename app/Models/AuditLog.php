@@ -105,6 +105,11 @@ class AuditLog extends Model
     {
         $value = json_decode((string) $this->{$column}, true);
 
+        // Leave service tiers read as a rule, not as JSON.
+        if ($this->field === 'service_tiers' && is_array($value)) {
+            return $value === [] ? '—' : LeaveType::tiersText($value);
+        }
+
         return match (true) {
             $value === null => '—',
             is_bool($value) => $value ? 'yes' : 'no',

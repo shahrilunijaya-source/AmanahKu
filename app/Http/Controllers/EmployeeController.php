@@ -12,21 +12,27 @@ use App\Models\EmploymentType;
 use App\Models\Position;
 use App\Models\SalaryStructure;
 use App\Models\User;
+use App\Services\DataScope;
 use App\Services\EmploymentRecordService;
 use App\Services\EmploymentTransitionException;
+use App\Services\JoinedDateBulkUpdate;
 use App\Services\Payroll\BackPay;
 use App\Services\StaffArchiver;
 use App\Support\CsvImport;
 use App\Support\StatutoryOptions;
+use App\Support\Xlsx;
 use App\Tenancy\CurrentTenant;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\Rules\Unique;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use UnexpectedValueException;
 
 class EmployeeController extends Controller
 {
@@ -137,37 +143,58 @@ class EmployeeController extends Controller
         // — the absent field must NOT be read as "clear it", and a forged POST is ignored.
         $canSetSalary = $this->hasTenantRole($request, ['director', 'hr']);
 
-        $error = DB::transaction(function () use ($request, $employee, $data, $canSetSalary) {
+        // A field missing from the request keeps its stored value; one sent empty clears it
+        // where it is clearable. The profile modal sends no employment fields (they moved to
+        // the Employment tab), and reading their absence as "clear it" wiped the department,
+        // branch, band, type, manager and salary on every save.
+        $sent = fn (array $values): array => array_filter($values, fn (string $key) => $request->has($key), ARRAY_FILTER_USE_KEY);
+
+        $error = DB::transaction(function () use ($request, $employee, $data, $canSetSalary, $sent) {
+            // Hire date never silently clears: blank keeps the existing value, falling back to
+            // today, matching store() / import(). A changed date also moves the Hired timeline
+            // row; it runs first because it can refuse the date before anything is written.
+            $joinedOn = $data['joined_at'] ?? $employee->joined_at?->toDateString() ?? now()->toDateString();
+            if ($joinedOn !== $employee->joined_at?->toDateString()) {
+                try {
+                    app(EmploymentRecordService::class)->correctJoinedDate($employee, Carbon::parse($joinedOn)->toDateString());
+                } catch (EmploymentTransitionException $ex) {
+                    return ['joined_at', $ex->getMessage()];
+                }
+            }
+
             $employee->update([
                 'name' => $data['name'],
-                'nickname' => $data['nickname'] ?? null,
-                'email' => $data['email'] ?? null,
                 // Blank keeps the current number: every employee has one (Employee::nextStaffId).
                 'staff_id' => $data['staff_id'] ?? $employee->staff_id,
-                // Hire date never silently clears: keep the existing value when left blank,
-                // falling back to today — matching store() / import().
-                'joined_at' => $data['joined_at'] ?? $employee->joined_at ?? now()->toDateString(),
-                'date_of_birth' => $data['date_of_birth'] ?? null,
                 'status' => $data['status'],
                 'initials' => $this->initials($data['name']),
-            ] + $this->arrangementFields($employee, $data['work_arrangement'] ?? $employee->work_arrangement ?? 'office'));
+            ] + $sent([
+                'nickname' => $data['nickname'] ?? null,
+                'email' => $data['email'] ?? null,
+                'date_of_birth' => $data['date_of_birth'] ?? null,
+            ]) + $this->arrangementFields($employee, $data['work_arrangement'] ?? $employee->work_arrangement ?? 'office'));
 
             // Employment fields (band, salary, branch, type, manager) go through the one
             // service that writes the Timeline row, so an edit here and an edit on the
             // Employment tab leave the same history. The profile modal no longer shows these
             // inputs; the fields stay accepted so older callers (and the import) keep working.
-            $fields = [
+            $fields = $sent([
                 'branch_id' => $data['branch_id'] ?? null,
                 'employment_type_id' => $data['employment_type_id'] ?? null,
                 'reports_to_id' => $data['reports_to_id'] ?? null,
-            ] + $this->bandFields(isset($data['position_id']) ? (int) $data['position_id'] : null);
-            if ($canSetSalary) {
+            ]);
+            if ($request->has('position_id')) {
+                $fields += $this->bandFields(isset($data['position_id']) ? (int) $data['position_id'] : null);
+            }
+            if ($canSetSalary && $request->has('salary')) {
                 $fields['salary'] = $data['salary'] ?? null;
             }
             try {
-                app(EmploymentRecordService::class)->update($employee, now()->toDateString(), $fields, null, $request->attributes->get('employee'));
+                if ($fields !== []) {
+                    app(EmploymentRecordService::class)->update($employee, now()->toDateString(), $fields, null, $request->attributes->get('employee'));
+                }
             } catch (EmploymentTransitionException $ex) {
-                return $ex->getMessage();
+                return ['status', $ex->getMessage()];
             }
 
             $this->syncLoginEmail($employee, $data['email'] ?? null);
@@ -176,7 +203,7 @@ class EmployeeController extends Controller
         });
 
         if ($error !== null) {
-            return back()->withInput()->withErrors(['status' => $error]);
+            return back()->withInput()->withErrors([$error[0] => $error[1]]);
         }
 
         AuditLog::record('Updated employee', $employee->name);
@@ -377,6 +404,67 @@ class EmployeeController extends Controller
             'Content-Type' => 'text/csv',
             'Content-Disposition' => 'attachment; filename="amanahku-staff-import-template.csv"',
         ]);
+    }
+
+    /** Excel template for the bulk joined date update: every current staff member and their joined date today. */
+    public function joinedDatesTemplate(JoinedDateBulkUpdate $bulk): BinaryFileResponse
+    {
+        $this->authorizePermission('staff.update');
+        $path = Xlsx::write('Joined dates', JoinedDateBulkUpdate::HEADER, $bulk->templateRows(app(CurrentTenant::class)->id(), $this->joinedDateStaffIds(request())),
+            textColumns: [JoinedDateBulkUpdate::NEW_DATE_COLUMN], blankRows: JoinedDateBulkUpdate::BLANK_ROWS);
+
+        return response()->download($path, 'amanahku-joined-dates.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
+    }
+
+    /** Read an uploaded joined date template and show what it would change. Writes nothing. */
+    public function joinedDatesPreview(Request $request, JoinedDateBulkUpdate $bulk): RedirectResponse
+    {
+        $this->authorizePermission('staff.update');
+        $tenantId = app(CurrentTenant::class)->id();
+        $request->validate(['file' => ['required', 'file', 'extensions:xlsx', 'max:2048']], ['file.extensions' => 'Upload the Excel template (.xlsx).']);
+
+        try {
+            // +1 for the header row.
+            $preview = $bulk->preview(Xlsx::read((string) $request->file('file')->getRealPath(), CsvImport::ROW_CAP + 1), $tenantId, $this->joinedDateStaffIds($request));
+        } catch (UnexpectedValueException $ex) {
+            return back()->with('error', $ex->getMessage());
+        }
+
+        $token = Str::random(40);
+        $request->session()->put('joined_dates_plan', ['token' => $token, 'tenant_id' => $tenantId, 'changes' => $preview['changes']]);
+
+        return back()->with('joined_dates_preview', ['token' => $token, 'rows' => $preview['rows']]);
+    }
+
+    /** Apply the previewed joined date changes (the plan is kept server-side, keyed by a one-time token). */
+    public function joinedDatesApply(Request $request, JoinedDateBulkUpdate $bulk): RedirectResponse
+    {
+        $this->authorizePermission('staff.update');
+        $tenantId = app(CurrentTenant::class)->id();
+        $plan = $request->session()->pull('joined_dates_plan');
+        if (! is_array($plan) || $plan['tenant_id'] !== $tenantId || ! hash_equals((string) $plan['token'], (string) $request->input('token'))) {
+            return back()->with('error', 'That preview has expired. Upload the file again.');
+        }
+
+        [$applied, $skipped] = $bulk->apply($plan['changes'], $tenantId, $this->joinedDateStaffIds($request));
+        $msg = $applied.' joined '.($applied === 1 ? 'date' : 'dates').' updated.';
+
+        return $skipped === []
+            ? back()->with('ok', $msg)
+            : back()->with('error', $msg.' Not applied: '.implode(' ', $skipped));
+    }
+
+    /**
+     * Who the bulk joined date update may list and change: the same people the directory
+     * shows this user (data scope, and payroll-only staff for director/hr only).
+     *
+     * @return list<int>
+     */
+    private function joinedDateStaffIds(Request $request): array
+    {
+        $listed = Employee::active()->listedFor($this->hasTenantRole($request, ['director', 'hr']));
+
+        return app(DataScope::class)->applyToEmployees($listed, $request->attributes->get('tenantScope', 'company'), $request->attributes->get('employee'))->pluck('id')->all();
     }
 
     /**
@@ -787,12 +875,12 @@ class EmployeeController extends Controller
     /** Empty <select> values arrive as '' — treat them as null so nullable+exists pass. */
     private function nullifyEmptyFks(Request $request): void
     {
-        $request->merge([
-            'position_id' => $request->input('position_id') ?: null,
-            'branch_id' => $request->input('branch_id') ?: null,
-            'employment_type_id' => $request->input('employment_type_id') ?: null,
-            'reports_to_id' => $request->input('reports_to_id') ?: null,
-        ]);
+        // Only keys that were sent: adding absent ones would make update() read them as a clear.
+        foreach (['position_id', 'branch_id', 'employment_type_id', 'reports_to_id'] as $key) {
+            if ($request->has($key)) {
+                $request->merge([$key => $request->input($key) ?: null]);
+            }
+        }
     }
 
     /**

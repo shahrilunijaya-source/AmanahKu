@@ -69,6 +69,31 @@ deploy-dev:
       when: manual
       allow_failure: true
 
+# ---- Production database backup: MANUAL button on main, press before deploy-dev ----
+# deploy.sh dumps only when a migration is pending, and only once deploy-dev is
+# pressed. This takes a checked dump first, on demand: same SSH settings and target
+# checks as deploy-dev (the anchor's before_script and the .deploy-target sentinel),
+# no git pull. The script travels over SSH, so it runs before the release is on the
+# server. Never runs by itself, never blocks the pipeline; `action: access` keeps the
+# environment's variables without recording a deployment.
+backup-dev:
+  <<: *ssh_deploy
+  stage: deploy
+  needs: []
+  environment:
+    name: production
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: manual
+      allow_failure: true
+  script:
+    - |
+      echo "Backing up the $CI_ENVIRONMENT_NAME database ($DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH)"
+      # Sentinel check: deploy target must exist on the server
+      ssh -i "$DEPLOY_SSH_KEY" -o StrictHostKeyChecking=no "$DEPLOY_USER@$DEPLOY_HOST" "test -f '$DEPLOY_PATH/.deploy-target'" || { echo "FATAL: '$DEPLOY_PATH/.deploy-target' missing on server - refusing"; exit 1; }
+      ssh -i "$DEPLOY_SSH_KEY" -o StrictHostKeyChecking=no "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_PATH' && bash -s" < scripts/backup-db.sh
+
 # ---- UAT / staging: MANUAL button on main (future use) ----
 deploy-uat:
   <<: *ssh_deploy
