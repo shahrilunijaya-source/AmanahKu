@@ -21,7 +21,7 @@
             'If anyone joined partway through the year, set their opening figures first on Transaction, Payroll Figures Take On. Otherwise their PCB for the rest of the year will be wrong.',
             'On Process, Monthly, pick the pay month and generate the draft run. A draft payslip is created per employee and PCB is computed automatically.',
             'On Payroll Review, open each payslip to enter overtime, bonus or unpaid days. PCB can be overridden by hand; the override sticks until cleared.',
-            'When every figure is verified, finalize on Payment, Payout Management. This locks payslips, notifies staff and marks claims paid. It cannot be undone.',
+            'When every figure is verified, finalize on Payment, Payout Management. This locks payslips and marks claims paid. Staff are notified in the app and by email when you publish the run (tick Publish to staff now to do both at once). It cannot be undone.',
         ],
     ],
     'ms' => [
@@ -33,7 +33,7 @@
             'Jika ada pekerja yang menyertai di tengah tahun, tetapkan angka pembukaan dahulu di Transaksi, Angka Pembukaan Gaji. Jika tidak, PCB mereka untuk baki tahun akan salah.',
             'Di Proses, Bulanan, pilih bulan gaji dan jana run draf. Satu slip gaji draf dibuat bagi setiap pekerja dan PCB dikira automatik.',
             'Di Semakan Gaji, buka setiap slip gaji untuk masukkan kerja lebih masa, bonus atau hari tanpa gaji. PCB boleh ditindih secara manual; tindihan kekal sehingga dikosongkan.',
-            'Apabila setiap angka disahkan, muktamadkan di Pembayaran, Pengurusan Bayaran. Ini kunci slip gaji, maklumkan staf dan tanda tuntutan sebagai dibayar. Ia tidak boleh dibatalkan.',
+            'Apabila setiap angka disahkan, muktamadkan di Pembayaran, Pengurusan Bayaran. Ini kunci slip gaji dan tanda tuntutan sebagai dibayar. Staf dimaklumkan melalui aplikasi dan e-mel apabila anda terbitkan run itu (tanda Terbit kepada staf sekarang untuk buat kedua-duanya serentak). Ia tidak boleh dibatalkan.',
         ],
     ],
 ])

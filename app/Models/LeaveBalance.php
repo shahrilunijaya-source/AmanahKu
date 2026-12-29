@@ -67,6 +67,21 @@ class LeaveBalance extends Model
         return LeaveLedger::entitlementFor($this->employee, $this->leaveType, $this->year, $this) + (float) $this->carried_forward;
     }
 
+    /**
+     * Days carried in from last year: 0 until the 1 January rollover has run for the row.
+     * The balance is one pool; nothing records whether carried or new days are spent first.
+     */
+    public function carriedDays(): float
+    {
+        return $this->year === null ? 0.0 : (float) $this->carried_forward;
+    }
+
+    /** The row year's own days: the total less what was carried in. */
+    public function yearEntitlement(): float
+    {
+        return $this->effectiveEntitlement() - $this->carriedDays();
+    }
+
     /** True when HR gave this person a total different from the type's default. */
     public function hasCustomEntitlement(): bool
     {

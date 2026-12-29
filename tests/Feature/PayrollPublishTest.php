@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\AppNotification;
+use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
@@ -13,11 +14,13 @@ use App\Models\PayslipLine;
 use App\Models\SalaryStructure;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Notifications\PayslipPublished;
 use App\Services\FeatureManager;
 use App\Services\Payroll\PayslipPdfData;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
 use Tests\TestCase;
 
 /**
@@ -130,8 +133,10 @@ class PayrollPublishTest extends TestCase
         $this->actingStaff()->get(route('payroll.payslips.pdf', $slip))->assertOk();
         $this->actingStaff()->get('/app/payroll-my')->assertOk()->assertSee('?payslip='.$slip->id, false);
 
-        // One in-app notice for the employee with a login, none for the one without. The email waits for the 5th.
-        Notification::assertNothingSent();
+        // One in-app notice and one email, only their own slip, for the employee with a login; nothing for the one without.
+        Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 1);
+        Notification::assertSentTo($this->staffUser, PayslipPublished::class, fn (PayslipPublished $n) => $n->payslipId === $slip->id);
+        Notification::assertCount(1);
         $this->assertSame(1, AppNotification::where('title', 'Payslip ready')->count());
         $this->assertSame($this->staffUser->id, AppNotification::where('title', 'Payslip ready')->value('user_id'));
         $this->assertDatabaseHas('audit_logs', ['action' => 'Published payroll run']);
@@ -144,6 +149,7 @@ class PayrollPublishTest extends TestCase
 
         $this->actingHr()->post(route('payroll.runs.publish', $run->fresh()))->assertStatus(422);
         $this->assertSame(1, AppNotification::where('title', 'Payslip ready')->count());
+        Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 1);
     }
 
     public function test_a_draft_run_cannot_be_published(): void
@@ -160,7 +166,157 @@ class PayrollPublishTest extends TestCase
 
         $this->assertNotNull($run->published_at);
         $this->actingStaff()->get(route('payroll.payslips.pdf', $this->slipFor($this->staff)))->assertOk();
+        Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 1);
+        Notification::assertSentTo($this->staffUser, PayslipPublished::class, fn (PayslipPublished $n) => $n->payslipId === $this->slipFor($this->staff)->id);
+        Notification::assertCount(1);
+        $this->assertSame(1, AppNotification::where('title', 'Payslip ready')->count());
+    }
+
+    public function test_a_publish_that_fails_sends_no_email_and_no_notice(): void
+    {
+        $run = $this->finalizedRun();
+        AuditLog::creating(function (AuditLog $log) {
+            if ($log->action === 'Published payroll run') {
+                throw new \RuntimeException('database went away');
+            }
+        });
+
+        $this->actingHr()->post(route('payroll.runs.publish', $run))->assertServerError();
+
+        $this->assertNull($run->fresh()->published_at);
+        $this->assertSame(0, AppNotification::where('title', 'Payslip ready')->count());
         Notification::assertNothingSent();
+    }
+
+    public function test_a_mail_failure_does_not_block_or_undo_publishing(): void
+    {
+        $run = $this->finalizedRun();
+        Notification::swap(new class extends NotificationFake
+        {
+            public function send($notifiables, $notification): void
+            {
+                throw new \RuntimeException('queue is down');
+            }
+        });
+
+        $this->actingHr()->post(route('payroll.runs.publish', $run))->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertNotNull($run->fresh()->published_at);
+        $this->assertSame(1, AppNotification::where('title', 'Payslip ready')->count());
+    }
+
+    public function test_publishing_again_after_unlock_sends_a_new_email(): void
+    {
+        $run = $this->finalizedRun(publishNow: true);
+        $this->actingHr()->post(route('payroll.runs.unlock', $run), ['reason' => 'Wrong allowance'])->assertSessionHasNoErrors();
+        $this->assertNull($run->fresh()->published_at);
+
+        $this->actingHr()->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-06-30'])->assertSessionHasNoErrors();
+        $this->actingHr()->post(route('payroll.runs.publish', $run))->assertSessionHasNoErrors();
+
+        Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 2);
+        Notification::assertCount(2);
+    }
+
+    public function test_a_publish_that_loses_the_race_sends_nothing_and_is_rejected(): void
+    {
+        $run = $this->finalizedRun();
+        // Another request publishes the run after this one loaded it but before it writes:
+        // the route-bound model still reads unpublished, only the row in the database knows.
+        $raced = false;
+        PayrollRun::retrieved(function (PayrollRun $loaded) use (&$raced) {
+            if (! $raced) {
+                $raced = true;
+                PayrollRun::whereKey($loaded->id)->toBase()->update(['published_at' => now()]);
+            }
+        });
+
+        $this->actingHr()->post(route('payroll.runs.publish', $run))->assertStatus(422);
+
+        $this->assertTrue($raced);
+        Notification::assertNothingSent();
+        $this->assertSame(0, AppNotification::where('title', 'Payslip ready')->count());
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'Published payroll run']);
+    }
+
+    public function test_publish_now_at_finalize_that_loses_the_race_sends_nothing(): void
+    {
+        $this->actingHr()->post(route('payroll.runs.create'), ['period' => '2026-06', 'payment_date' => '2026-06-30'])
+            ->assertSessionHasNoErrors();
+        $run = PayrollRun::firstOrFail();
+        // Published by another request the moment finalize commits, before publish() runs.
+        AuditLog::created(function (AuditLog $log) use ($run) {
+            if ($log->action === 'Finalized payroll run') {
+                PayrollRun::whereKey($run->id)->toBase()->update(['published_at' => now()]);
+            }
+        });
+
+        $this->actingHr()->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-06-30', 'publish_now' => '1'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        Notification::assertNothingSent();
+        $this->assertSame(0, AppNotification::where('title', 'Payslip ready')->count());
+    }
+
+    public function test_an_archived_leaver_gets_the_in_app_notice_but_no_email(): void
+    {
+        $run = $this->finalizedRun();
+        // Archived staff are locked out of payroll-my and the PDF, so the email link would be dead.
+        $this->staff->forceFill(['archived_at' => now()])->save();
+
+        $this->actingHr()->post(route('payroll.runs.publish', $run))->assertSessionHasNoErrors();
+
+        Notification::assertNothingSent();
+        $this->assertSame(1, AppNotification::where('title', 'Payslip ready')->where('user_id', $this->staffUser->id)->count());
+    }
+
+    public function test_the_email_leaves_out_the_payment_date_for_final_pay_held_for_cp22a(): void
+    {
+        $this->finalizedRun();
+        $slip = $this->slipFor($this->staff);
+
+        $normal = (new PayslipPublished($slip))->toMail($this->staffUser)->render();
+        $this->assertStringContainsString('Payment date: 30 June 2026', (string) $normal);
+
+        $slip->forceFill(['held_for_cp22a' => true])->save();
+        $held = (string) (new PayslipPublished($slip->fresh()))->toMail($this->staffUser)->render();
+        $this->assertStringNotContainsString('Payment date', $held);
+        $this->assertStringContainsString('View payslip', $held);
+    }
+
+    public function test_the_email_and_its_queued_job_carry_no_money_amount(): void
+    {
+        $run = $this->finalizedRun();
+        $slip = $this->slipFor($this->staff);
+        $slip->forceFill(['net_pay' => 2468.13])->save();
+
+        $notification = new PayslipPublished($slip->fresh());
+        $mail = $notification->toMail($this->staffUser);
+        $html = (string) $mail->render();
+        $text = implode("\n", [$mail->subject, ...$mail->introLines, ...$mail->outroLines, $mail->actionText]);
+
+        foreach ([$html, $text] as $body) {
+            $this->assertDoesNotMatchRegularExpression('/\bRM\b|\d[\d,]*\.\d{2}/', strip_tags($body));
+        }
+        $this->assertStringContainsString($run->label, $mail->subject);
+        $this->assertSame('View payslip', $mail->actionText);
+        $this->assertStringContainsString('payroll-my?payslip='.$slip->id, $mail->actionUrl);
+
+        // The queued job holds only the payslip id and the words for the email, not the payslip itself.
+        $payload = serialize(clone $notification);
+        $this->assertStringNotContainsString('2468', $payload);
+        $this->assertStringNotContainsString('net_pay', $payload);
+    }
+
+    public function test_the_job_on_the_5th_does_not_repeat_an_email_sent_at_publish(): void
+    {
+        $run = $this->finalizedRun();
+        $this->actingHr()->post(route('payroll.runs.publish', $run))->assertSessionHasNoErrors();
+
+        $this->travelTo('2026-07-05 08:00:00');
+        $this->artisan('payroll:payslip-ready')->assertExitCode(0);
+
+        Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 1);
     }
 
     public function test_a_backfilled_run_stays_visible_to_staff(): void
