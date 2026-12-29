@@ -158,7 +158,15 @@
     @endforeach
     </div>
 
-    <div role="tabpanel" x-show="tab === 'holidays'" x-cloak>
+    <div role="tabpanel" x-show="tab === 'holidays'" x-cloak x-data="{
+            {{-- The day a typed date falls on, in the page language, shown beside the date box. --}}
+            dayName(v) {
+                if (! v) return '';
+                const d = new Date(v + 'T00:00:00');
+                if (isNaN(d)) return '';
+                return ($store.ui.lang === 'en' ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] : ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'])[d.getDay()];
+            },
+        }">
     {{-- ============================ PUBLIC HOLIDAYS ============================
          The holiday calendar leave + attendance work against. Same home as leave types. --}}
     <div style="display:flex;align-items:center;gap:9px;margin:24px 0 11px;">
@@ -191,9 +199,12 @@
                     <label style="display:block;font-size:12px;font-weight:500;color:var(--ink);margin-bottom:5px;"><span x-text="$store.ui.lang==='en' ? 'Name *' : 'Nama *'">Name *</span></label>
                     <input name="name" required maxlength="120" placeholder="National Day" style="width:100%;height:38px;padding:0 12px;border:1px solid var(--hairline);border-radius:8px;font-size:13px;outline:none;" />
                 </div>
-                <div style="width:170px;">
-                    <label style="display:block;font-size:12px;font-weight:500;color:var(--ink);margin-bottom:5px;"><span x-text="$store.ui.lang==='en' ? 'Date *' : 'Tarikh *'">Date *</span></label>
-                    <input type="date" name="date" required style="width:100%;height:38px;padding:0 12px;border:1px solid var(--hairline);border-radius:8px;font-size:13px;outline:none;" />
+                <div style="width:240px;" x-data="{ d: '' }">
+                    <label for="hol-new-date" style="display:block;font-size:12px;font-weight:500;color:var(--ink);margin-bottom:5px;"><span x-text="$store.ui.lang==='en' ? 'Date *' : 'Tarikh *'">Date *</span></label>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <input id="hol-new-date" type="date" name="date" required x-model="d" aria-describedby="hol-new-day" style="width:170px;height:38px;padding:0 12px;border:1px solid var(--hairline);border-radius:8px;font-size:13px;outline:none;" />
+                        <span id="hol-new-day" aria-live="polite" style="font-size:12.5px;color:var(--muted);" x-text="dayName(d)"></span>
+                    </div>
                 </div>
                 <div style="width:150px;">
                     <label style="display:block;font-size:12px;font-weight:500;color:var(--ink);margin-bottom:5px;"><span x-text="$store.ui.lang==='en' ? 'State (optional)' : 'Negeri (pilihan)'">State (optional)</span></label>
@@ -215,29 +226,94 @@
     </div>
 
     @if ($holidays->isNotEmpty())
-        <div class="uj-card" style="padding:6px 0;margin-bottom:14px;">
-            @foreach ($holidays as $h)
-                <div x-data="{ greet: false }" style="padding:8px 20px;{{ ! $loop->last ? 'border-bottom:1px solid var(--hairline-soft);' : '' }}">
-                    <div style="display:flex;align-items:center;gap:12px;">
-                        <span style="width:104px;flex-shrink:0;font-size:12.5px;font-family:var(--font-mono);color:var(--muted);">{{ $h->date->format('d M Y') }}</span>
-                        <span style="flex:1;min-width:0;font-size:13px;color:var(--ink);">{{ $h->name }}@if ($h->state)<span style="color:var(--muted);font-size:11.5px;"> · {{ $h->state }}</span>@endif
-                            @if ($h->greeting_en || $h->greeting_ms)<span style="display:block;color:var(--muted);font-size:11.5px;">“{{ $h->greeting_en ?: $h->greeting_ms }}”</span>@endif
-                        </span>
-                        <button type="button" class="uj-btn-ghost" style="height:28px;font-size:11.5px;padding:0 10px;" @click="greet = ! greet"><span x-text="$store.ui.lang==='en' ? 'Greeting' : 'Ucapan'">Greeting</span></button>
-                        <form method="post" action="{{ route('holiday.delete', $h) }}" onsubmit="return ujAsk(this, 'Delete this holiday?')">
-                            @csrf
-                            <button type="submit" class="uj-btn-ghost" style="height:28px;font-size:11.5px;padding:0 10px;color:var(--error);"><span x-text="$store.ui.lang==='en' ? 'Delete' : 'Padam'">Delete</span></button>
-                        </form>
-                    </div>
-                    <form x-show="greet" x-cloak method="post" action="{{ route('holiday.greeting', $h) }}" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0 4px 116px;">
-                        @csrf
-                        <input name="greeting_en" maxlength="200" value="{{ $h->greeting_en }}" placeholder="EN greeting" style="flex:1;min-width:200px;height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:8px;font-size:12.5px;outline:none;" />
-                        <input name="greeting_ms" maxlength="200" value="{{ $h->greeting_ms }}" placeholder="Ucapan BM" style="flex:1;min-width:200px;height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:8px;font-size:12.5px;outline:none;" />
-                        <button type="submit" class="uj-btn-primary" style="height:34px;padding:0 14px;font-size:12.5px;"><span x-text="$store.ui.lang==='en' ? 'Save' : 'Simpan'">Save</span></button>
-                    </form>
+        @php
+            // This year first, then the years ahead, then the past (closed: it is history).
+            $thisYear = now()->year;
+            $today = now()->startOfDay();
+            $byYear = $holidays->groupBy(fn ($h) => $h->date->year);
+            $yearOrder = $byYear->keys()->sortBy(fn ($y) => $y >= $thisYear ? $y - $thisYear : 1000 + $thisYear - $y);
+            $inputStyle = 'height:34px;padding:0 10px;border:1px solid var(--hairline);border-radius:8px;font-size:12.5px;outline:none;';
+        @endphp
+        @foreach ($yearOrder as $year)
+            @php
+                $list = $byYear[$year];
+                $ahead = $list->filter(fn ($h) => $h->date->gte($today))->count();
+            @endphp
+            <details class="hol-year" style="margin-bottom:14px;" @if ($year >= $thisYear) open @endif>
+                <summary style="display:flex;align-items:center;gap:9px;cursor:pointer;padding:4px 2px 9px;list-style:none;">
+                    <svg class="hol-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                    <h3 style="font-size:13.5px;font-weight:600;color:var(--ink);margin:0;">{{ $year }}</h3>
+                    <span style="font-size:12px;color:var(--muted);"
+                          x-text="$store.ui.lang==='en' ? @js($list->count().' '.($list->count() === 1 ? 'holiday' : 'holidays').($ahead > 0 ? ' · '.$ahead.' still to come' : '')) : @js($list->count().' cuti umum'.($ahead > 0 ? ' · '.$ahead.' akan datang' : ''))">{{ $list->count() }}</span>
+                </summary>
+                <div class="uj-card" style="padding:6px 0;">
+                    @foreach ($list as $h)
+                        @php
+                            $weekend = $h->date->isWeekend();
+                            $past = $h->date->lt($today);
+                        @endphp
+                        <div x-data="{ greet: false, edit: false, d: @js($h->date->toDateString()) }" style="padding:8px 20px;{{ ! $loop->last ? 'border-bottom:1px solid var(--hairline-soft);' : '' }}">
+                            <div x-show="! edit" class="hol-row">
+                                <span style="width:178px;flex-shrink:0;font-size:12.5px;color:{{ $past ? 'var(--muted)' : 'var(--ink)' }};font-variant-numeric:tabular-nums;"
+                                      x-text="$store.ui.lang==='en' ? @js($h->date->format('l, j M Y')) : @js($h->date->locale('ms')->translatedFormat('l, j M Y'))">{{ $h->date->format('l, j M Y') }}</span>
+                                <span style="flex:1;min-width:160px;font-size:13px;color:var(--ink);">{{ $h->name }}@if ($h->state)<span style="color:var(--muted);font-size:11.5px;"> · {{ $h->state }}</span>@endif
+                                    @if ($weekend)
+                                        <span style="margin-left:6px;font-size:10.5px;color:var(--muted);background:var(--canvas);border:1px solid var(--hairline);padding:1px 7px;border-radius:9999px;white-space:nowrap;" x-text="$store.ui.lang==='en' ? 'Weekend' : 'Hujung minggu'">Weekend</span>
+                                    @endif
+                                    @if ($h->greeting_en || $h->greeting_ms)<span style="display:block;color:var(--muted);font-size:11.5px;">“{{ $h->greeting_en ?: $h->greeting_ms }}”</span>@endif
+                                </span>
+                                <span style="display:flex;gap:6px;margin-left:auto;">
+                                    <button type="button" class="uj-btn-ghost" style="height:28px;font-size:11.5px;padding:0 10px;" @click="edit = true; greet = false; $nextTick(() => $refs.name.focus())"
+                                            :aria-label="($store.ui.lang==='en' ? 'Edit ' : 'Ubah ') + @js($h->name)"><span x-text="$store.ui.lang==='en' ? 'Edit' : 'Ubah'">Edit</span></button>
+                                    <button type="button" class="uj-btn-ghost" style="height:28px;font-size:11.5px;padding:0 10px;" @click="greet = ! greet" :aria-expanded="greet"><span x-text="$store.ui.lang==='en' ? 'Greeting' : 'Ucapan'">Greeting</span></button>
+                                    <form method="post" action="{{ route('holiday.delete', $h) }}" onsubmit="return ujAsk(this, 'Delete this holiday?')">
+                                        @csrf
+                                        <button type="submit" class="uj-btn-ghost" style="height:28px;font-size:11.5px;padding:0 10px;color:var(--error);"><span x-text="$store.ui.lang==='en' ? 'Delete' : 'Padam'">Delete</span></button>
+                                    </form>
+                                </span>
+                            </div>
+                            {{-- Inline edit: name, date and state. The greeting keeps its own form. --}}
+                            <form x-show="edit" x-cloak method="post" action="{{ route('holiday.update', $h) }}" @keydown.escape="edit = false" class="hol-edit">
+                                @csrf
+                                <label style="flex:2;min-width:180px;">
+                                    <span style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;" x-text="$store.ui.lang==='en' ? 'Name' : 'Nama'">Name</span>
+                                    <input name="name" x-ref="name" required maxlength="120" value="{{ $h->name }}" style="width:100%;{{ $inputStyle }}" />
+                                </label>
+                                <label style="width:250px;">
+                                    <span style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;" x-text="$store.ui.lang==='en' ? 'Date' : 'Tarikh'">Date</span>
+                                    <span style="display:flex;align-items:center;gap:8px;">
+                                        <input type="date" name="date" required x-model="d" style="width:160px;{{ $inputStyle }}" />
+                                        <span aria-live="polite" style="font-size:12px;color:var(--muted);" x-text="dayName(d)"></span>
+                                    </span>
+                                </label>
+                                <label style="width:150px;">
+                                    <span style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;" x-text="$store.ui.lang==='en' ? 'State (optional)' : 'Negeri (pilihan)'">State (optional)</span>
+                                    <input name="state" maxlength="80" value="{{ $h->state }}" placeholder="All" style="width:100%;{{ $inputStyle }}" />
+                                </label>
+                                <span style="display:flex;gap:6px;">
+                                    <button type="submit" class="uj-btn-primary" style="height:34px;padding:0 14px;font-size:12.5px;"><span x-text="$store.ui.lang==='en' ? 'Save' : 'Simpan'">Save</span></button>
+                                    <button type="button" class="uj-btn-ghost" style="height:34px;padding:0 12px;font-size:12.5px;" @click="edit = false; d = @js($h->date->toDateString())"><span x-text="$store.ui.lang==='en' ? 'Cancel' : 'Batal'">Cancel</span></button>
+                                </span>
+                            </form>
+                            <form x-show="greet" x-cloak method="post" action="{{ route('holiday.greeting', $h) }}" class="hol-greet">
+                                @csrf
+                                <input name="greeting_en" maxlength="200" value="{{ $h->greeting_en }}" placeholder="EN greeting" aria-label="EN greeting" style="flex:1;min-width:200px;{{ $inputStyle }}" />
+                                <input name="greeting_ms" maxlength="200" value="{{ $h->greeting_ms }}" placeholder="Ucapan BM" aria-label="Ucapan BM" style="flex:1;min-width:200px;{{ $inputStyle }}" />
+                                <button type="submit" class="uj-btn-primary" style="height:34px;padding:0 14px;font-size:12.5px;"><span x-text="$store.ui.lang==='en' ? 'Save' : 'Simpan'">Save</span></button>
+                            </form>
+                        </div>
+                    @endforeach
                 </div>
-            @endforeach
-        </div>
+            </details>
+        @endforeach
+        <style>
+            .hol-year > summary::-webkit-details-marker { display: none; }
+            .hol-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+            .hol-edit { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; padding: 2px 0; }
+            .hol-greet { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 8px 0 4px; }
+            .hol-chev { transition: transform 150ms ease; }
+            .hol-year[open] .hol-chev { transform: rotate(90deg); }
+        </style>
     @endif
     </div>
 

@@ -564,6 +564,7 @@ class LeaveSetupController extends Controller
         $data['state'] = ($data['state'] ?? null) ?: null;
         $data['greeting_en'] = ($data['greeting_en'] ?? null) ?: null;
         $data['greeting_ms'] = ($data['greeting_ms'] ?? null) ?: null;
+        $this->rejectDuplicateHoliday($data['name'], $data['date']);
 
         $holiday = PublicHoliday::create($data + ['tenant_id' => app(CurrentTenant::class)->id()]);
 
@@ -576,6 +577,64 @@ class LeaveSetupController extends Controller
         AuditLog::record('Added public holiday', $holiday->name.' '.$holiday->date->toDateString().' · '.$reconciled.' timesheet weeks reconciled');
 
         return back()->with('ok', $holiday->name.(app()->isLocale('ms') ? ' ditambah.' : ' added.'));
+    }
+
+    /**
+     * Correct a holiday's name, date or state in place (a lunar date moved by the gazette).
+     * Same checks as storeHoliday; the greeting stays. A date change reconciles stored
+     * timesheet weeks for both dates, exactly as deleting and adding again would.
+     */
+    public function updateHoliday(Request $request, PublicHoliday $holiday): RedirectResponse
+    {
+        $this->authorizeTenantRole($request, self::PRIVILEGED_ROLES);
+        // Another workspace's holiday is "not found" here, not "forbidden": its id says nothing.
+        abort_unless($holiday->tenant_id === app(CurrentTenant::class)->id(), 404);
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'date' => ['required', 'date'],
+            'state' => ['nullable', 'string', 'max:80'],
+        ]);
+        $data['state'] = ($data['state'] ?? null) ?: null;
+        $this->rejectDuplicateHoliday($data['name'], $data['date'], $holiday->id);
+
+        $before = $holiday->name.' '.$holiday->date->toDateString().($holiday->state ? ' ('.$holiday->state.')' : '');
+        $oldDate = $holiday->date->toDateString();
+        $holiday->fill($data);
+        if (! $holiday->isDirty()) {
+            return back()->with('ok', app()->isLocale('ms') ? 'Tiada perubahan untuk disimpan.' : 'Nothing changed, so nothing was saved.');
+        }
+        $holiday->save();
+
+        $reconciled = 0;
+        if ($oldDate !== $holiday->date->toDateString()) {
+            $reconciler = app(WeekReconciler::class);
+            $reconciled = $reconciler->reconcileForHolidayDate($oldDate);
+            // Same week (moved a day or two): one pass already rebuilt it.
+            if (CarbonImmutable::parse($oldDate)->startOfWeek()->notEqualTo($holiday->date->toImmutable()->startOfWeek())) {
+                $reconciled += $reconciler->reconcileForHolidayDate($holiday->date);
+            }
+        }
+
+        $after = $holiday->name.' '.$holiday->date->toDateString().($holiday->state ? ' ('.$holiday->state.')' : '');
+        AuditLog::record('Updated public holiday', $before.' → '.$after.' · '.$reconciled.' timesheet weeks reconciled');
+
+        return back()->with('ok', $holiday->name.(app()->isLocale('ms') ? ' dikemas kini.' : ' updated.'));
+    }
+
+    /** The same name on the same date is the same holiday (the key loadStandardHolidays skips on). */
+    private function rejectDuplicateHoliday(string $name, string $date, ?int $ignoreId = null): void
+    {
+        $taken = PublicHoliday::whereDate('date', CarbonImmutable::parse($date)->toDateString())
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($name))])
+            ->when($ignoreId !== null, fn ($q) => $q->whereKeyNot($ignoreId))
+            ->exists();
+
+        if ($taken) {
+            throw ValidationException::withMessages(['date' => app()->isLocale('ms')
+                ? 'Cuti umum '.$name.' pada tarikh itu sudah ada.'
+                : $name.' is already a public holiday on that date.']);
+        }
     }
 
     /**
