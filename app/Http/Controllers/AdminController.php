@@ -340,7 +340,8 @@ class AdminController extends Controller
     {
         $keys = array_keys(Features::MODULES);
         foreach (Features::SETTINGS as $key => $meta) {
-            if ($meta['scope'] === 'tenant') {
+            // Claims settings are saved on Claims Settings only (ClaimController::updateSettings).
+            if ($meta['scope'] === 'tenant' && ! str_starts_with($key, 'claims.')) {
                 $keys[] = $key;
             }
         }

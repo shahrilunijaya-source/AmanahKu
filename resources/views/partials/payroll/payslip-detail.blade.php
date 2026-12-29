@@ -23,7 +23,7 @@
     // The balances of the payslip's own year: a December payslip keeps showing December's year.
     $balanceYear = $run?->period ? (int) substr((string) $run->period, 0, 4) : now()->year;
     $balances = ($emp?->leaveBalancesFor($balanceYear) ?? collect())->reject(fn ($b) => $b->leaveType?->is_hr_granted_only)
-        ->sortBy(fn ($b) => match ($b->leaveType?->name) { 'Annual' => 0, 'Medical' => 1, default => 2 })->take(2);
+        ->sortBy(fn ($b) => match (\App\Models\LeaveType::slug((string) $b->leaveType?->name)) { 'annual' => 0, 'medical' => 1, default => 2 })->take(2);
     $statRows = [['EPF', 'epf'], ['SOCSO', 'socso'], ['EIS', 'eis'], ['PCB', 'pcb'], ['HRDF', 'hrdf']];
     if ($s?->skbbk_opt_in) {
         $statRows[] = ['SKBBK', 'skbbk'];

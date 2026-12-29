@@ -25,6 +25,7 @@
     @if (filled($run->remarks ?? null))
         <div style="margin-bottom:16px;font-size:13px;color:var(--body);"><b style="color:var(--ink);" x-text="t('Remarks', 'Catatan')">Remarks</b>: {{ $run->remarks }}</div>
     @endif
+    @include('partials.payroll.pull-remarks', ['notes' => $run->pull_remarks ?? [], 'names' => $run->payslips->loadMissing('employee')->mapWithKeys(fn ($p) => [$p->employee_id => $p->employee?->name])->all()])
     <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
         <a href="{{ route('app.screen', ['screen' => 'payroll-review', 'tab' => 'individual', 'run' => $run->id]) }}" class="uj-btn-primary" style="height:38px;padding:0 22px;font-size:13px;display:inline-flex;align-items:center;text-decoration:none;" x-text="t('Review payroll', 'Semak gaji')">Review payroll</a>
         <a href="{{ route('app.screen', ['screen' => 'payroll-process', 'tab' => 'monthly']) }}" class="uj-btn-ghost" style="height:38px;padding:0 22px;font-size:13px;display:inline-flex;align-items:center;text-decoration:none;" x-text="t('Process another', 'Proses lagi')">Process another</a>

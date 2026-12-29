@@ -43,7 +43,7 @@ class LeaveSetupController extends Controller
         // The grid edits this year: open it for everyone even if the 1 January job did not run.
         LeaveLedger::openYearForStaff(now()->year);
         $types = LeaveType::orderBy('name')->get();
-        $staff = Employee::active()->with('leaveBalances')->orderBy('name')->get();
+        $staff = Employee::active()->with(['leaveBalances', 'department'])->orderBy('name')->get();
 
         // Pre-fill grid: [employee_id][leave_type_id] => current balance (missing row => no key).
         $matrix = $staff->mapWithKeys(fn (Employee $e) => [
@@ -86,6 +86,7 @@ class LeaveSetupController extends Controller
     public function save(Request $request): RedirectResponse
     {
         $this->authorizeTenantRole($request, self::PRIVILEGED_ROLES);
+        $this->unpackChanges($request);
 
         $validated = $request->validate([
             'balances' => ['array'],
@@ -276,6 +277,34 @@ class LeaveSetupController extends Controller
         return $kept === [] ? $response : $response->withErrors(['applies' => $ms
             ? 'Tidak dinyahtanda kerana ada cuti yang ditempah padanya: '.implode('; ', $kept).'. Batalkan atau tolak cuti itu dahulu.'
             : 'Not unticked, because leave is booked against it: '.implode('; ', $kept).'. Cancel or reject that leave first.']);
+    }
+
+    /**
+     * The balances page posts every change as one JSON field, `changes`, holding the same
+     * applies / balances / entitlements arrays the old grid posted as separate inputs. One
+     * field cannot be cut short by PHP's max_input_vars (1000), which silently dropped the
+     * rest of a large save. The decoded arrays then go through the same validation and
+     * whitelists as before; a post in the old shape (no `changes`) is still accepted.
+     * A `changes` value that is not a JSON object is refused before anything is written.
+     */
+    private function unpackChanges(Request $request): void
+    {
+        if (! $request->has('changes')) {
+            return;
+        }
+
+        $changes = json_decode((string) $request->input('changes'), true);
+        if (! is_array($changes) || array_is_list($changes) && $changes !== []) {
+            throw ValidationException::withMessages(['changes' => app()->isLocale('ms')
+                ? 'Perubahan tidak dapat dibaca, jadi tiada apa disimpan. Muat semula halaman dan cuba lagi.'
+                : 'The changes could not be read, so nothing was saved. Reload the page and try again.']);
+        }
+
+        $request->merge([
+            'applies' => $changes['applies'] ?? [],
+            'balances' => $changes['balances'] ?? [],
+            'entitlements' => $changes['entitlements'] ?? [],
+        ]);
     }
 
     /** Pending or approved leave that spends $type's balance on a day in $year. */
@@ -564,6 +593,7 @@ class LeaveSetupController extends Controller
         $data['state'] = ($data['state'] ?? null) ?: null;
         $data['greeting_en'] = ($data['greeting_en'] ?? null) ?: null;
         $data['greeting_ms'] = ($data['greeting_ms'] ?? null) ?: null;
+        $this->rejectDuplicateHoliday($data['name'], $data['date']);
 
         $holiday = PublicHoliday::create($data + ['tenant_id' => app(CurrentTenant::class)->id()]);
 
@@ -576,6 +606,64 @@ class LeaveSetupController extends Controller
         AuditLog::record('Added public holiday', $holiday->name.' '.$holiday->date->toDateString().' · '.$reconciled.' timesheet weeks reconciled');
 
         return back()->with('ok', $holiday->name.(app()->isLocale('ms') ? ' ditambah.' : ' added.'));
+    }
+
+    /**
+     * Correct a holiday's name, date or state in place (a lunar date moved by the gazette).
+     * Same checks as storeHoliday; the greeting stays. A date change reconciles stored
+     * timesheet weeks for both dates, exactly as deleting and adding again would.
+     */
+    public function updateHoliday(Request $request, PublicHoliday $holiday): RedirectResponse
+    {
+        $this->authorizeTenantRole($request, self::PRIVILEGED_ROLES);
+        // Another workspace's holiday is "not found" here, not "forbidden": its id says nothing.
+        abort_unless($holiday->tenant_id === app(CurrentTenant::class)->id(), 404);
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'date' => ['required', 'date'],
+            'state' => ['nullable', 'string', 'max:80'],
+        ]);
+        $data['state'] = ($data['state'] ?? null) ?: null;
+        $this->rejectDuplicateHoliday($data['name'], $data['date'], $holiday->id);
+
+        $before = $holiday->name.' '.$holiday->date->toDateString().($holiday->state ? ' ('.$holiday->state.')' : '');
+        $oldDate = $holiday->date->toDateString();
+        $holiday->fill($data);
+        if (! $holiday->isDirty()) {
+            return back()->with('ok', app()->isLocale('ms') ? 'Tiada perubahan untuk disimpan.' : 'Nothing changed, so nothing was saved.');
+        }
+        $holiday->save();
+
+        $reconciled = 0;
+        if ($oldDate !== $holiday->date->toDateString()) {
+            $reconciler = app(WeekReconciler::class);
+            $reconciled = $reconciler->reconcileForHolidayDate($oldDate);
+            // Same week (moved a day or two): one pass already rebuilt it.
+            if (CarbonImmutable::parse($oldDate)->startOfWeek()->notEqualTo($holiday->date->toImmutable()->startOfWeek())) {
+                $reconciled += $reconciler->reconcileForHolidayDate($holiday->date);
+            }
+        }
+
+        $after = $holiday->name.' '.$holiday->date->toDateString().($holiday->state ? ' ('.$holiday->state.')' : '');
+        AuditLog::record('Updated public holiday', $before.' → '.$after.' · '.$reconciled.' timesheet weeks reconciled');
+
+        return back()->with('ok', $holiday->name.(app()->isLocale('ms') ? ' dikemas kini.' : ' updated.'));
+    }
+
+    /** The same name on the same date is the same holiday (the key loadStandardHolidays skips on). */
+    private function rejectDuplicateHoliday(string $name, string $date, ?int $ignoreId = null): void
+    {
+        $taken = PublicHoliday::whereDate('date', CarbonImmutable::parse($date)->toDateString())
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($name))])
+            ->when($ignoreId !== null, fn ($q) => $q->whereKeyNot($ignoreId))
+            ->exists();
+
+        if ($taken) {
+            throw ValidationException::withMessages(['date' => app()->isLocale('ms')
+                ? 'Cuti umum '.$name.' pada tarikh itu sudah ada.'
+                : $name.' is already a public holiday on that date.']);
+        }
     }
 
     /**

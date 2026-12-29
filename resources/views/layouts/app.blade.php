@@ -202,7 +202,9 @@
             // The claims screen's All claims tab is a wide table; its other tabs keep the
             // focused measure (the screen toggles the class as tabs change).
             $isWide = ! $embed && (in_array($screen ?? null, $wideScreens, true)
-                || (in_array($screen ?? null, ['claims', 'claim-approvals'], true) && request()->query('tab') === 'all'));
+                || (in_array($screen ?? null, ['claims', 'claim-approvals', 'claims-approvals'], true) && request()->query('tab') === 'all')
+                || (($screen ?? null) === 'claims-all' && in_array(request()->query('tab'), [null, 'all'], true))
+                || ($screen ?? null) === 'claims-settings');
         @endphp
         <main class="uj-main {{ $embed ? '' : 'uj-measured' }} {{ $isWide ? 'uj-main--wide' : '' }} {{ $hasPins ? 'uj-main--pinned' : '' }}" style="{{ $embed ? 'padding:16px 18px 24px;' : 'flex:1;overflow-y:auto;padding:0 28px 48px;' }}">
             @unless ($embed)
@@ -568,7 +570,8 @@
         Alpine.store('toast').error(@js($errors->first()));
         @endif
         @if (session('ok'))
-        Alpine.store('toast').success(@js(session('ok')));
+        {{-- An ['en' =>, 'ms' =>] flash follows the page language. --}}
+        Alpine.store('toast').success(@if (is_array(session('ok'))) Alpine.store('ui').lang === 'en' ? @js(session('ok')['en']) : @js(session('ok')['ms']) @else @js(session('ok')) @endif);
         @endif
         {{-- A save that went through but needs a second look (e.g. pay below the minimum
              wage). Shown in the error tone, held longer, because it is easy to miss. --}}

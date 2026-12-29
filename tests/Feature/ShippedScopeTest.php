@@ -30,7 +30,7 @@ class ShippedScopeTest extends TestCase
         'timesheets', 'timesheet-setup', 'timesheet-reports',
         'board', 'team-board',
         'tot', 'tot-roster', 'knowledge-bank',
-        'claims', 'claim-approvals',
+        'claims', 'claim-approvals', 'claims-approvals', 'claims-all', 'claims-settings',
         'leave', 'calendar', 'leave-setup', 'leave-report',
         // Basic HR administration.
         'directory', 'profile', 'orgchart', 'documents', 'staff-load', 'position',

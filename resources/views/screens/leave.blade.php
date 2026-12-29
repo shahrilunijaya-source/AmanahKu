@@ -184,7 +184,7 @@
                 <div class="uj-card">
                     @foreach ($ledger as $b)
                         @php
-                            $slug = strtolower($b->leaveType?->name ?? '');
+                            $slug = \App\Models\LeaveType::slug($b->leaveType?->name ?? '');
                             $m = $leaveMeta[$slug] ?? [null, '#8a8f98', '#eef0f2', '', ''];
                             $quota = $quotaFor($b);
                             $usedDays = max(0, $quota - (float) $b->balance);
@@ -297,7 +297,7 @@
             <div class="uj-card">
                 @forelse ($myRequests as $r)
                     @php
-                        $slug = strtolower(\App\Models\LeaveType::bareName($r->leaveType?->name ?? ''));
+                        $slug = \App\Models\LeaveType::slug($r->leaveType?->name ?? '');
                         // One request, one entry: the parts its approval split off are folded in.
                         $wholeTo = $r->wholeDateTo();
                         $wholeDays = $r->wholeDays();
@@ -420,7 +420,7 @@
                     <div class="uj-lv-ref">
                         @foreach ($leaveTypes as $t)
                             @php
-                                $slug = strtolower($t->name);
+                                $slug = \App\Models\LeaveType::slug($t->name);
                                 $m = $leaveMeta[$slug] ?? [null, '#8a8f98', '#eef0f2', 'Company leave type.', 'Jenis cuti syarikat.'];
                                 $deductsName = $t->deducts_from_leave_type_id
                                     ? ($leaveTypes->firstWhere('id', $t->deducts_from_leave_type_id)?->name ?? 'Annual')

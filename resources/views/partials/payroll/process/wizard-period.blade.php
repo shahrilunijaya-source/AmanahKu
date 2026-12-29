@@ -1,16 +1,4 @@
-{{-- Wizard step 1, Period. Inside the payrollWizard component and #create-run-form. --}}
-@php
-    $pulls = [
-        ['attendance', 'Pull Attendance Data', 'Tarik Data Kehadiran', false],
-        ['fixed', 'Pull Monthly Allowance/Deduction', 'Tarik Elaun/Potongan Bulanan', true],
-        ['overtime', 'Pull Monthly Overtime Allowance', 'Tarik Elaun Kerja Lebih Masa Bulanan', true],
-        ['claims', 'Pull Claim Data', 'Tarik Data Tuntutan', true],
-        ['unpaid', 'Pull Unpaid Data', 'Tarik Data Tanpa Gaji', true],
-        ['absent', 'Pull Absent As Unpaid', 'Tarik Tidak Hadir Sebagai Tanpa Gaji', true],
-        ['noshift', 'Pull None-Shift As Unpaid', 'Tarik Tanpa Syif Sebagai Tanpa Gaji', false],
-        ['overwrite', 'Overwrite Pulled Transactions', 'Tulis Ganti Transaksi Ditarik', false],
-    ];
-@endphp
+{{-- Wizard step 1, Month. Inside the payrollWizard component and #create-run-form. --}}
 <div x-show="step === 1" style="max-width:860px;margin:0 auto;">
     <div style="margin-bottom:18px;">
         <label class="pw-label" for="pw-period" x-text="t('Payroll Period', 'Tempoh Gaji')">Payroll Period</label>
@@ -76,59 +64,32 @@
         @error('payment_date')<div class="pw-err">{{ $message }}</div>@enderror
     </div>
 
-    {{-- Bonus and Mid Month pull nothing, so the ticks are hidden for them (Worksy does the same). --}}
+    {{-- What to include. Bonus and Mid Month pull nothing, so this is hidden for them. The master
+         attendance tick is a screen control only: the posted pull_* fields are the same as before. --}}
     <div x-show="kind !== 'bonus' && kind !== 'mid_month'" style="margin-bottom:18px;">
-        <div style="display:flex;flex-wrap:wrap;gap:10px 22px;">
-            @foreach ($pulls as [$key, $en, $ms, $real])
-                <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;{{ $real ? 'color:var(--ink);cursor:pointer;' : 'color:var(--muted-soft);cursor:not-allowed;' }}" @unless ($real) title="Not available yet / Belum tersedia" @endunless>
-                    @if ($real)
-                        <input type="hidden" name="pull_{{ $key }}" value="0">
-                        <input type="checkbox" name="pull_{{ $key }}" value="1" @checked(old('pull_'.$key) === '1') @if ($key === 'absent') x-model="pullAbsent" @endif style="accent-color:var(--red);width:16px;height:16px;">
-                    @else
-                        <input type="checkbox" disabled style="width:16px;height:16px;">
-                    @endif
-                    <span x-text="t(@js($en), @js($ms))">{{ $en }}</span>
-                </label>
+        <div class="pw-label" x-text="t('What to include', 'Apa yang dimasukkan')">What to include</div>
+        <div style="display:grid;gap:10px;">
+            <div class="pw-card">
+                <div class="pw-pull">
+                    <label class="pw-pull-name">
+                        <input type="checkbox" :checked="attendanceAll()" x-effect="$el.indeterminate = attendanceSome()" :aria-checked="attendanceSome() ? 'mixed' : String(attendanceAll())" @change="setAttendance($event.target.checked)" style="accent-color:var(--red);width:16px;height:16px;">
+                        <span x-text="t('Pull Attendance Data', 'Tarik Data Kehadiran')">Pull Attendance Data</span>
+                    </label>
+                </div>
+                <div style="font-size:12px;color:var(--muted);margin:2px 0 6px 24px;" x-text="t('Switches on the three below together. Untick one to leave it out.', 'Menghidupkan ketiga-tiga di bawah serentak. Nyahtanda satu untuk mengecualikannya.')"></div>
+                <div style="display:grid;gap:4px;margin-left:24px;">
+                    @foreach ([['overtime', 'Monthly Overtime Allowance', 'Elaun Kerja Lebih Masa Bulanan'], ['unpaid', 'Unpaid Leave', 'Cuti Tanpa Gaji'], ['absent', 'Days without clock in as unpaid', 'Hari tanpa clock in sebagai tanpa gaji']] as [$key, $en, $ms])
+                        @include('partials.payroll.process.wizard-pull', compact('key', 'en', 'ms'))
+                    @endforeach
+                </div>
+            </div>
+            @foreach ([['fixed', 'Pull Monthly Allowance/Deduction', 'Tarik Elaun/Potongan Bulanan'], ['claims', 'Pull Claim Data', 'Tarik Data Tuntutan']] as [$key, $en, $ms])
+                <div class="pw-card">@include('partials.payroll.process.wizard-pull', compact('key', 'en', 'ms'))</div>
             @endforeach
         </div>
         <div style="margin-top:8px;">
-            @include('partials.hint', ['en' => 'Greyed options are not available yet. Anything left unticked stays waiting for the next run.', 'ms' => 'Pilihan kelabu belum tersedia. Apa yang tidak ditanda kekal menunggu run seterusnya.'])
+            @include('partials.hint', ['en' => 'Preview shows what would be pulled for this month, ticked or not. Anything left unticked stays waiting for the next run.', 'ms' => 'Lihat menunjukkan apa yang akan ditarik bagi bulan ini, ditanda atau tidak. Apa yang tidak ditanda kekal menunggu run seterusnya.'])
         </div>
-    </div>
-
-    {{-- Payroll Policies: Worksy's exclude/include dual list. Only Monthly exists here. --}}
-    <div style="margin-bottom:18px;">
-        <button type="button" @click="policiesOpen = ! policiesOpen" :aria-expanded="policiesOpen"
-                style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-radius:8px;border:0;background:var(--canvas);font-size:13px;font-weight:600;color:var(--ink);cursor:pointer;">
-            <span x-text="t('Payroll Policies', 'Polisi Gaji')">Payroll Policies</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" :style="{ transform: policiesOpen ? 'rotate(180deg)' : 'none' }"><path d="m6 9 6 6 6-6"/></svg>
-        </button>
-        <div x-show="policiesOpen" style="padding:14px 4px 0;">
-            <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:stretch;">
-                @foreach (['out' => ['Exclude Payroll Policies', 'Kecualikan Polisi Gaji'], 'in' => ['Include Payroll Policies', 'Masukkan Polisi Gaji']] as $side => [$en, $ms])
-                    <div @if ($side === 'in') style="order:3;" @endif>
-                        <div style="font-size:12.5px;font-weight:500;color:var(--ink);margin-bottom:6px;"><span x-text="t(@js($en), @js($ms))">{{ $en }}</span> (<span x-text="policyList('{{ $side }}').length"></span>)</div>
-                        <input type="search" x-model="policyQ.{{ $side }}" :placeholder="t('Search...', 'Cari...')" class="pw-input uj-field" style="height:34px;font-size:13px;margin-bottom:6px;" />
-                        <div class="pw-box">
-                            <template x-for="p in policyList('{{ $side }}')" :key="p.key">
-                                <label class="pw-opt" :class="p.off ? 'pw-opt-off' : ''" :title="p.off ? 'Not available yet / Belum tersedia' : ''">
-                                    <input type="checkbox" :value="p.key" x-model="policyPick.{{ $side }}" :disabled="p.off" style="accent-color:var(--red);">
-                                    <span x-text="t(p.en, p.ms)"></span>
-                                    <span class="pw-soon" x-show="p.off" x-text="t('Not available yet', 'Belum tersedia')"></span>
-                                </label>
-                            </template>
-                        </div>
-                    </div>
-                @endforeach
-                <div style="order:2;display:flex;flex-direction:column;justify-content:center;gap:8px;">
-                    <button type="button" class="pw-arrow" @click="movePolicies('in', true)" :aria-label="t('Include all', 'Masukkan semua')">&raquo;</button>
-                    <button type="button" class="pw-arrow" @click="movePolicies('in', false)" :aria-label="t('Include selected', 'Masukkan dipilih')">&rsaquo;</button>
-                    <button type="button" class="pw-arrow" @click="movePolicies('out', false)" :aria-label="t('Exclude selected', 'Kecualikan dipilih')" style="margin-top:18px;">&lsaquo;</button>
-                    <button type="button" class="pw-arrow" @click="movePolicies('out', true)" :aria-label="t('Exclude all', 'Kecualikan semua')">&laquo;</button>
-                </div>
-            </div>
-        </div>
-        <div class="pw-err" x-show="errs.policies" x-text="errs.policies && t(...errs.policies)"></div>
     </div>
 
     <div style="margin-bottom:18px;">

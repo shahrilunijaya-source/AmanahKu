@@ -14,6 +14,7 @@ use App\Services\FeatureManager;
 use App\Support\AttachmentName;
 use App\Support\ClaimLedger;
 use App\Support\ClaimPayroll;
+use App\Support\Features;
 use App\Tenancy\CurrentTenant;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
@@ -56,7 +57,7 @@ class ClaimController extends Controller
 
         // Mileage is worked out here from distance × the vehicle's rate, plus toll and
         // parking, never taken from the form. Other types carry no trip at all.
-        $trip = ['vehicle' => null, 'distance_km' => null, 'trip_from' => null, 'trip_to' => null, 'toll' => null, 'parking' => null];
+        $trip = ['vehicle' => null, 'distance_km' => null, 'trip_from' => null, 'trip_to' => null, 'toll' => null, 'parking' => null, 'mileage_rate' => null];
         if ($data['type'] === 'mileage') {
             $trip = [
                 'vehicle' => $data['vehicle'],
@@ -66,7 +67,21 @@ class ClaimController extends Controller
                 'toll' => round((float) ($data['toll'] ?? 0), 2),
                 'parking' => round((float) ($data['parking'] ?? 0), 2),
             ];
-            $data['amount'] = round(round($trip['distance_km'] * Claim::MILEAGE_RATES[$trip['vehicle']], 2) + $trip['toll'] + $trip['parking'], 2);
+            // Priced at today's rate, and the rate is kept so a later change never reprices it.
+            $trip['mileage_rate'] = Claim::currentMileageRates(app(CurrentTenant::class)->get())[$trip['vehicle']];
+            $data['amount'] = round(round($trip['distance_km'] * $trip['mileage_rate'], 2) + $trip['toll'] + $trip['parking'], 2);
+        }
+
+        // After the last receipt date staff use the medical panel. Goes by the receipt date, so
+        // a receipt dated up to the last day can still be sent afterwards.
+        $medicalLast = Claim::medicalLastDate(app(CurrentTenant::class)->get());
+        if ($data['type'] === 'medical' && $medicalLast !== null && Carbon::parse($data['date'])->toDateString() > $medicalLast) {
+            $last = Carbon::parse($medicalLast);
+            throw ValidationException::withMessages([
+                'date' => app()->isLocale('ms')
+                    ? 'Tuntutan perubatan hanya untuk resit sehingga '.$last->format('d/m/Y').'. Mulai '.$last->copy()->addDay()->format('d/m/Y').', guna panel perubatan.'
+                    : 'Medical claims are only for receipts up to '.$last->format('d/m/Y').'. From '.$last->copy()->addDay()->format('d/m/Y').', use the medical panel.',
+            ]);
         }
 
         // Medical claims share an annual reimbursement ceiling per employee, counted by
@@ -407,8 +422,90 @@ class ClaimController extends Controller
             'employee' => $employee->loadMissing('department'),
             'claims' => $claims,
             'month' => $month,
-            'rates' => Claim::MILEAGE_RATES,
+            'rates' => Claim::currentMileageRates(app(CurrentTenant::class)->get()),
         ])->setPaper('a4', 'landscape')
             ->download('borang-tuntutan-'.($employee->staff_id ?: $employee->id).'-'.$month->format('Y-m').'.pdf');
+    }
+
+    /** Claims Settings keys, in the order the page shows them. */
+    private const SETTING_KEYS = ['claims.cutoff_day', 'claims.medical_cap', 'claims.medical_last_date', 'claims.mileage_rate_car', 'claims.mileage_rate_motorcycle'];
+
+    /**
+     * The Claims Settings page: each setting with its value, limits and lock state, plus
+     * what the cut-off means in real dates this month. AppController gates the screen.
+     *
+     * @return array<string, mixed>
+     */
+    public function settingsData(): array
+    {
+        $tenant = app(CurrentTenant::class)->get();
+        $features = app(FeatureManager::class);
+
+        $settings = [];
+        foreach (self::SETTING_KEYS as $key) {
+            $meta = Features::meta($key);
+            $settings[$key] = [
+                'value' => $features->value($tenant, $key),
+                'locked' => $features->platformLocked($key),
+                'min' => $meta['min'] ?? null,
+                'max' => $meta['max'] ?? null,
+            ];
+        }
+
+        return ['claimSettings' => $settings];
+    }
+
+    /**
+     * Save the Claims Settings page. Management and HR of this company only; a locked
+     * setting is refused, never quietly kept. Writes this tenant's overrides and nothing else.
+     */
+    public function updateSettings(Request $request): RedirectResponse
+    {
+        abort_unless($this->hasTenantRole($request, ['management', 'hr']), 403);
+        $tenant = app(CurrentTenant::class)->get();
+        abort_unless(app(FeatureManager::class)->screenAllowed($tenant, 'claims-settings'), 404);
+        $features = app(FeatureManager::class);
+
+        $rules = [];
+        foreach (self::SETTING_KEYS as $key) {
+            $meta = Features::meta($key);
+            $field = str_replace('.', '_', $key);
+            $rules[$field] = match ($meta['type'] === 'date' ? 'date' : $key) {
+                'date' => ['nullable', 'date_format:Y-m-d'],
+                'claims.cutoff_day' => ['required', 'integer', 'between:'.$meta['min'].','.$meta['max']],
+                default => ['required', 'numeric', 'decimal:0,2', 'between:'.$meta['min'].','.$meta['max']],
+            };
+        }
+        $data = $request->validate($rules);
+
+        $changes = [];
+        foreach (self::SETTING_KEYS as $key) {
+            // A field left out of the post (an old form) keeps its value; an empty date clears it.
+            if (! array_key_exists(str_replace('.', '_', $key), $data)) {
+                continue;
+            }
+            $raw = $data[str_replace('.', '_', $key)];
+            $isDate = Features::meta($key)['type'] === 'date';
+            $new = match (true) {
+                $isDate => (string) $raw,
+                $key === 'claims.cutoff_day' => (int) $raw,
+                default => round((float) $raw, 2),
+            };
+            $old = $features->value($tenant, $key);
+            if ($isDate ? (string) $old === $new : (float) $old === (float) $new) {
+                continue;
+            }
+            if ($features->platformLocked($key)) {
+                throw ValidationException::withMessages([str_replace('.', '_', $key) => app()->isLocale('ms') ? 'Tetapan ini dikunci oleh platform.' : 'This setting is locked by the platform.']);
+            }
+            $changes[$key] = [$old, $new];
+        }
+
+        foreach ($changes as $key => [$old, $new]) {
+            $features->setTenant($tenant, $key, $new);
+            AuditLog::record('Updated claims setting', Features::label($key).': '.($old ?: '-').' → '.($new ?: '-'));
+        }
+
+        return redirect()->route('app.screen', 'claims-settings')->with('ok', app()->isLocale('ms') ? 'Tetapan tuntutan disimpan.' : 'Claims settings saved.');
     }
 }

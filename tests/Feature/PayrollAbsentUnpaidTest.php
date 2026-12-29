@@ -12,6 +12,7 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\OffboardingCase;
 use App\Models\OvertimeRequest;
+use App\Models\PayrollAbsentDecision;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
@@ -114,9 +115,35 @@ class PayrollAbsentUnpaidTest extends TestCase
         return collect($person['days'] ?? [])->pluck('date')->all();
     }
 
+    /**
+     * HR's decisions as the wizard saves them: the posted days Unpaid, every other listed day Paid,
+     * so a run can go ahead (every listed day needs a decision since SPEC-20261229-absent-remark).
+     *
+     * @param  array<int|string, list<string>>  $absentDays
+     */
+    private function decide(array $absentDays, string $period = '2026-12'): void
+    {
+        foreach (app(AbsentDays::class)->candidates(Employee::all(), $period) as $id => $c) {
+            foreach ($c['days'] as $d) {
+                PayrollAbsentDecision::query()->where('employee_id', $id)->whereDate('date', $d['date'])->delete();
+                PayrollAbsentDecision::forceCreate(['tenant_id' => Employee::find($id)->tenant_id, 'employee_id' => $id, 'date' => $d['date'], 'decision' => 'paid', 'remark' => 'Test']);
+            }
+        }
+        foreach ($absentDays as $id => $dates) {
+            foreach ($dates as $date) {
+                PayrollAbsentDecision::query()->where('employee_id', (int) $id)->whereDate('date', $date)->delete();
+                PayrollAbsentDecision::forceCreate(['tenant_id' => Employee::find($id)->tenant_id ?? $this->tenant->id, 'employee_id' => (int) $id, 'date' => $date, 'decision' => 'unpaid']);
+            }
+        }
+    }
+
     /** @param  array<string, mixed>  $extra */
     private function createRun(array $absentDays = [], bool $tick = true, array $extra = []): TestResponse
     {
+        if ($tick) {
+            $this->decide($absentDays, $extra['period'] ?? '2026-12');
+        }
+
         return $this->actingHr()->post(route('payroll.runs.create'), array_merge([
             'period' => '2026-12', 'kind' => 'monthly', 'payment_date' => '2026-12-31',
             'absent_days' => $absentDays,
@@ -369,6 +396,7 @@ class PayrollAbsentUnpaidTest extends TestCase
         $days = $this->getJson(route('payroll.absent-days', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id]))->json('people.0.days');
         $this->assertSame([['date' => '2026-12-08', 'pending' => false]], $days);
 
+        $this->decide([$leaver->id => ['2026-12-08']]);
         $this->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id, 'pull_absent' => '1',
             'absent_days' => [$leaver->id => ['2026-12-08', '2026-12-14']]])->assertSessionHasNoErrors();
         $this->assertSame(['2026-12-08'], $this->slip($leaver)->absent_dates);
@@ -565,6 +593,7 @@ class PayrollAbsentUnpaidTest extends TestCase
     {
         $leaver = $this->employee('Leaver', 3100, ['last_working_day' => '2026-12-10']);
         $this->clockAllExcept($leaver, ['2026-12-08'], '2026-12-10');
+        $this->decide([$leaver->id => ['2026-12-08']]);
         $this->actingHr()->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id, 'payment_date' => '2026-12-10',
             'pull_absent' => '1', 'absent_days' => [$leaver->id => ['2026-12-08']]])->assertSessionHasNoErrors();
         $run = PayrollRun::where('kind', 'final')->firstOrFail();
@@ -639,6 +668,7 @@ class PayrollAbsentUnpaidTest extends TestCase
         $case = OffboardingCase::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $leaver->id, 'reason' => 'resignation',
             'last_day' => '2026-12-10', 'status' => 'in_progress']);
         $this->clockAllExcept($leaver, ['2026-12-08'], '2026-12-10');
+        $this->decide([$leaver->id => ['2026-12-08']]);
         $this->actingHr()->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $leaver->id, 'payment_date' => '2026-12-10',
             'pull_absent' => '1', 'absent_days' => [$leaver->id => ['2026-12-08']]])->assertSessionHasNoErrors();
         $this->assertSame(['2026-12-08'], $this->slip($leaver)->absent_dates);
@@ -907,13 +937,13 @@ class PayrollAbsentUnpaidTest extends TestCase
         $this->assertEqualsWithDelta(3.0, $slip->pulled_unpaid_days, 0.001);
     }
 
-    public function test_the_wizard_offers_the_absent_tick_unticked_and_keeps_the_others_greyed(): void
+    public function test_the_wizard_offers_the_absent_tick_unticked_and_drops_the_dead_options(): void
     {
         $this->actingHr();
         $html = $this->get(route('app.screen', ['screen' => 'payroll-process']))->assertOk()->getContent();
 
-        $this->assertMatchesRegularExpression('/<input type="checkbox" name="pull_absent" value="1"\s+x-model="pullAbsent"/', $html);
-        $this->assertStringContainsString('Hanya hari yang ditanda akan dipotong daripada gaji.', $html);
+        $this->assertStringContainsString('<input type="checkbox" name="pull_absent" value="1" x-model="pulls.absent"', $html);
+        $this->assertStringContainsString('Hanya hari Tanpa gaji dipotong daripada gaji.', $html);
         // "Select all for everyone" skips people with no clock in all month, and says so.
         $this->assertStringContainsString('absentEveryone() { return this.absentPeople().filter(p => ! p.no_clock); }', $html);
         $this->assertStringContainsString('absentTickAll(absentEveryone(), $event.target.checked)', $html);
@@ -921,8 +951,9 @@ class PayrollAbsentUnpaidTest extends TestCase
         // "x / y hari" counts only the days that can be ticked (not those waiting for a leave decision).
         $this->assertStringContainsString('absentTickable(p) { return p.days.filter(d => ! d.pending); }', $html);
         $this->assertStringContainsString("absentCount(p) + ' / ' + absentTickable(p).length", $html);
-        foreach (['Pull Attendance Data', 'Pull None-Shift As Unpaid', 'Overwrite Pulled Transactions'] as $greyed) {
-            $this->assertMatchesRegularExpression('/title="Not available yet \/ Belum tersedia"\s*>\s*<input type="checkbox" disabled[^>]*>\s*<span x-text="t\(\''.preg_quote($greyed, '/').'/', $html);
-        }
+        // Pull Attendance Data now works (a master over overtime, unpaid and absent); the dead options are gone.
+        $this->assertStringContainsString('setAttendance($event.target.checked)', $html);
+        $this->assertStringNotContainsString('Pull None-Shift As Unpaid', $html);
+        $this->assertStringNotContainsString('Overwrite Pulled Transactions', $html);
     }
 }

@@ -72,6 +72,66 @@
     $amountBox = 'width:140px;height:30px;padding:0 8px;border:1px solid var(--hairline);border-radius:6px;font-family:var(--font-mono);font-size:12.5px;text-align:right;background:var(--surface,#fff);color:var(--ink);';
     $noteBox = 'flex:1;min-width:140px;height:28px;padding:0 8px;border:1px solid var(--hairline);border-radius:6px;font-size:12px;background:var(--surface,#fff);color:var(--ink);';
 @endphp
+{{-- PCB reminder (PcbMissingPay): staff whose earlier pay this year is not in AmanahKu, so their
+     PCB may be too low. HR fills in TP3 or Take On, or clears someone who truly had no other pay. --}}
+@php $pcbIds = array_column($pcbReminder, 'id'); @endphp
+@if ($pcbReminder !== [] || $pcbCleared->isNotEmpty())
+    @php $amberBox = 'margin-bottom:16px;background:color-mix(in srgb, var(--amber) 8%, #fff);border:1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));border-radius:10px;padding:14px 16px;color:var(--amber-ink);'; @endphp
+    <section x-data="{ allPcb: false }" role="status" aria-labelledby="pcb-title" style="{{ $pcbReminder !== [] ? $amberBox : 'margin-bottom:16px;' }}">
+        @if ($pcbReminder !== [])
+            <div style="display:flex;gap:8px;align-items:center;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+                <div id="pcb-title" style="font-size:13.5px;font-weight:600;" x-text="$store.ui.lang==='en' ? @js('PCB for '.count($pcbReminder).' staff may be too low') : @js('PCB '.count($pcbReminder).' staf mungkin terlalu rendah')">PCB for {{ count($pcbReminder) }} staff may be too low</div>
+            </div>
+            <p style="margin:3px 0 0;font-size:12.5px;line-height:1.5;max-width:80ch;" x-text="$store.ui.lang==='en' ? 'Their earlier pay this year is not in AmanahKu, so PCB counts too little income. Fill in TP3 or Take On, or mark someone who truly had no other pay this year.' : 'Gaji awal tahun mereka tiada dalam AmanahKu, jadi PCB mengira pendapatan terlalu sedikit. Isi TP3 atau Angka Pembukaan Gaji, atau tanda staf yang memang tiada gaji lain tahun ini.'"></p>
+            <ul style="list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:6px;">
+                @foreach ($pcbReminder as $r)
+                    <li x-show="allPcb || {{ $loop->index }} < 6" style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:#fff;border:1px solid color-mix(in srgb, var(--amber) 22%, var(--hairline));border-radius:8px;">
+                        <div style="min-width:0;">
+                            <div style="font-size:12.5px;font-weight:600;color:var(--ink);">{{ $r['name'] }}@if ($r['staff_id'])<span style="font-weight:400;color:var(--muted);"> · {{ $r['staff_id'] }}</span>@endif</div>
+                            <div style="font-size:12px;color:var(--body);line-height:1.45;margin-top:2px;" x-text="$store.ui.lang==='en' ? @js($r['en']) : @js($r['ms'])">{{ $r['en'] }}</div>
+                        </div>
+                        <div style="display:flex;gap:4px 16px;align-items:center;flex-wrap:wrap;">
+                            @if ($r['joined'])
+                                <a href="{{ $r['profile_url'] }}" style="color:var(--red);font-size:12.5px;font-weight:500;" x-text="$store.ui.lang==='en' ? 'Fill in TP3' : 'Isi TP3'">Fill in TP3</a>
+                            @endif
+                            @if (! $r['joined'] || $r['own_missing'])
+                                <a href="{{ $r['takeon_url'] }}" style="color:var(--red);font-size:12.5px;font-weight:500;" x-text="$store.ui.lang==='en' ? 'Fill in Take On' : 'Isi Angka Pembukaan Gaji'">Fill in Take On</a>
+                            @endif
+                        </div>
+                        {{-- A TP3 joiner's own months go in the take-on row, so there is nothing to mark. --}}
+                        @unless ($r['tp3_gap'])
+                        <div>
+                            <form method="post" action="{{ route('payroll.pcb-clear') }}" style="margin:0;">
+                                @csrf
+                                <input type="hidden" name="employee_id" value="{{ $r['id'] }}"><input type="hidden" name="year" value="{{ $r['year'] }}">
+                                <button type="submit" class="uj-btn-ghost" style="height:28px;padding:0 10px;font-size:12px;" x-text="$store.ui.lang==='en' ? 'No other pay this year' : 'Tiada gaji lain tahun ini'">No other pay this year</button>
+                            </form>
+                        </div>
+                        @endunless
+                    </li>
+                @endforeach
+            </ul>
+            @if (count($pcbReminder) > 6)
+                <button type="button" @click="allPcb = ! allPcb" :aria-expanded="allPcb" style="margin-top:10px;background:none;border:0;padding:0;cursor:pointer;color:var(--red);font-size:12.5px;font-weight:500;"
+                        x-text="allPcb ? ($store.ui.lang==='en' ? 'Show fewer' : 'Tunjuk kurang') : ($store.ui.lang==='en' ? @js('and '.(count($pcbReminder) - 6).' more') : @js('lagi '.(count($pcbReminder) - 6)))"></button>
+            @endif
+        @endif
+        @if ($pcbCleared->isNotEmpty())
+            <div style="display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted);{{ $pcbReminder !== [] ? 'margin-top:12px;' : '' }}">
+                <span x-text="$store.ui.lang==='en' ? @js('Marked no other pay or checked, '.substr($pcbPeriod, 0, 4).':') : @js('Ditanda tiada gaji lain atau dah semak, '.substr($pcbPeriod, 0, 4).':')">Marked no other pay or checked, {{ substr($pcbPeriod, 0, 4) }}:</span>
+                @foreach ($pcbCleared as $c)
+                    <form method="post" action="{{ route('payroll.pcb-clear.undo') }}" style="margin:0;display:inline-flex;align-items:center;gap:4px;">
+                        @csrf
+                        <input type="hidden" name="employee_id" value="{{ $c->employee_id }}"><input type="hidden" name="year" value="{{ $c->year }}">
+                        <span style="color:var(--ink);">{{ $c->employee?->name }}</span>
+                        <button type="submit" style="background:none;border:0;padding:0;cursor:pointer;color:var(--red);font-size:12px;text-decoration:underline;" x-text="$store.ui.lang==='en' ? 'Undo' : 'Batal'">Undo</button>
+                    </form>
+                @endforeach
+            </div>
+        @endif
+    </section>
+@endif
 <div x-data="{
         q: '',
         year: {{ $takeOnYear }},
@@ -89,6 +149,8 @@
         toggle(k, v) { this.f[k] = this.f[k] === v ? '' : v; },
         get shown() { return this.rows.filter(r => this.hit(r)).length; },
         data: @js($takeOnData),
+        tp3: @js($openingTp3 ?? []),
+        other() { return (this.tp3[this.pick] || {})[this.year] || null; },
         editing: false,
         vals: {},
         hit(r) { return (this.q.trim() === '' || r.h.includes(this.q.trim().toLowerCase())) && ['s', 't', 'd'].every(k => !this.f[k] || r[k] === this.f[k]); },
@@ -141,7 +203,7 @@
             @foreach ($openingEmployees as $e)
                 <div x-show="hit(rows[{{ $loop->index }}])"><button type="button" @click="pick = {{ $e->id }}" :style="{ background: pick === {{ $e->id }} ? 'var(--canvas)' : 'none' }" style="display:flex;width:100%;text-align:left;align-items:center;gap:10px;padding:10px 14px;border:0;border-bottom:1px solid var(--hairline-soft);background:none;cursor:pointer;">
                     <div style="width:28px;height:28px;border-radius:50%;background:{{ $e->avatar_color ?? '#3a6ea5' }};color:#fff;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:600;flex-shrink:0;">{{ $e->initials }}</div>
-                    <div style="min-width:0;"><div style="font-size:12.5px;color:var(--ink);font-weight:500;">{{ $e->name }}@if ($e->archived_at) <span style="font-size:10.5px;color:var(--muted);font-weight:500;margin-left:4px;" x-text="$store.ui.lang==='en' ? 'Left' : 'Berhenti'">Left</span>@endif</div><div style="font-size:11px;color:var(--muted);">{{ $e->position }}{{ $e->staff_id ? ' · '.$e->staff_id : '' }}</div></div>
+                    <div style="min-width:0;"><div style="font-size:12.5px;color:var(--ink);font-weight:500;">{{ $e->name }}@if (in_array($e->id, $pcbIds, true)) <span style="display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:600;color:var(--amber-ink);margin-left:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg><span x-text="$store.ui.lang==='en' ? 'PCB low' : 'PCB rendah'">PCB low</span></span>@endif @if ($e->archived_at) <span style="font-size:10.5px;color:var(--muted);font-weight:500;margin-left:4px;" x-text="$store.ui.lang==='en' ? 'Left' : 'Berhenti'">Left</span>@endif</div><div style="font-size:11px;color:var(--muted);">{{ $e->position }}{{ $e->staff_id ? ' · '.$e->staff_id : '' }}</div></div>
                 </button></div>
             @endforeach
             <div x-show="shown === 0" x-cloak style="padding:20px 14px;font-size:12px;color:var(--muted);text-align:center;" x-text="$store.ui.lang==='en' ? 'No staff match.' : 'Tiada staf sepadan.'"></div>
@@ -283,6 +345,7 @@
                 @csrf
                 <input type="hidden" name="employee_id" :value="pick" />
                 <input type="hidden" name="year" :value="year" />
+                <input type="hidden" name="kind" value="takeon" />
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <button type="button" @click="year--" :disabled="editing || year <= years[0]" class="uj-btn-ghost" style="height:30px;width:32px;padding:0;font-size:14px;" aria-label="Previous year">‹</button>
                     <button type="button" @click="year++" :disabled="editing || year >= years[years.length - 1]" class="uj-btn-ghost" style="height:30px;width:32px;padding:0;font-size:14px;" aria-label="Next year">›</button>
@@ -295,6 +358,14 @@
                         <button type="button" x-show="editing" x-cloak @click="editing = false" class="uj-btn-ghost" style="height:30px;padding:0 12px;font-size:12px;" x-text="$store.ui.lang==='en' ? 'Cancel' : 'Batal'">Cancel</button>
                         <button type="submit" x-show="editing" x-cloak class="uj-btn-primary" style="height:30px;padding:0 16px;font-size:12px;" x-text="$store.ui.lang==='en' ? 'Save' : 'Simpan'">Save</button>
                     </div>
+                </div>
+                {{-- The previous employer's TP3 for the same person and year, so HR does not key the same figures twice. --}}
+                <div x-show="other()" x-cloak data-opening-other="tp3" style="margin-top:14px;font-size:12.5px;line-height:1.5;padding:10px 12px;border:1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));background:color-mix(in srgb, var(--amber) 8%, #fff);border-radius:8px;color:var(--amber-ink);">
+                    <template x-if="other()"><span>
+                        <strong x-text="($store.ui.lang==='en' ? 'Previous employer\'s TP3 ' : 'TP3 majikan terdahulu ') + year + ':'"></strong>
+                        <span x-text="($store.ui.lang==='en' ? 'Gross' : 'Kasar') + ' RM ' + other().gross + ' · ' + ($store.ui.lang==='en' ? 'EPF' : 'KWSP') + ' RM ' + other().epf + ' · PCB RM ' + other().pcb + ' · ' + ($store.ui.lang==='en' ? 'Employer: ' : 'Majikan: ') + (other().employer || '—') + '.'"></span>
+                        <span x-text="$store.ui.lang==='en' ? 'Do not enter the same figures twice: Take On is only what this company paid.' : 'Jangan masukkan angka yang sama dua kali: Angka Pembukaan Gaji hanya untuk gaji daripada syarikat ini.'"></span>
+                    </span></template>
                 </div>
                 <div style="margin:14px 0;">
                     @include('partials.hint', [
@@ -445,7 +516,7 @@
      */
     (() => {
         const register = () => Alpine.data('takeOnImport', (cfg) => ({
-            fields: cfg.fields, allNames: false, rows: null, staff: [], byId: {}, tp3: [], err: '', busy: false, view: 'all',
+            fields: cfg.fields, allNames: false, rows: null, staff: [], byId: {}, err: '', busy: false, view: 'all',
             pk: { row: null, el: null, q: '', idx: 0, style: '' },
             views: [
                 { key: 'needs', en: 'Needs you', ms: 'Perlu tindakan' },
@@ -466,7 +537,6 @@
                     if (Math.abs(parts - v.gross) > 0.005) e.gross = `BASIC + BONUS + ALLOWANCE + MEDICAL + MILEAGE + OTHERS = ${this.fmt(parts)}, but GROSS is ${this.fmt(v.gross)} (${this.fmt(Math.abs(parts - v.gross))} apart).`;
                     if (v.unpaid > v.basic) e.unpaid = 'UNPAID LEAVE is more than BASIC.';
                 }
-                if (this.tp3.includes(Number(r.employee_id))) e.employee_id = `Already has a previous employer's Form TP3 for ${this.year}. Enter their figures by hand.`;
                 return { ...e, ...r.server };
             },
             status(r) {
@@ -541,7 +611,7 @@
                 const body = new FormData(); body.append('file', f); body.append('year', this.year);
                 const { ok, j } = await this.send(cfg.previewUrl, body);
                 if (!ok) return;
-                this.staff = j.staff; this.tp3 = j.tp3; this.byId = Object.fromEntries(j.staff.map(s => [s.id, s]));
+                this.staff = j.staff; this.byId = Object.fromEntries(j.staff.map(s => [s.id, s]));
                 this.rows = j.rows.map(r => ({ ...r, employee_id: r.employee_id ? String(r.employee_id) : '', skipped: false, server: {} }));
                 this.view = this.tally().needs ? 'needs' : 'all';
             },

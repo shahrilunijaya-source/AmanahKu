@@ -40,13 +40,24 @@
             'ms' => 'Dihantar kepada pengurus anda untuk sahkan, kemudian pengurusan untuk lulus.']);
 @endphp
 
+@php
+    $medicalLast = \App\Models\Claim::medicalLastDate(app(\App\Tenancy\CurrentTenant::class)->get());
+    $medicalLastMsg = $medicalLast ? [
+        'en' => 'Medical receipts after '.\Illuminate\Support\Carbon::parse($medicalLast)->format('d/m/Y').' go to the medical panel.',
+        'ms' => 'Resit perubatan selepas '.\Illuminate\Support\Carbon::parse($medicalLast)->format('d/m/Y').' ke panel perubatan.',
+    ] : ['en' => '', 'ms' => ''];
+@endphp
+
 @include('partials.on-behalf-picker', ['screen' => 'claims'])
 
 <form id="apply-claims" method="post" action="{{ route('claims.store') }}" enctype="multipart/form-data" x-data="{
         meta: @js($applyMeta),
         cap: @js((float) $medicalCap),
         capLeft: @js((float) $medicalRemaining),
-        rates: @js(\App\Models\Claim::MILEAGE_RATES),
+        rates: @js(\App\Models\Claim::currentMileageRates(app(\App\Tenancy\CurrentTenant::class)->get())),
+        {{-- Medical receipts after this date (Y-m-d) go to the medical panel; null = no end. --}}
+        medLast: @js($medicalLast),
+        date: @js(old('date', $again?->date?->toDateString() ?? now()->toDateString())),
         vehicle: @js(old('vehicle', $again?->vehicle ?? 'car')),
         sel: @js(old('type', $again?->type)),
         {{-- A missing receipt (or a claim filed again) opens on step 3, where the receipt goes. --}}
@@ -85,6 +96,7 @@
             if (!m) return 'type';
             if (!(this.amt > 0)) return 'amount';
             if (this.overCap() > 0) return 'over';
+            if (this.sel === 'medical' && this.medLast && this.date > this.medLast) return 'medlast';
             if (!this.title.trim()) return 'title';
             if (!this.fileName) return 'doc';
             return '';
@@ -158,6 +170,10 @@
                             <span style="flex:1;min-width:0;">
                                 <span class="uj-lv-type-n">{{ $l[0] }}</span>
                                 <span class="uj-lv-type-d" x-text="$store.ui.lang==='en' ? @js($l[2]) : @js($l[3])">{{ $l[2] }}</span>
+                                @if ($slug === 'medical' && $medicalLast)
+                                    @php $lastDay = \Illuminate\Support\Carbon::parse($medicalLast); @endphp
+                                    <span class="uj-lv-type-d" style="display:block;margin-top:3px;color:var(--ink);" x-text="$store.ui.lang==='en' ? @js('Receipts up to '.$lastDay->format('d/m/Y').' only. From '.$lastDay->copy()->addDay()->format('d/m/Y').', use the medical panel.') : @js('Resit sehingga '.$lastDay->format('d/m/Y').' sahaja. Mulai '.$lastDay->copy()->addDay()->format('d/m/Y').', guna panel perubatan.')">Receipts up to {{ $lastDay->format('d/m/Y') }} only. From {{ $lastDay->copy()->addDay()->format('d/m/Y') }}, use the medical panel.</span>
+                                @endif
                             </span>
                             @if ($slug === 'medical')
                                 <span class="uj-lv-type-bal" @if ($medicalRemaining <= $medicalCap * 0.2) data-low @endif>
@@ -301,7 +317,7 @@
                 <div class="uj-lv-row2" style="margin-top:14px;">
                     <div>
                         <label class="uj-lv-field" for="cl-date" x-text="$store.ui.lang==='en' ? 'Date' : 'Tarikh'">Date</label>
-                        <input class="uj-lv-in" id="cl-date" name="date" type="date" required value="{{ old('date', $again?->date?->toDateString() ?? now()->toDateString()) }}">
+                        <input class="uj-lv-in" id="cl-date" name="date" type="date" required x-model="date" :max="sel === 'medical' && medLast ? medLast : null" value="{{ old('date', $again?->date?->toDateString() ?? now()->toDateString()) }}">
                     </div>
                     <div>
                         <label class="uj-lv-field" for="cl-reason">
@@ -361,6 +377,7 @@
                     type: $store.ui.lang==='en' ? 'Nothing is sent until you press Submit.' : 'Tiada apa dihantar sehingga anda tekan Hantar.',
                     amount: $store.ui.lang==='en' ? 'Enter how much you are claiming.' : 'Masukkan jumlah tuntutan anda.',
                     over: $store.ui.lang==='en' ? 'Over your medical cap.' : 'Melebihi had perubatan.',
+                    medlast: $store.ui.lang==='en' ? @js($medicalLastMsg['en']) : @js($medicalLastMsg['ms']),
                     title: $store.ui.lang==='en' ? 'Add what it was for in step 3.' : 'Nyatakan untuk apa di langkah 3.',
                     doc: $store.ui.lang==='en' ? 'Attach the receipt to send this.' : 'Lampirkan resit untuk hantar.',
                     '': $store.ui.lang==='en' ? @js($sendsTo['en']) : @js($sendsTo['ms']),

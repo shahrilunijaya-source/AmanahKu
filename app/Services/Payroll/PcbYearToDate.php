@@ -11,12 +11,13 @@ use App\Models\PayrollTp1Claim;
 use App\Models\Payslip;
 use App\Models\PayslipLine;
 use App\Support\Tp1Reliefs;
+use Illuminate\Database\Eloquent\Collection;
 
 /**
  * Year-to-date figures PcbCalculator needs (∑Y, ∑K, Z, X) for one employee at one pay
  * period: everything paid in FINALIZED runs earlier in the same calendar year, plus
- * whatever a previous employer/system already paid before this app took over
- * (PayrollOpeningFigure — see the migration + model docblocks).
+ * whatever a previous employer (TP3) and this company's old payroll (take-on) already
+ * paid before this app took over (PayrollOpeningFigure, both rows added together).
  *
  * Draft/approved run payslips never count — they can still be edited, deleted, or
  * recomputed, so counting them would make one month's PCB depend on another month's
@@ -42,12 +43,7 @@ final class PcbYearToDate
                     ->where('period', '<', $period)))
             ->sum('amount');
 
-        $opening = PayrollOpeningFigure::where('tenant_id', $employee->tenant_id)
-            ->where('employee_id', $employee->id)
-            ->where('year', (int) $year)
-            ->first();
-
-        return round($used + (float) (($opening !== null ? $opening->exempt_allowances : null) ?? 0), 2);
+        return round($used + (float) $this->openings($employee, (int) $year)->sum('exempt_allowances'), 2);
     }
 
     /** @return array{grossY: float, epfK: float, zakatZ: float, mtdPaidX: float, optionalDeductions: float, currentOptionalDeductions: float, currentZakat: float} */
@@ -55,10 +51,11 @@ final class PcbYearToDate
     {
         [$year] = explode('-', $period);
 
-        $opening = PayrollOpeningFigure::where('tenant_id', $employee->tenant_id)
-            ->where('employee_id', $employee->id)
-            ->where('year', (int) $year)
-            ->first();
+        // A previous employer's TP3 and this company's own take-on both happened this year,
+        // so LHDN's ∑Y, ∑K, Z, X and ∑LP take the sum of the two rows.
+        $openings = $this->openings($employee, (int) $year);
+        $opening = fn (string $column) => (float) $openings->sum($column);
+        $line = fn (string $box) => (float) $openings->sum(fn (PayrollOpeningFigure $o) => $o->line($box));
 
         // gross already includes bonus/additional remuneration (PayrollCalculator sums
         // it all into one figure) — the spec's ∑Y wants exactly that combined total.
@@ -71,35 +68,40 @@ final class PcbYearToDate
 
         $tp1 = $this->tp1Totals($employee, $period);
 
-        // Larastan false-positives "nullsafe.neverNull" on `$opening?->x ?? 0` here even
-        // though ->first() is genuinely nullable — an employee with no take-on row is the
-        // common case, not an edge case, so this is NOT dead code. Written as an explicit
-        // null check instead of ?-> to sidestep the false positive rather than silence it.
         return [
             // Spec F8: pay exempted by a Payroll Item's yearly cap never entered the
             // taxable base in its own month, so it must not enter ∑Y either.
             // Take-on lines B1(c) to B1(f) are taxable pay too. ponytail: B2 to B6 (arrears,
             // benefits in kind, accommodation, refunds, compensation) stay out of ∑Y, the way
             // our own pay runs never produce them; add them if a client needs PCB on them.
-            'grossY' => (float) (($opening !== null ? $opening->gross : null) ?? 0) + (float) (($opening !== null ? $opening->additional_gross : null) ?? 0)
-                + ($opening !== null ? $opening->line('b1c') + $opening->line('b1d') + $opening->line('b1e') + $opening->line('b1f') : 0.0) + (float) $paidThisYear->sum('gross') - (float) $paidThisYear->sum('pcb_exempt_amount'),
-            'epfK' => (float) (($opening !== null ? $opening->epf : null) ?? 0) + (float) (($opening !== null ? $opening->additional_epf : null) ?? 0) + (float) $paidThisYear->sum('epf_employee'),
+            'grossY' => $opening('gross') + $opening('additional_gross')
+                + ($line('b1c') + $line('b1d') + $line('b1e') + $line('b1f')) + (float) $paidThisYear->sum('gross') - (float) $paidThisYear->sum('pcb_exempt_amount'),
+            'epfK' => $opening('epf') + $opening('additional_epf') + (float) $paidThisYear->sum('epf_employee'),
             // TP1 zakat never reaches the payslip (LHDN spec p.35), so earlier months'
             // TP1 zakat has to be added to Z alongside what was deducted from pay.
             // Take-on box D5(b) is TP1 zakat paid outside salary, which Z counts the same way.
-            'zakatZ' => (float) (($opening !== null ? $opening->zakat_paid : null) ?? 0) + ($opening !== null ? $opening->line('d5b') : 0.0) + (float) $paidThisYear->sum('zakat') + $tp1['ytdZakat'],
-            'mtdPaidX' => (float) (($opening !== null ? $opening->pcb_paid : null) ?? 0) + (float) $paidThisYear->sum(fn ($p) => $p->pcb + $p->pcb_additional),
-            // ∑LP opening balance — TP1 optional deductions (parents' medical, study fees,
-            // etc.) the employee already claimed through a previous employer this year.
-            // Nothing on Payslip accumulates a current-year TP1 figure yet, so this is the
-            // opening balance only; wire in this app's own TP1 claims here once they exist.
+            'zakatZ' => $opening('zakat_paid') + $line('d5b') + (float) $paidThisYear->sum('zakat') + $tp1['ytdZakat'],
+            'mtdPaidX' => $opening('pcb_paid') + (float) $paidThisYear->sum(fn ($p) => $p->pcb + $p->pcb_additional),
             // ∑LP — TP1 optional deductions already claimed this year: the opening
             // balance from a previous employer plus this app's own earlier-month claims,
             // each trimmed to its relief's yearly cap (Tp1Reliefs).
-            'optionalDeductions' => round((float) (($opening !== null ? $opening->optional_deductions : null) ?? 0) + $tp1['ytdOptional'], 2),
+            'optionalDeductions' => round($opening('optional_deductions') + $tp1['ytdOptional'], 2),
             'currentOptionalDeductions' => $tp1['currentOptional'],
             'currentZakat' => $tp1['currentZakat'],
         ];
+    }
+
+    /**
+     * This employee's opening rows for the year: none, a TP3, a take-on, or both.
+     *
+     * @return Collection<int, PayrollOpeningFigure>
+     */
+    private function openings(Employee $employee, int $year): Collection
+    {
+        return PayrollOpeningFigure::where('tenant_id', $employee->tenant_id)
+            ->where('employee_id', $employee->id)
+            ->where('year', $year)
+            ->get();
     }
 
     /**

@@ -50,8 +50,7 @@ final class EaFormData
             ->whereHas('payrollRun', fn ($q) => $q->where('status', 'finalized')->where('period', 'like', $year.'-%'))
             ->distinct()->pluck('employee_id')
             ->merge(PayrollOpeningFigure::where('tenant_id', $tenantId)->where('year', $year)
-                ->where(fn ($q) => $q->whereNull('previous_employer')->orWhere('previous_employer', ''))
-                ->pluck('employee_id'));
+                ->where('kind', PayrollOpeningFigure::TAKEON)->pluck('employee_id'));
 
         return Employee::where('tenant_id', $tenantId)->whereIn('id', $ids->unique())
             ->get()->sortBy('name')->values();
@@ -73,13 +72,14 @@ final class EaFormData
             ->with('lines.payrollItem')
             ->get();
 
-        $opening = PayrollOpeningFigure::where('tenant_id', $tenant->id)
+        $openings = PayrollOpeningFigure::where('tenant_id', $tenant->id)
             ->where('employee_id', $employee->id)
             ->where('year', $year)
-            ->first();
+            ->get();
 
-        $takeOn = $opening !== null && $opening->isTakeOn() ? $opening : null;
-        $previous = $takeOn === null ? $opening : null;
+        // A person can have both: this company's own take-on and a previous employer's TP3.
+        $takeOn = $openings->first(fn (PayrollOpeningFigure $o) => $o->isTakeOn());
+        $previous = $openings->first(fn (PayrollOpeningFigure $o) => ! $o->isTakeOn());
 
         return [
             'year' => $year,

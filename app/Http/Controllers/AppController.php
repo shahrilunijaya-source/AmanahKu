@@ -186,6 +186,10 @@ class AppController extends Controller
         if (in_array($screen, ['payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form'], true)) {
             $this->authorizeTenantRole($request, ['management', 'hr']);
         }
+        // The Claims menu under Pay & Benefits is management and HR only.
+        if (in_array($screen, ['claims-approvals', 'claims-all', 'claims-settings'], true)) {
+            $this->authorizeTenantRole($request, ['management', 'hr']);
+        }
         // Feature gate: a screen whose gating module is disabled for this tenant reads
         // as absent (404), so a switched-off module looks like it was never installed.
         // Core screens have no gating module and always pass.
@@ -241,7 +245,7 @@ class AppController extends Controller
         // project-quick-create into the Projects register; both slugs still resolve
         // (deep links, bookmarks) and land on the screen that replaced them.
         $viewScreen = $viewOverride ?? match ($screen) {
-            'claim-approvals' => 'claims',
+            'claim-approvals', 'claims-approvals', 'claims-all' => 'claims',
             'project-quick-create' => 'projects',
             default => $screen,
         };
@@ -645,7 +649,8 @@ class AppController extends Controller
             'reviews' => $this->reviewsData($employee, $request->attributes->get('tenantRole', 'employee')),
             // Both slugs render the unified claims screen (claim-approvals just defaults to
             // the Approvals tab — see screens/claims.blade.php and the view resolve below).
-            'claims', 'claim-approvals' => $this->claimsData($request, $employee),
+            'claims', 'claim-approvals', 'claims-approvals', 'claims-all' => $this->claimsData($request, $employee),
+            'claims-settings' => app(ClaimController::class)->settingsData(),
             'assets' => $this->assetsData($request),
             'training' => $this->trainingData($request),
             'orgchart' => app(OrgController::class)->screenData($request, $employee),
