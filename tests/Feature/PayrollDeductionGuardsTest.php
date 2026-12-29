@@ -61,7 +61,8 @@ class PayrollDeductionGuardsTest extends TestCase
         $p = Payslip::firstOrFail();
         $this->assertTrue($p->deduction_cap_exceeded);
 
-        $this->post(route('payroll.runs.finalize', $run))->assertStatus(422);
+        $this->post(route('payroll.runs.finalize', $run))->assertSessionHasErrors('finalize');
+        $this->assertSame('draft', $run->fresh()->status);
 
         $this->post(route('payroll.payslips.consent', $p))->assertSessionHasNoErrors();
         $this->assertTrue($p->fresh()->deduction_consent_confirmed);
@@ -79,7 +80,8 @@ class PayrollDeductionGuardsTest extends TestCase
         $this->assertLessThan(0, $p->net_pay);
         $shortfall = abs($p->net_pay);
 
-        $this->post(route('payroll.runs.finalize', $run))->assertStatus(422);
+        $this->post(route('payroll.runs.finalize', $run))->assertSessionHasErrors('finalize');
+        $this->assertSame('draft', $run->fresh()->status);
 
         $this->post(route('payroll.payslips.carry-forward', $p))->assertSessionHasNoErrors();
         $p->refresh();

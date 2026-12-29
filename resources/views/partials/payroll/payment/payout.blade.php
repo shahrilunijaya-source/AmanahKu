@@ -102,6 +102,17 @@
                             : $tip('Locks the payslips, marks reimbursed claims paid, and opens the bank and statutory files.', 'Kunci payslip, tanda tuntutan sebagai dibayar, dan buka fail bank serta statutori.') }}" x-text="$store.ui.lang==='en' ? 'Finalize & issue' : 'Finalize & keluarkan'">Finalize & issue</button>
                     </form>
                     @error('payment_date')<div style="flex-basis:100%;font-size:12px;color:var(--error-ink);">{{ $message }}</div>@enderror
+                    {{-- Finalize refused over named payslips (s.24 consent, negative net): link each one to where it is fixed. --}}
+                    @if ($errors->has('finalize') && ($finalizeSlips = session('finalizeSlips')[$r->id] ?? []) !== [])
+                        <div role="alert" style="flex-basis:100%;padding:10px 12px;background:var(--red-tint);border:1px solid var(--red);border-radius:8px;font-size:12.5px;color:var(--ink);">
+                            <div style="color:var(--error-ink);">{{ $errors->first('finalize') }}</div>
+                            <ul style="margin:6px 0 0;padding-left:18px;">
+                                @foreach ($finalizeSlips as $slip)
+                                    <li><a href="{{ $slip['url'] }}" style="color:var(--ink);font-weight:600;">{{ $slip['name'] }}</a> · <a href="{{ $slip['url'] }}" style="color:var(--error-ink);text-decoration:underline;" x-text="$store.ui.lang==='en' ? 'Open payslip' : 'Buka slip gaji'">Open payslip</a></li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @endif
                 </div>
                 {{-- Confirmed days without clock in that would no longer be absent: finalize refuses until these payslips are recalculated. --}}
                 @php $absentStale = session('absentStale')[$r->id] ?? ($payoutAbsentStale[$r->id] ?? []); @endphp
