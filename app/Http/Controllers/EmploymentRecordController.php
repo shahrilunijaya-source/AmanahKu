@@ -26,7 +26,7 @@ class EmploymentRecordController extends Controller
         abort_unless($employee->tenant_id === $tenantId, 403);
 
         $data = $request->validate($this->rules($tenantId, $employee) + ['effective_on' => ['required', 'date']]);
-        $fields = self::fields($data, $this->hasTenantRole($request, ['director', 'hr']));
+        $fields = self::fields($data, $this->canSeePay($request));
 
         try {
             $service->update($employee, $data['effective_on'], $fields, $data['employment_remark'] ?? null, $request->attributes->get('employee'));

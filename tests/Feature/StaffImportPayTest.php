@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -133,5 +134,38 @@ class StaffImportPayTest extends TestCase
                 && $report[0]['notes'] === ['Pay details not saved: only HR or management can set pay.']);
 
         $this->assertNull($this->structureFor('Adri'));
+    }
+
+    public function test_the_salary_column_is_ignored_without_a_pay_role(): void
+    {
+        $manager = $this->loginAs('manager');
+        UserPermission::forceCreate(['tenant_id' => $this->tenant->id, 'user_id' => $manager->id, 'permission' => 'staff.import', 'granted' => true]);
+        $csv = "name,staff_id,salary\nAdri,UR1,9000\n";
+        $this->post('/app/employees/import', ['file' => UploadedFile::fake()->createWithContent('staff.csv', $csv)])->assertRedirect();
+        $adri = Employee::withoutGlobalScopes()->where('name', 'Adri')->firstOrFail();
+        $this->assertNull($adri->salary);
+
+        // An update row from the same person leaves the stored salary alone.
+        $adri->forceFill(['salary' => 3000])->save();
+        $csv = "name,staff_id,salary\nAdri,UR1,9500\n";
+        $this->post('/app/employees/import', ['file' => UploadedFile::fake()->createWithContent('staff.csv', $csv)])->assertRedirect();
+        $this->assertSame(3000.0, (float) $adri->fresh()->salary);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function payRoles(): array
+    {
+        return ['hr' => ['hr'], 'management' => ['management'], 'director' => ['director']];
+    }
+
+    #[DataProvider('payRoles')]
+    public function test_a_pay_role_sets_salary_through_the_import(string $role): void
+    {
+        if ($role !== 'hr') {
+            $this->loginAs($role);
+        }
+        $csv = "name,staff_id,salary\nAdri,UR1,9000\n";
+        $this->post('/app/employees/import', ['file' => UploadedFile::fake()->createWithContent('staff.csv', $csv)])->assertRedirect();
+        $this->assertSame(9000.0, (float) Employee::withoutGlobalScopes()->where('name', 'Adri')->firstOrFail()->salary);
     }
 }

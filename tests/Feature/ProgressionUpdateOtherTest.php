@@ -84,7 +84,7 @@ class ProgressionUpdateOtherTest extends TestCase
         $this->assertSame('Pelantikan ketua', $row->snapshot['update_type_other']);
     }
 
-    public function test_the_salary_rule_still_applies_to_others(): void
+    public function test_management_as_a_pay_role_may_set_salary_here(): void
     {
         $this->login('management');
         $e = $this->emp('Adibah');
@@ -92,7 +92,7 @@ class ProgressionUpdateOtherTest extends TestCase
         $this->post("/app/progression/{$e->id}/update", ['effective_on' => '2026-03-01', 'update_type' => 'other', 'update_type_other' => 'Nota', 'salary' => 9000])
             ->assertSessionHasNoErrors();
 
-        $this->assertSame(3000.0, (float) $e->fresh()->salary);
+        $this->assertSame(9000.0, (float) $e->fresh()->salary);
         $this->assertSame(1, $e->progressions()->count());
     }
 

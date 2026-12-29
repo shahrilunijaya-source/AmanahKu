@@ -43,6 +43,21 @@ class Permissions
     public const OVERSIGHT_ROLES = ['manager', 'management', 'hr'];
 
     /**
+     * Roles that may see the pay of everyone (basic salary, allowances, payslips, PCB,
+     * statutory amounts, salary history, increments) and set salary in the profile and
+     * progression screens (Adri, 29 Dec). Raw roles, matched WITHOUT the director →
+     * management collapse, so a change to who sees pay is this one line. Everybody else
+     * sees only their own figures.
+     */
+    public const PAY_ROLES = ['director', 'management', 'hr'];
+
+    /** True when $role may see and set the pay of everyone (see PAY_ROLES). */
+    public static function canSeePay(?string $role): bool
+    {
+        return $role !== null && in_array($role, self::PAY_ROLES, true);
+    }
+
+    /**
      * Collapse a stored role to the role whose permission set / gates it inherits. Director
      * is management for every access decision; every other role maps to itself. This is the
      * single hinge that lets `director` exist without touching the ~30 `['management', …]`

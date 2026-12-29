@@ -303,7 +303,7 @@ class ProgressionRecordEditTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'employee_progression.reports_to', 'new_value' => json_encode($manager->name)]);
     }
 
-    public function test_management_may_correct_a_record_but_not_its_salary(): void
+    public function test_management_may_correct_a_record_and_its_salary(): void
     {
         $this->login('management');
         $row = $this->confirmedRow();
@@ -315,10 +315,10 @@ class ProgressionRecordEditTest extends TestCase
 
         $snapshot = $row->refresh()->snapshot;
         $this->assertSame('Corporate', $snapshot['division']);
-        $this->assertNull($snapshot['basic_salary'], 'only director and hr may touch salary');
+        $this->assertEquals(9999, $snapshot['basic_salary'], 'management is a pay role');
     }
 
-    public function test_the_salary_field_is_hidden_from_the_edit_form_for_management(): void
+    public function test_the_salary_field_is_shown_in_the_edit_form_for_management(): void
     {
         $row = $this->confirmedRow();
         $this->login('management');
@@ -327,7 +327,7 @@ class ProgressionRecordEditTest extends TestCase
             ->assertOk()
             ->assertSee(route('progression.record.update', $row), false)
             ->assertSee('name="division"', false)
-            ->assertDontSee('name="salary"', false);
+            ->assertSee('name="salary"', false);
     }
 
     public function test_the_edit_form_shows_every_snapshot_field_to_hr(): void
