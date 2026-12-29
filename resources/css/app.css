@@ -5022,6 +5022,7 @@ a.uj-tr-ent[href]:focus-visible { outline: 2px solid var(--red); outline-offset:
 .uj-lv-type-bal b { display: block; font: 600 var(--t-lg) var(--font-mono); color: var(--ink); line-height: 1.2; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .uj-lv-type-bal span { font-size: var(--t-micro); color: var(--body); letter-spacing: .03em; }
 .uj-lv-type-bal[data-low] b { color: #7a5210; }
+.uj-lv-type-carry { display: block; margin: 2px 0 0 auto; line-height: 1.35; }
 .uj-lv-type-bal[data-none] b { font-size: var(--t-sm); font-weight: 500; color: var(--body); letter-spacing: 0; }
 .uj-lv-tick { flex: 0 0 16px; color: var(--red); opacity: 0; transform: scale(.6); transition: opacity .22s cubic-bezier(.23, 1, .32, 1), transform .22s cubic-bezier(.23, 1, .32, 1); }
 .uj-lv-type[aria-pressed="true"] .uj-lv-tick { opacity: 1; transform: none; }
@@ -5109,17 +5110,28 @@ textarea.uj-lv-in { height: auto; min-height: 66px; padding: 11px 13px; line-hei
 .uj-lv-commit .uj-btn-primary:disabled { background: var(--hairline-soft); color: var(--body); cursor: not-allowed; transform: none; }
 
 /* ── My leave ── */
-.uj-lv-led { display: flex; align-items: center; gap: 14px; padding: 13px 20px; border-top: 1px solid var(--hairline-soft); }
+.uj-lv-led { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 16px 20px; border-top: 1px solid var(--hairline-soft); }
 .uj-lv-led:first-child { border-top: 0; }
 .uj-lv-led-ico { flex: 0 0 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; }
 .uj-lv-led-ico svg { width: 17px; height: 17px; }
-.uj-lv-led-n { flex: 0 0 150px; font-size: var(--t-base); color: var(--ink); }
-.uj-lv-led-bar { flex: 1; min-width: 60px; height: 6px; border-radius: 999px; background: var(--shelf); display: flex; overflow: hidden; }
+.uj-lv-led-n { flex: 1; min-width: 0; font-size: var(--t-base); font-weight: 600; color: var(--ink); }
+/* Mock-up layout: name and days left on one line, one full-width bar, the legend under it. */
+.uj-lv-led-bar { order: 1; flex: 0 0 100%; height: 11px; border-radius: 999px; background: var(--shelf); display: flex; gap: 2px; overflow: hidden; }
+.uj-lv-led-bar i { border-radius: 999px; }
 .uj-lv-led-bar i[data-k="used"] { background: #c6c2b6; }
 .uj-lv-led-bar i[data-k="pend"] { background: var(--amber); }
-.uj-lv-led-v { flex: 0 0 104px; text-align: right; font-size: var(--t-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
-.uj-lv-led-v b { font: 600 var(--t-lg) var(--font-mono); color: var(--ink); letter-spacing: -.02em; }
-.uj-lv-led-v em { display: block; font-style: normal; font-size: var(--t-micro); color: #7a5210; }
+.uj-lv-led-v { text-align: right; font-size: var(--t-sm); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.uj-lv-led-v b { font: 700 28px/1 var(--font-mono); color: var(--ink); letter-spacing: -.02em; }
+.uj-lv-led-v[data-over] b { color: var(--danger, #c0392b); }
+/* Carried days: their own colour and a hatch, so the split never rests on colour alone. */
+.uj-lv-led i[data-k="own"] { background: var(--acc, #2f8f5b); }
+.uj-lv-led i[data-k="carry"] { background: repeating-linear-gradient(135deg, var(--info) 0 3px, color-mix(in srgb, var(--info) 45%, #fff) 3px 5px); }
+.uj-lv-led-key { order: 2; flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--t-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.uj-lv-led-key > span { display: inline-flex; align-items: center; gap: 6px; }
+.uj-lv-led-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.uj-lv-led-key i[data-k="used"] { background: #c6c2b6; }
+.uj-lv-led-key i[data-k="pend"] { background: var(--amber); }
+.uj-lv-led-key [data-k="over"] { color: var(--danger, #c0392b); font-weight: 600; }
 
 .uj-lv-rw { border-top: 1px solid var(--hairline-soft); }
 .uj-lv-rw:first-child { border-top: 0; }
@@ -5327,8 +5339,7 @@ form.uj-or-fields { padding: 20px; }
 
 @media (max-width: 760px) {
     .uj-lv-row2 { flex-direction: column; }
-    .uj-lv-led-bar { display: none; }
-    .uj-lv-led-n { flex-basis: 104px; }
+    .uj-lv-type-carry { max-width: 14ch; }
     .uj-lv-rw-in { padding-left: 20px; }
     .uj-lv-acts { width: 100%; }
     .uj-lv-acts > form { flex: 1; }
