@@ -38,6 +38,37 @@ class EmploymentRecordController extends Controller
     }
 
     /**
+     * Update Type and its "Others (please specify)" note, shared by the single and batch update.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    protected function updateTypeRules(): array
+    {
+        return [
+            'update_type' => ['required', Rule::in(array_keys(EmploymentRecordService::UPDATE_TYPES))],
+            'update_type_other' => ['nullable', 'required_if:update_type,other', 'string', 'max:'.EmploymentRecordService::UPDATE_TYPE_OTHER_MAX],
+        ];
+    }
+
+    /** @return array<string, string> */
+    protected function updateTypeMessages(): array
+    {
+        $ms = app()->isLocale('ms');
+        $max = EmploymentRecordService::UPDATE_TYPE_OTHER_MAX;
+
+        return [
+            'update_type_other.required_if' => $ms ? 'Nyatakan jenis kemas kini untuk Lain-lain.' : 'Please specify the update type for Others.',
+            'update_type_other.max' => $ms ? "Jenis kemas kini Lain-lain tidak boleh melebihi {$max} aksara." : "The Others update type cannot be longer than {$max} characters.",
+        ];
+    }
+
+    /** The note travels only with the 'other' type. @param array<string, mixed> $data */
+    protected static function updateTypeOther(array $data): ?string
+    {
+        return $data['update_type'] === 'other' ? trim((string) ($data['update_type_other'] ?? '')) : null;
+    }
+
+    /**
      * Shared with ProgressionController: the Worksy employment field set.
      *
      * @return array<string, array<int, mixed>>

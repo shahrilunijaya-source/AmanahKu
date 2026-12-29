@@ -73,25 +73,31 @@ final class EmploymentRecordService
     }
 
     /**
-     * Null when nothing in the snapshot changed: no row, no audit entry.
+     * Null when nothing in the snapshot changed: no row, no audit entry. The exception is the
+     * 'other' type, whose typed note ($updateTypeOther) is the update itself: it always saves.
      *
      * @param  array<string, mixed>  $fields
      */
-    public function update(Employee $e, string $effectiveOn, array $fields, ?string $remark, ?Employee $by, ?string $updateType = null): ?EmployeeProgression
+    public function update(Employee $e, string $effectiveOn, array $fields, ?string $remark, ?Employee $by, ?string $updateType = null, ?string $updateTypeOther = null): ?EmployeeProgression
     {
         $this->assertStatus($e, ['active', 'probation', 'on_leave'], 'Resigned staff must be rehired before their record can change.');
         $this->assertOnOrAfterHire($e, $effectiveOn);
 
-        return DB::transaction(function () use ($e, $effectiveOn, $fields, $remark, $by, $updateType) {
+        return DB::transaction(function () use ($e, $effectiveOn, $fields, $remark, $by, $updateType, $updateTypeOther) {
             $previous = $this->snapshot($e);
             $e->fill($this->only($fields))->save();
             $e->unsetRelations();
-            if ($this->diff($previous, $this->snapshot($e)) === []) {
+            $isOther = $updateType === 'other';
+            if (! $isOther && $this->diff($previous, $this->snapshot($e)) === []) {
                 return null;
             }
-            $row = $this->record($e, 'updated', $effectiveOn, $remark, $by, $previous, $updateType ? ['update_type' => $updateType] : []);
+            $extra = $updateType ? ['update_type' => $updateType] : [];
+            if ($isOther) {
+                $extra['update_type_other'] = (string) $updateTypeOther;
+            }
+            $row = $this->record($e, 'updated', $effectiveOn, $remark, $by, $previous, $extra);
             BackPay::queue($e, (float) $previous['basic_salary'], (float) $e->salary, $effectiveOn);
-            AuditLog::record('Updated employment record', $e->name);
+            AuditLog::record('Updated employment record', $isOther ? $e->name.' · Others: '.$updateTypeOther : $e->name);
 
             return $row;
         });
@@ -282,13 +288,16 @@ final class EmploymentRecordService
         return array_keys(array_filter($after, fn ($v, $k) => ($before[$k] ?? null) != $v, ARRAY_FILTER_USE_BOTH));
     }
 
+    /** Worksy's Update Type list on a progression update. */
+    public const UPDATE_TYPES = ['increment' => ['Increment', 'Kenaikan'], 'promotion' => ['Promotion', 'Kenaikan Pangkat'], 'role_transfer' => ['Role Transfer', 'Pertukaran Peranan'], 'salary_adjustment' => ['Salary Adjustment', 'Pelarasan Gaji'], 'other' => ['Others (please specify)', 'Lain-lain (nyatakan)']];
+
+    /** Longest note for the 'other' update type. */
+    public const UPDATE_TYPE_OTHER_MAX = 150;
+
     /**
      * @param  array<string, mixed>|null  $previous
      * @param  array<string, mixed>  $extra
      */
-    /** Worksy's Update Type list on a progression update. */
-    public const UPDATE_TYPES = ['increment' => ['Increment', 'Kenaikan'], 'promotion' => ['Promotion', 'Kenaikan Pangkat'], 'role_transfer' => ['Role Transfer', 'Pertukaran Peranan'], 'salary_adjustment' => ['Salary Adjustment', 'Pelarasan Gaji']];
-
     private function record(Employee $e, string $type, string $on, ?string $remark, ?Employee $by, ?array $previous, array $extra = []): EmployeeProgression
     {
         $e->unsetRelations();
@@ -300,7 +309,7 @@ final class EmploymentRecordService
             'type' => $type,
             'effective_on' => $on,
             'snapshot' => $snapshot,
-            'changed_fields' => $previous === null ? [] : array_values(array_diff($this->diff($previous, $snapshot), ['update_type'])),
+            'changed_fields' => $previous === null ? [] : array_values(array_diff($this->diff($previous, $snapshot), ['update_type', 'update_type_other'])),
             'remark' => $remark ?: null,
             'recorded_by_employee_id' => $by?->id,
         ]);

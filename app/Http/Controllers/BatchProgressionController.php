@@ -32,14 +32,14 @@ class BatchProgressionController extends EmploymentRecordController
         $tenantId = app(CurrentTenant::class)->id();
 
         $data = $request->validate($this->batchRules($tenantId) + [
-            'fields' => ['required', 'array', 'min:1'],
+            // "Others (please specify)" may save its note alone, with no field ticked.
+            'fields' => ['required_unless:update_type,other', 'array'],
             'fields.*' => [Rule::in(self::BATCH_FIELDS)],
-            'update_type' => ['required', Rule::in(array_keys(EmploymentRecordService::UPDATE_TYPES))],
-        ] + array_intersect_key($this->rules($tenantId), array_flip(self::BATCH_FIELDS)));
+        ] + $this->updateTypeRules() + array_intersect_key($this->rules($tenantId), array_flip(self::BATCH_FIELDS)), $this->updateTypeMessages());
 
         // Only the ticked fields travel; an empty value on a ticked field clears it.
         $fields = [];
-        foreach ($data['fields'] as $key) {
+        foreach ($data['fields'] ?? [] as $key) {
             $fields[$key] = ($data[$key] ?? '') === '' ? null : $data[$key];
         }
 
@@ -47,7 +47,7 @@ class BatchProgressionController extends EmploymentRecordController
             if (($fields['reports_to_id'] ?? null) !== null && (int) $fields['reports_to_id'] === $e->id) {
                 throw new EmploymentTransitionException($e->name.' cannot report to themselves.');
             }
-            $service->update($e, $data['effective_on'], $fields, $data['remark'] ?? null, $request->attributes->get('employee'), $data['update_type']);
+            $service->update($e, $data['effective_on'], $fields, $data['remark'] ?? null, $request->attributes->get('employee'), $data['update_type'], self::updateTypeOther($data));
         }, 'Batch progression update');
     }
 

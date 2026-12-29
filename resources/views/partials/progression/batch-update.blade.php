@@ -8,7 +8,7 @@
     $th = 'padding:6px 8px;';
 @endphp
 <form method="post" action="{{ route('progression.batch.update') }}" style="display:flex;flex-direction:column;gap:18px;"
-      x-data="{ ids: @js(array_map('strval', (array) old('employee_ids', []))), f: { q: '', dept: '', branch: '', pos: '', status: '' }, fields: @js(array_values((array) old('fields', []))),
+      x-data="{ ids: @js(array_map('strval', (array) old('employee_ids', []))), f: { q: '', dept: '', branch: '', pos: '', status: '' }, fields: @js(array_values((array) old('fields', []))), type: @js(old('update_type', 'role_transfer')),
                 show(row) { const d = row.dataset; return (!this.f.q || d.name.toLowerCase().includes(this.f.q.toLowerCase())) && (!this.f.dept || d.dept === this.f.dept) && (!this.f.branch || d.branch === this.f.branch) && (!this.f.pos || d.pos === this.f.pos) && (!this.f.status || d.status === this.f.status); },
                 visible() { return [...$el.querySelectorAll('tr[data-emp]')].filter(r => this.show(r)).map(r => r.dataset.emp); },
                 rows() { return [...$el.querySelectorAll('tr[data-emp]')].filter(r => this.ids.includes(r.dataset.emp)); },
@@ -24,7 +24,7 @@
     <div class="uj-section-head">{!! $L('2 · What changes', '2 · Apa yang berubah') !!}</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 16px;">
         <div><label style="{{ $lbl }}">{!! $L('Effective date', 'Tarikh berkuat kuasa') !!}</label><input type="date" name="effective_on" required value="{{ old('effective_on', now()->toDateString()) }}" style="{{ $fs }}" /></div>
-        <div><label style="{{ $lbl }}">{!! $L('Update Type', 'Jenis Kemas Kini') !!}</label><select name="update_type" required style="{{ $fs }}">@foreach (\App\Services\EmploymentRecordService::UPDATE_TYPES as $k => [$en, $ms])<option value="{{ $k }}" @selected(old('update_type', 'role_transfer') === $k)>{{ $en }}</option>@endforeach</select></div>
+        @include('partials.progression.update-type', ['default' => 'role_transfer'])
         <div><label style="{{ $lbl }}">{!! $L('Remark', 'Catatan') !!}</label><input name="remark" maxlength="2000" value="{{ old('remark') }}" style="{{ $fs }}" /></div>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px 16px;">
@@ -48,7 +48,7 @@
     </div>
 
     <div class="uj-section-head">{!! $L('3 · Preview', '3 · Pratonton') !!}</div>
-    <div x-show="!ids.length || !fields.length" style="font-size:12.5px;color:var(--muted);">{!! $L('Pick staff and tick at least one field to see the preview.', 'Pilih staf dan tanda sekurang-kurangnya satu medan untuk melihat pratonton.') !!}</div>
+    <div x-show="!ids.length || (!fields.length && type !== 'other')" style="font-size:12.5px;color:var(--muted);">{!! $L('Pick staff and tick at least one field to see the preview.', 'Pilih staf dan tanda sekurang-kurangnya satu medan untuk melihat pratonton.') !!}</div>
     <div x-show="ids.length && fields.length" x-cloak style="overflow:auto;">
         <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
             <thead><tr style="color:var(--muted);font-size:11px;text-align:left;">
@@ -61,5 +61,5 @@
             </tr></template></tbody>
         </table>
     </div>
-    <button type="submit" class="uj-btn-primary" :disabled="!ids.length || !fields.length || ids.length > 200" style="height:40px;padding:0 24px;font-size:13px;align-self:flex-start;">{!! $L('Confirm batch update', 'Sahkan kemas kini berkumpulan') !!}</button>
+    <button type="submit" class="uj-btn-primary" :disabled="!ids.length || (!fields.length && type !== 'other') || ids.length > 200" style="height:40px;padding:0 24px;font-size:13px;align-self:flex-start;">{!! $L('Confirm batch update', 'Sahkan kemas kini berkumpulan') !!}</button>
 </form>
