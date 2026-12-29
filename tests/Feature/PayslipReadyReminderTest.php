@@ -58,6 +58,29 @@ class PayslipReadyReminderTest extends TestCase
         Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 1);
     }
 
+    public function test_a_run_published_before_publish_sent_email_still_gets_it_on_the_5th(): void
+    {
+        // Published by the old code: published_at is set but totals carries no emailed_on_publish mark.
+        $old = $this->slipIn('2026-12', true);
+        $this->assertNull($old->payrollRun->totals);
+
+        $this->travelTo('2027-01-05 08:00:00');
+        $this->artisan('payroll:payslip-ready')->assertExitCode(0);
+
+        Notification::assertSentToTimes($this->staffUser, PayslipPublished::class, 1);
+    }
+
+    public function test_a_run_emailed_at_publish_is_not_emailed_again_on_the_5th(): void
+    {
+        $slip = $this->slipIn('2026-12', true);
+        $slip->payrollRun->forceFill(['totals' => ['net' => 2500, 'emailed_on_publish' => true]])->save();
+
+        $this->travelTo('2027-01-05 08:00:00');
+        $this->artisan('payroll:payslip-ready')->assertExitCode(0);
+
+        Notification::assertNothingSent();
+    }
+
     public function test_skips_unpublished_runs_and_staff_without_a_login(): void
     {
         $this->slipIn('2026-09', false);

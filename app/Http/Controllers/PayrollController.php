@@ -21,6 +21,7 @@ use App\Models\PayrollSubmission;
 use App\Models\Payslip;
 use App\Models\PayslipLine;
 use App\Models\SalaryStructure;
+use App\Notifications\PayslipPublished;
 use App\Services\FeatureManager;
 use App\Services\Payroll\EpfCalculator;
 use App\Services\Payroll\ExemptionCap;
@@ -2130,7 +2131,7 @@ class PayrollController extends Controller
         if ($request->boolean('publish_now')) {
             $this->publish($run);
 
-            return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized, payslips published and employees notified.');
+            return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized, payslips published and employees notified in the app and by email.');
         }
 
         return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized. Publish it when staff should see their payslips.');
@@ -2139,7 +2140,8 @@ class PayrollController extends Controller
     /**
      * Spec F13: release the payslips of a finalized run to staff. Separate from finalize
      * so HR can close the figures, check the bank file and only then let everyone see
-     * their slip. Once only — a second publish would re-notify everybody.
+     * their slip. Once only — a second publish would re-notify everybody. Unlock clears
+     * published_at, so publishing the corrected run emails staff again.
      */
     public function publishRun(Request $request, PayrollRun $run): RedirectResponse
     {
@@ -2150,20 +2152,24 @@ class PayrollController extends Controller
 
         $this->publish($run);
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payslips published and employees notified.');
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payslips published and employees notified in the app and by email.');
     }
 
     /**
-     * Stamps published_at and sends the in-app notice to every employee with a login
-     * (an employee with no user account gets nothing and HR hands over the PDF). The
-     * email waits for the 5th of the month, see the payroll:payslip-ready command.
+     * Stamps published_at, sends the in-app notice and queues the PayslipPublished email
+     * to every employee with a login, each about their own slip only (an employee with no
+     * user account gets neither and HR hands over the PDF). The emails go out only after
+     * the transaction commits, and a mail failure is reported but never undoes the publish.
+     * totals.emailed_on_publish tells payroll:payslip-ready on the 5th not to send them again;
+     * a republish after unlock emails again, as the slip has changed.
      */
     private function publish(PayrollRun $run): void
     {
-        $payslips = $run->payslips()->with('employee')->get();
+        $payslips = $run->payslips()->with('employee.user')->get();
 
         DB::transaction(function () use ($run, $payslips) {
-            $run->forceFill(['published_at' => now()])->save();
+            // totals is the computed cache column; the mark rides along until the run is next recalculated in draft.
+            $run->forceFill(['published_at' => now(), 'totals' => [...($run->totals ?? []), 'emailed_on_publish' => true]])->save();
 
             foreach ($payslips as $payslip) {
                 $userId = $payslip->employee?->user_id;
@@ -2178,8 +2184,20 @@ class PayrollController extends Controller
                 );
             }
 
-            AuditLog::record('Published payroll run', $run->label.' · '.$payslips->count().' payslips released to staff');
+            AuditLog::record('Published payroll run', $run->label.' · '.$payslips->count().' payslips released to staff, in-app notice and email to those with a login');
         });
+
+        foreach ($payslips as $payslip) {
+            $user = $payslip->employee?->user;
+            if ($user === null) {
+                continue;
+            }
+            try {
+                $user->notify(new PayslipPublished($payslip));
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
     }
 
     /**

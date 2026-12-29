@@ -11,15 +11,16 @@ use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 /**
- * Spec F13: the email a staff member gets when the run holding their payslip is
- * published. Deliberately carries no figures beyond the net pay the in-app notice
+ * Spec F13: the email a staff member gets when HR publishes the run holding their
+ * payslip (and, for a run published before that email existed, from payroll:payslip-ready
+ * on the 5th). Deliberately carries no figures beyond the net pay the in-app notice
  * already shows — the payslip itself stays behind the login.
  */
 class PayslipPublished extends Notification implements ShouldQueue
 {
     use Queueable;
 
-    public function __construct(private Payslip $payslip) {}
+    public function __construct(public readonly Payslip $payslip) {}
 
     /** @return array<int, string> */
     public function via(object $notifiable): array
