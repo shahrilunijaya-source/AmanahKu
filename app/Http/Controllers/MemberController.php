@@ -213,7 +213,7 @@ class MemberController extends Controller
             return back()->with('error', $employee->name.' has no login yet — create one first.');
         }
         // A fresh invite rotates the password: taking over an HR or director account.
-        if (! $this->mayAdministerPayRole($request, $user->roleIn($tenant))) {
+        if (! $this->mayAdministerLogin($request, $user)) {
             return back()->with('error', Permissions::PAY_ROLE_REFUSED);
         }
 
@@ -280,7 +280,7 @@ class MemberController extends Controller
             return back()->with('error', $employee->name.' has no login yet — create one first.');
         }
         // The temporary password comes back to the caller: taking over an HR or director account.
-        if (! $this->mayAdministerPayRole($request, $user->roleIn($tenant))) {
+        if (! $this->mayAdministerLogin($request, $user)) {
             return back()->with('error', Permissions::PAY_ROLE_REFUSED);
         }
 

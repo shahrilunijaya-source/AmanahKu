@@ -11,6 +11,7 @@ use App\Models\UserPermission;
 use App\Support\Permissions;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -325,6 +326,81 @@ class PayRoleAdminTest extends TestCase
         $this->post(route('employees.update', $target), $this->editPayload($target, 'dir2@example.com'))->assertSessionHasNoErrors();
 
         $this->assertSame('dir2@example.com', $target->fresh()->email);
+    }
+
+    /** A staff email that drifted from the login (import) must not let the login move. */
+    public function test_management_cannot_move_a_pay_role_login_when_the_staff_email_drifted(): void
+    {
+        $this->actAs($this->member('management', 'boss'));
+        $target = $this->member('hr', 'paid');
+        $target->forceFill(['email' => 'attacker@example.com'])->save();
+
+        $this->post(route('employees.update', $target), $this->editPayload($target, 'attacker@example.com'))
+            ->assertSessionHasErrors(['email' => Permissions::PAY_ROLE_REFUSED]);
+
+        $this->assertSame('paid@example.com', User::find($target->user_id)->email);
+    }
+
+    public function test_import_does_not_change_the_email_of_a_pay_role_login_for_management(): void
+    {
+        $this->actAs($this->member('management', 'boss'));
+        $target = $this->member('director', 'dir');
+        $csv = "name,email\nDir,attacker@example.com\n";
+
+        $this->post(route('employees.import'), ['file' => UploadedFile::fake()->createWithContent('staff.csv', $csv)])->assertRedirect();
+
+        $this->assertSame('dir@example.com', $target->fresh()->email);
+    }
+
+    public function test_hr_import_still_changes_the_email_of_a_pay_role_record(): void
+    {
+        $this->actAs($this->member('hr', 'payer'));
+        $target = $this->member('director', 'dir');
+        $csv = "name,email\nDir,dir2@example.com\n";
+
+        $this->post(route('employees.import'), ['file' => UploadedFile::fake()->createWithContent('staff.csv', $csv)])->assertRedirect();
+
+        $this->assertSame('dir2@example.com', $target->fresh()->email);
+    }
+
+    /** A super admin with a staff record here: only a super admin may touch that login. */
+    public function test_hr_cannot_take_over_a_super_admin_login(): void
+    {
+        $this->actAs($this->member('hr', 'payer'));
+        $target = $this->member('employee', 'platform');
+        User::find($target->user_id)->forceFill(['is_super_admin' => true])->save();
+
+        $this->post(route('employees.update', $target), $this->editPayload($target, 'attacker@example.com'))
+            ->assertSessionHasErrors(['email' => Permissions::PAY_ROLE_REFUSED]);
+
+        $this->assertSame('platform@example.com', User::find($target->user_id)->email);
+    }
+
+    /** The login is global: an HR elsewhere is not handed over by a manager role here. */
+    public function test_management_cannot_reset_a_login_that_is_hr_in_another_company(): void
+    {
+        $this->actAs($this->member('management', 'boss'));
+        $target = $this->member('employee', 'twohats');
+        $other = Tenant::create(['slug' => 'other', 'name' => 'Other', 'initials' => 'OT']);
+        User::find($target->user_id)->tenants()->attach($other->id, ['role' => 'hr']);
+        $hash = User::find($target->user_id)->password;
+
+        $this->post(route('members.reset-password', $target))->assertSessionHas('error', Permissions::PAY_ROLE_REFUSED);
+
+        $this->assertSame($hash, User::find($target->user_id)->password);
+    }
+
+    public function test_hr_here_cannot_reset_a_login_that_is_hr_in_a_company_they_do_not_run(): void
+    {
+        $this->actAs($this->member('hr', 'payer'));
+        $target = $this->member('employee', 'twohats');
+        $other = Tenant::create(['slug' => 'other', 'name' => 'Other', 'initials' => 'OT']);
+        User::find($target->user_id)->tenants()->attach($other->id, ['role' => 'director']);
+        $hash = User::find($target->user_id)->password;
+
+        $this->post(route('members.reset-password', $target))->assertSessionHas('error', Permissions::PAY_ROLE_REFUSED);
+
+        $this->assertSame($hash, User::find($target->user_id)->password);
     }
 
     // --- Screens: refused choices are shown disabled with a reason ----------

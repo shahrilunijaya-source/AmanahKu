@@ -323,8 +323,7 @@ trait BuildsPeopleData
             // The login of an HR or director is handled only by the pay roles (password,
             // invite, login email): the buttons give way to a short reason, same rule as the
             // server guards in MemberController and EmployeeController.
-            'payRoleLocked' => $e?->user_id && $tenant
-                && ! $this->mayAdministerPayRole($request, User::find($e->user_id)?->roleIn($tenant)),
+            'payRoleLocked' => $e?->user_id && ! $this->mayAdministerLogin($request, User::find($e->user_id)),
             'canSeeMoney' => $canSeeMoney,
             'assignedTasks' => $assignedTasks,
             // CR-31: "Keep it plain" also lives on the profile screen, same prefs key as

@@ -142,10 +142,11 @@ class EmployeeController extends Controller
         ]);
 
         // The login email is the username and where resets go: moving it is taking over the
-        // account. For an HR or director login only the pay roles may (Permissions::PAY_ROLES).
-        if ($employee->user_id && array_key_exists('email', $data) && ($data['email'] ?? null) !== $employee->email) {
-            $loginRole = User::find($employee->user_id)?->roleIn(app(CurrentTenant::class)->get());
-            if (! $this->mayAdministerPayRole($request, $loginRole)) {
+        // account. Compared with the LOGIN's address, the one syncLoginEmail would overwrite,
+        // so a staff email that drifted (import) cannot slip a change through.
+        if ($employee->user_id && ! empty($data['email'])) {
+            $login = User::find($employee->user_id);
+            if ($login && $login->email !== $data['email'] && ! $this->mayAdministerLogin($request, $login)) {
                 return back()->withInput()->withErrors(['email' => Permissions::PAY_ROLE_REFUSED]);
             }
         }
@@ -562,7 +563,7 @@ class EmployeeController extends Controller
 
         // One transaction around the whole import: a mid-file crash leaves nothing
         // behind instead of an unreported partial directory.
-        [$created, $updated, $errors, $linked, $report] = DB::transaction(function () use ($handle, $col, $positions, $branches, $employmentTypes, $key, $tenantId, $errors, $report, $canSetPay, $row, $pendingLinks, $byStaffId, $byEmail, $byName, $archivedByStaffId, $archivedByName) {
+        [$created, $updated, $errors, $linked, $report] = DB::transaction(function () use ($request, $handle, $col, $positions, $branches, $employmentTypes, $key, $tenantId, $errors, $report, $canSetPay, $row, $pendingLinks, $byStaffId, $byEmail, $byName, $archivedByStaffId, $archivedByName) {
             $created = 0;
             $updated = 0;
 
@@ -682,6 +683,15 @@ class EmployeeController extends Controller
                     // UPSERT — overwrite only the fields the row actually provides, so a
                     // blank cell never wipes existing data.
                     $fields = [];
+                    // The staff email is carried onto the login at the next profile save, so
+                    // a new address for an HR, director or super admin login is the same
+                    // takeover as editing it directly (see update()).
+                    if ($email !== '' && $match->user_id && $key($email) !== $key((string) $match->email)
+                        && ! $this->mayAdministerLogin($request, User::find($match->user_id))) {
+                        $skip(Permissions::PAY_ROLE_REFUSED);
+
+                        continue;
+                    }
                     if ($email !== '') {
                         $fields['email'] = $email;
                     }
