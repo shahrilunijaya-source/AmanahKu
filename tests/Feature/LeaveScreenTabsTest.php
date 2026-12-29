@@ -900,4 +900,24 @@ class LeaveScreenTabsTest extends TestCase
             ->post(route('leave.cancel', $split))->assertSessionHas('leaveCancelRefused');
         $this->assertSame('approved', $split->fresh()->status);
     }
+
+    public function test_the_tab_row_marks_hidden_tabs_and_keeps_the_active_one_whole_on_a_phone(): void
+    {
+        // Leave, Leave settings and Claims all draw their tabs as .uj-lv-tabs, so one script
+        // and one rule cover the three: the row scrolls sideways on a phone, scrolls the
+        // active tab into view, and fades the edge that hides more tabs.
+        $script = file_get_contents(resource_path('js/tab-row.js'));
+        $this->assertStringContainsString("const ROW = '.uj-lv-tabs';", $script);
+        $this->assertStringContainsString("toggleAttribute('data-more-end'", $script);
+        $this->assertStringContainsString("import { registerTabRow } from './tab-row';", file_get_contents(resource_path('js/app.js')));
+
+        $css = file_get_contents(resource_path('css/app.css'));
+        $this->assertStringContainsString('.uj-lv-tabs[data-more-end]', $css);
+        $this->assertStringContainsString('.uj-lv-tabs[data-more-start]', $css);
+
+        $staff = $this->member('employee', 'Staff');
+        $this->screenAs($staff)->assertOk()->assertSee('class="uj-lv-tabs" role="tablist"', false);
+        $this->actingAs($staff->user)->withSession(['current_tenant' => $this->tenant->id])
+            ->get('/app/claims')->assertOk()->assertSee('class="uj-lv-tabs" role="tablist"', false);
+    }
 }
