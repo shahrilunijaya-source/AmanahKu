@@ -110,15 +110,50 @@ class PcbMissingPayTest extends TestCase
         $this->assertSame([], $this->listed());
     }
 
-    public function test_joiner_with_tp3_but_own_months_missing_stays_listed_under_take_on_only(): void
+    public function test_tp3_joiner_with_own_months_missing_has_no_fill_in_link_and_a_checked_button(): void
     {
+        $this->travelTo('2026-12-29 10:00');
+        PayrollRun::create(['tenant_id' => $this->tenant->id, 'period' => '2026-11', 'kind' => 'monthly'])->forceFill(['status' => 'draft'])->save();
         $e = $this->staff('Joiner', '2026-07-01');
         PayrollOpeningFigure::create(['employee_id' => $e->id, 'year' => 2026, 'gross' => 30000, 'previous_employer' => 'Old Co']);
         $this->pay([$e], [7, 8]);
 
         $row = app(PcbMissingPay::class)->forPeriod('2026-12')[0];
-        $this->assertFalse($row['joined']);
-        $this->assertSame('Tiada gaji Sep–Nov 2026 dalam sistem. Isi Angka Pembukaan Gaji.', $row['ms']);
+        $this->assertTrue($row['tp3_gap']);
+        $this->assertSame('TP3 dah ada. Gaji Sep–Nov 2026 di sini belum ada dalam sistem.', $row['ms']);
+
+        $page = $this->asHr()->get('/app/payroll-transaction?tab=takeon')->assertOk()->assertSee('Dah semak')
+            ->assertDontSee('Tiada gaji lain tahun ini');
+        $box = substr($page->getContent(), strpos($page->getContent(), 'id="pcb-title"'), 20000);
+        $this->assertStringNotContainsString('tab=takeon&amp;emp='.$e->id, substr($box, 0, strpos($box, '</section>')));
+        $this->assertStringNotContainsString('tab=experience', substr($box, 0, strpos($box, '</section>')));
+
+        $this->asHr()->post('/app/payroll/pcb-clear', ['employee_id' => $e->id, 'year' => 2026])->assertSessionHas('ok.en', 'Joiner: checked for 2026. Taken off the PCB reminder.');
+        $this->assertTrue(AuditLog::where('action', 'Marked checked (PCB reminder)')->exists());
+        $this->assertFalse(AuditLog::where('action', 'Marked no other pay this year (PCB reminder)')->exists());
+        $this->assertSame([], $this->listed());
+        $this->asHr()->post('/app/payroll/pcb-clear/undo', ['employee_id' => $e->id, 'year' => 2026]);
+        $this->assertTrue(AuditLog::where('action', 'Undid checked (PCB reminder)')->exists());
+        $this->assertSame(['Joiner'], $this->listed());
+    }
+
+    public function test_nobody_is_listed_for_a_payroll_month_before_they_joined(): void
+    {
+        $this->staff('December Joiner', '2026-12-10');
+
+        $this->assertSame([], $this->listed('2026-07'));
+        $this->assertSame(['December Joiner'], $this->listed('2026-12'));
+    }
+
+    public function test_take_on_box_uses_the_wizards_default_payroll_month(): void
+    {
+        // 5 Jan 2027, no December run yet: both screens default to December 2026.
+        $this->travelTo('2027-01-05 10:00');
+        $this->staff('Veteran', '2020-03-01');
+
+        $this->asHr()->get('/app/payroll-transaction?tab=takeon')->assertOk()
+            ->assertSee('Tiada gaji Jan–Nov 2026 dalam sistem.', false);
+        $this->asHr()->get('/app/payroll-process')->assertOk()->assertViewHas('payrollWizard', fn (array $w) => $w['defaultPeriod'] === '2026-12');
     }
 
     public function test_joiner_with_own_months_missing_gets_both_links_and_the_button_on_its_own_line(): void

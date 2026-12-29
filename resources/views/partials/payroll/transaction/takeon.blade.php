@@ -91,6 +91,7 @@
                             <div style="font-size:12.5px;font-weight:600;color:var(--ink);">{{ $r['name'] }}@if ($r['staff_id'])<span style="font-weight:400;color:var(--muted);"> · {{ $r['staff_id'] }}</span>@endif</div>
                             <div style="font-size:12px;color:var(--body);line-height:1.45;margin-top:2px;" x-text="$store.ui.lang==='en' ? @js($r['en']) : @js($r['ms'])">{{ $r['en'] }}</div>
                         </div>
+                        @unless ($r['tp3_gap'])
                         <div style="display:flex;gap:4px 16px;align-items:center;flex-wrap:wrap;">
                             @if ($r['joined'])
                                 <a href="{{ $r['profile_url'] }}" style="color:var(--red);font-size:12.5px;font-weight:500;" x-text="$store.ui.lang==='en' ? 'Fill in TP3' : 'Isi TP3'">Fill in TP3</a>
@@ -99,11 +100,12 @@
                                 <a href="{{ $r['takeon_url'] }}" style="color:var(--red);font-size:12.5px;font-weight:500;" x-text="$store.ui.lang==='en' ? 'Fill in Take On' : 'Isi Angka Pembukaan Gaji'">Fill in Take On</a>
                             @endif
                         </div>
+                        @endunless
                         <div>
                             <form method="post" action="{{ route('payroll.pcb-clear') }}" style="margin:0;">
                                 @csrf
                                 <input type="hidden" name="employee_id" value="{{ $r['id'] }}"><input type="hidden" name="year" value="{{ $r['year'] }}">
-                                <button type="submit" class="uj-btn-ghost" style="height:28px;padding:0 10px;font-size:12px;" x-text="$store.ui.lang==='en' ? 'No other pay this year' : 'Tiada gaji lain tahun ini'">No other pay this year</button>
+                                <button type="submit" class="uj-btn-ghost" style="height:28px;padding:0 10px;font-size:12px;" x-text="$store.ui.lang==='en' ? @js($r['tp3_gap'] ? 'Checked' : 'No other pay this year') : @js($r['tp3_gap'] ? 'Dah semak' : 'Tiada gaji lain tahun ini')">{{ $r['tp3_gap'] ? 'Checked' : 'No other pay this year' }}</button>
                             </form>
                         </div>
                     </li>
@@ -116,7 +118,7 @@
         @endif
         @if ($pcbCleared->isNotEmpty())
             <div style="display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted);{{ $pcbReminder !== [] ? 'margin-top:12px;' : '' }}">
-                <span x-text="$store.ui.lang==='en' ? @js('Marked no other pay in '.now()->year.':') : @js('Ditanda tiada gaji lain '.now()->year.':')">Marked no other pay in {{ now()->year }}:</span>
+                <span x-text="$store.ui.lang==='en' ? @js('Marked no other pay or checked, '.substr($pcbPeriod, 0, 4).':') : @js('Ditanda tiada gaji lain atau dah semak, '.substr($pcbPeriod, 0, 4).':')">Marked no other pay or checked, {{ substr($pcbPeriod, 0, 4) }}:</span>
                 @foreach ($pcbCleared as $c)
                     <form method="post" action="{{ route('payroll.pcb-clear.undo') }}" style="margin:0;display:inline-flex;align-items:center;gap:4px;">
                         @csrf

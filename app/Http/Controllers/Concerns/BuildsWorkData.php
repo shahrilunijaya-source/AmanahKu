@@ -785,9 +785,11 @@ trait BuildsWorkData
                 ->orWhereIn('id', PayrollOpeningFigure::select('employee_id')))->with(['department', 'employmentType'])->orderBy('name')->get(),
             'openingFigures' => PayrollOpeningFigure::get()->groupBy('employee_id'),
             // PCB reminder: staff whose earlier pay this year is missing (PcbMissingPay), for this month's payroll.
-            'pcbReminder' => $request->route('screen') === 'payroll-transaction' ? app(PcbMissingPay::class)->forPeriod(now()->format('Y-m')) : [],
-            'pcbCleared' => $request->route('screen') === 'payroll-transaction'
-                ? PayrollPcbClear::with('employee:id,name')->where('year', now()->year)->get()->sortBy('employee.name')->values()
+            // Same default payroll month as the Process Payroll wizard.
+            'pcbPeriod' => $pcbPeriod = $request->route('screen') === 'payroll-transaction' ? $this->defaultPayrollPeriod() : null,
+            'pcbReminder' => $pcbPeriod !== null ? app(PcbMissingPay::class)->forPeriod($pcbPeriod) : [],
+            'pcbCleared' => $pcbPeriod !== null
+                ? PayrollPcbClear::with('employee:id,name')->where('year', (int) substr((string) $pcbPeriod, 0, 4))->get()->sortBy('employee.name')->values()
                 : collect(),
             'payrollItems' => PayrollItem::orderBy('sort_order')->get(),
             // Fixed Transactions: every non-ended (or ended-in-the-future) one, grouped by
@@ -813,6 +815,17 @@ trait BuildsWorkData
                 : collect(),
             ...$this->individualTransactionTabData($request),
         ];
+    }
+
+    /**
+     * Payroll for a month usually runs early the next month, so until last month has its
+     * Month End run, the period starts on last month rather than the calendar month.
+     */
+    private function defaultPayrollPeriod(): string
+    {
+        $lastMonth = now()->subMonthNoOverflow()->format('Y-m');
+
+        return PayrollRun::where('period', $lastMonth)->where('kind', 'monthly')->exists() ? now()->format('Y-m') : $lastMonth;
     }
 
     /**
@@ -870,17 +883,14 @@ trait BuildsWorkData
             'warnings' => $gaps['warnings'],
         ];
 
-        // Payroll for a month usually runs early the next month, so until last month has its
-        // Month End run, the period starts on last month rather than the calendar month.
-        $lastMonth = now()->subMonthNoOverflow()->format('Y-m');
-        $hasLastMonthRun = PayrollRun::where('period', $lastMonth)->where('kind', 'monthly')->exists();
+        $defaultPeriod = $this->defaultPayrollPeriod();
 
         return [
             'company' => $company,
-            'defaultPeriod' => $hasLastMonthRun ? now()->format('Y-m') : $lastMonth,
+            'defaultPeriod' => $defaultPeriod,
             'people' => array_map(fn (array $r) => $person($r['employee'], $r), $rows),
             // PCB reminder per period of the default year; the wizard shows the chosen period's list.
-            'pcbByPeriod' => app(PcbMissingPay::class)->forYear((int) substr($hasLastMonthRun ? now()->format('Y-m') : $lastMonth, 0, 4)),
+            'pcbByPeriod' => app(PcbMissingPay::class)->forYear((int) substr($defaultPeriod, 0, 4)),
             // Currently employed but not payable (no salary structure): they never appear in
             // the selection, but their gaps can still trip the server's readiness gate.
             // id, staff_id and department let the notice link each person straight to their pay setup.

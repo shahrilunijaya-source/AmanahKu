@@ -26,7 +26,7 @@ final class PcbMissingPay
     /**
      * The list for each month of $year, keyed by period (Y-m).
      *
-     * @return array<string, list<array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}>>
+     * @return array<string, list<array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, tp3_gap: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}>>
      */
     public function forYear(int $year): array
     {
@@ -53,7 +53,8 @@ final class PcbMissingPay
             $period = sprintf('%04d-%02d', $year, $month);
             $byPeriod[$period] = [];
             foreach ($employees as $e) {
-                if ($covered->has($e->id)) {
+                // Covered, or not here yet in this payroll month.
+                if ($covered->has($e->id) || ($e->joined_at !== null && $e->joined_at->year === $year && $e->joined_at->month > $month)) {
                     continue;
                 }
                 $missing = array_values(array_filter($month > 1 ? range(1, $month - 1) : [], fn (int $m) => ! isset($paid[$e->id][$m])));
@@ -66,7 +67,7 @@ final class PcbMissingPay
         return $byPeriod;
     }
 
-    /** @return list<array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}> */
+    /** @return list<array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, tp3_gap: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}> */
     public function forPeriod(string $period): array
     {
         return $this->forYear((int) substr($period, 0, 4))[$period] ?? [];
@@ -76,7 +77,7 @@ final class PcbMissingPay
      * Null when a TP3 already covers everything missing.
      *
      * @param  list<int>  $missing
-     * @return array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}|null
+     * @return array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, tp3_gap: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string}|null
      */
     private function row(Employee $e, int $year, array $missing, bool $hasTp3): ?array
     {
@@ -87,8 +88,12 @@ final class PcbMissingPay
             if ($ours === []) {
                 return null;
             }
-            // TP3 in, but our own months still missing: only the Take On reason is left.
-            [$joined, $missing] = [false, $ours];
+
+            // TP3 in, but our own months still missing. One opening row per person per year
+            // cannot hold both, so there is nothing to fill in: HR checks it and marks it.
+            return $this->shape($e, $year, false, true, true,
+                'TP3 is in. Pay for '.$this->months($ours, self::MONTHS_EN).' '.$year.' here is not in the system yet.',
+                'TP3 dah ada. Gaji '.$this->months($ours, self::MONTHS_MS).' '.$year.' di sini belum ada dalam sistem.');
         }
         if ($joined) {
             $date = $e->joined_at->day.' %s '.$year;
@@ -107,13 +112,21 @@ final class PcbMissingPay
             }
         }
 
+        return $this->shape($e, $year, $joined, $ours !== [], false, $en, $ms);
+    }
+
+    /** @return array{id: int, name: string, staff_id: ?string, year: int, joined: bool, own_missing: bool, tp3_gap: bool, no_joined_date: bool, en: string, ms: string, profile_url: string, takeon_url: string} */
+    private function shape(Employee $e, int $year, bool $joined, bool $ownMissing, bool $tp3Gap, string $en, string $ms): array
+    {
         return [
             'id' => $e->id,
             'name' => $e->name,
             'staff_id' => $e->staff_id,
             'year' => $year,
             'joined' => $joined,
-            'own_missing' => $ours !== [],
+            'own_missing' => $ownMissing,
+            // TP3 already in and our own months missing: no fill-in link, the button reads "Checked".
+            'tp3_gap' => $tp3Gap,
             'no_joined_date' => $e->joined_at === null,
             'en' => $en,
             'ms' => $ms,
