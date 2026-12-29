@@ -153,7 +153,8 @@ final class FinaliseCheck
             ->whereNotIn('id', Payslip::whereHas('payrollRun', fn ($r) => $r->where('period', $run->period)->where('kind', 'final'))->select('employee_id'))
             ->where(fn ($q) => $q->whereNull('joined_at')->orWhere('joined_at', '<=', $to->toDateString()))
             ->orderBy('name')->pluck('name')->all(),
-            'active staff are not in this run (left out, or with red gaps).', 'staf aktif tiada dalam run ini (dikecualikan, atau ada ruangan merah).',
+            'active staff are not in this run (left out, or with red gaps). To include them: delete the draft and process again. Manual PCB and overridden figures must be entered again.',
+            'staf aktif tiada dalam run ini (dikecualikan, atau ada ruangan merah). Untuk masukkan mereka: padam draf dan proses semula. PCB manual dan angka yang ditindih perlu diisi semula.',
             route('app.screen', ['screen' => 'payroll-process', 'tab' => 'monthly']));
         $previous = PayrollRun::where('kind', 'monthly')->where('status', 'finalized')->where('period', $from->subMonth()->format('Y-m'))->first();
         if ($previous !== null) {

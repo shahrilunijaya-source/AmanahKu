@@ -175,6 +175,7 @@ class PayrollFinaliseCheckTest extends TestCase
 
         $points = $this->points($run);
         $this->assertSame(['Late Joiner'], $points['not_in_run']['names']);
+        $this->assertStringEndsWith('Untuk masukkan mereka: padam draf dan proses semula. PCB manual dan angka yang ditindih perlu diisi semula.', $points['not_in_run']['ms']);
         $this->assertSame(['Gone'], $points['missing_since']['names']);
     }
 
@@ -258,6 +259,8 @@ class PayrollFinaliseCheckTest extends TestCase
         // "Masukkan semua" sets the same pulls.* the step 1 boxes are bound to (x-model), so the post is the same as ticking by hand.
         $this->assertStringContainsString('@click="tickWaiting()"', $html);
         $this->assertStringContainsString('tickWaiting() { this.untickedWaiting().forEach(w => { this.pulls[w.src] = true; }); }', $html);
+        $this->assertStringContainsString('They cannot be added after payroll is processed. Complete their details first.', $html);
+        $this->assertStringContainsString('Mereka tidak boleh ditambah selepas gaji diproses. Lengkapkan butiran dahulu.', $html);
         foreach (['fixed', 'claims', 'overtime', 'unpaid', 'absent'] as $src) {
             $this->assertStringContainsString('name="pull_'.$src.'" value="1" x-model="pulls.'.$src.'"', $html);
         }

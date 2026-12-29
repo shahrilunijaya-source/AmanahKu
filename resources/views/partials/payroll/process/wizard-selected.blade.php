@@ -58,6 +58,8 @@
             <div id="pw-out-title" style="font-size:13px;font-weight:600;" x-text="outside.length + ' ' + t('staff will not be paid in this run (no pay details)', 'kakitangan tidak akan dibayar dalam run ini (tiada butiran gaji)')"></div>
             <button type="button" class="pw-fixlink" style="background:none;border:0;padding:0;cursor:pointer;" @click="openOutside = ! openOutside" :aria-expanded="openOutside" x-text="openOutside ? t('Hide', 'Sembunyi') : t('See', 'Lihat')"></button>
         </div>
+        {{-- Nobody can be added to a run once it is made: only deleting the draft and processing again takes them in. --}}
+        <p style="margin:3px 0 0;font-size:12.5px;font-weight:500;" x-text="t('They cannot be added after payroll is processed. Complete their details first.', 'Mereka tidak boleh ditambah selepas gaji diproses. Lengkapkan butiran dahulu.')"></p>
         <div x-show="openOutside">
         <p style="margin:3px 0 0;font-size:12.5px;line-height:1.5;max-width:75ch;" x-text="t('They still work here but have no pay details yet. Set up each one (it opens in a new tab), then reload this page to add them. If someone should not be paid, you can leave them.', 'Mereka masih bekerja di sini tetapi belum ada butiran gaji. Tetapkan setiap seorang (dibuka dalam tab baharu), kemudian muat semula halaman ini untuk memasukkan mereka. Jika seseorang tidak patut dibayar, biarkan sahaja.')"></p>
         <ul>
