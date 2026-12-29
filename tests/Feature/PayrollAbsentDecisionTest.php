@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\AttendanceRecord;
 use App\Models\AuditLog;
+use App\Models\Branch;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
@@ -19,6 +20,7 @@ use App\Models\User;
 use App\Services\Payroll\AbsentDays;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -308,5 +310,74 @@ class PayrollAbsentDecisionTest extends TestCase
         $this->asRole('hr')->post(route('payroll.runs.recheck-absent', $run))
             ->assertSessionHas('ok', fn (string $m) => str_contains($m, 'Days no longer cut: Worker: 2026-12-17. / Hari tidak lagi dipotong: Worker: 2026-12-17.')
                 && ! str_contains($m, 'now cut') && ! str_contains($m, 'kini dipotong'));
+    }
+
+    /** A management user limited to one branch, who works there; the worker sits in another branch. */
+    private function asBranchManager(): Employee
+    {
+        $mk = fn (string $name) => Branch::create(['tenant_id' => $this->tenant->id, 'name' => $name, 'latitude' => 3.10, 'longitude' => 101.60,
+            'radius_m' => 200, 'work_start' => '09:00:00', 'work_end' => '18:00:00', 'min_hours' => 8]);
+        [$north, $south] = [$mk('North'), $mk('South')];
+        $this->worker->forceFill(['branch_id' => $south->id])->save();
+        $user = User::create(['name' => 'Branch head', 'email' => 'branch@example.com', 'password' => Hash::make('password')]);
+        $user->tenants()->attach($this->tenant->id, ['role' => 'management', 'data_scope' => 'branch']);
+        $mine = $this->employee('Mine');
+        $mine->forceFill(['branch_id' => $north->id, 'user_id' => $user->id])->save();
+        $this->actingAs($user)->withSession(['current_tenant' => $this->tenant->id]);
+
+        return $mine;
+    }
+
+    public function test_a_branch_limited_manager_gets_403_for_people_outside_their_branch(): void
+    {
+        $mine = $this->asBranchManager();
+        $this->worker->forceFill(['last_working_day' => '2026-12-31'])->save();
+
+        $this->postJson(route('payroll.absent-days.decide'), ['period' => '2026-12', 'decision' => 'unpaid',
+            'days' => [['employee_id' => $this->worker->id, 'date' => '2026-12-03']]])->assertForbidden();
+        $this->getJson(route('payroll.absent-days.leave', ['employee' => $this->worker->id, 'period' => '2026-12']))->assertForbidden();
+        $this->getJson(route('payroll.absent-days', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $this->worker->id]))->assertForbidden();
+        // The monthly list shows only their branch; their own branch's popup opens.
+        $listed = collect($this->getJson(route('payroll.absent-days', ['period' => '2026-12', 'kind' => 'monthly']))->assertOk()->json('people'))->pluck('id')->all();
+        $this->assertNotContains($this->worker->id, $listed);
+        $this->getJson(route('payroll.absent-days.leave', ['employee' => $mine->id, 'period' => '2026-12']))->assertOk();
+        $this->assertSame(0, PayrollAbsentDecision::count());
+    }
+
+    public function test_unpaid_is_refused_on_a_held_draft_day_that_now_has_leave_waiting(): void
+    {
+        $this->decide('unpaid', ['2026-12-03', '2026-12-17'])->assertOk();
+        $this->decide('paid', ['2026-12-08', '2026-12-09', '2026-12-10'], 'Terlupa clock in')->assertOk();
+        $this->createRun()->assertSessionHasNoErrors();
+        $this->decide('paid', ['2026-12-03'], 'Cuti dipohon')->assertOk();
+        // Leave applied for 3 Dec after the draft held it.
+        $this->leave('Annual', '2026-12-03', '2026-12-03', 'submitted');
+
+        $this->decide('unpaid', ['2026-12-03'])->assertUnprocessable()
+            ->assertJsonPath('message', 'A day under leave waiting for a decision cannot be Unpaid. Decide the leave first, or mark it Paid. / Hari dengan cuti yang belum diputuskan tidak boleh Tanpa gaji. Putuskan cuti dahulu, atau tandakan Bergaji.');
+        $this->assertSame('paid', PayrollAbsentDecision::whereDate('date', '2026-12-03')->sole()->decision);
+        // Posted under another month's period, the same day is still refused.
+        $this->asRole('hr')->postJson(route('payroll.absent-days.decide'), ['period' => '2027-01', 'decision' => 'unpaid',
+            'days' => [['employee_id' => $this->worker->id, 'date' => '2026-12-03']]])->assertUnprocessable();
+        $this->assertSame('paid', PayrollAbsentDecision::whereDate('date', '2026-12-03')->sole()->decision);
+        // Another held day without leave still changes as before.
+        $this->decide('paid', ['2026-12-17'], 'Masalah sistem')->assertOk();
+    }
+
+    public function test_two_saves_of_the_same_day_at_once_leave_one_row_and_no_500(): void
+    {
+        // The other save inserts the same day between this save's lookup and its insert.
+        $raced = false;
+        PayrollAbsentDecision::creating(function (PayrollAbsentDecision $d) use (&$raced) {
+            if (! $raced) {
+                $raced = true;
+                DB::table('payroll_absent_decisions')->insert(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'date' => $d->date,
+                    'decision' => 'paid', 'remark' => 'Other tab', 'created_at' => now(), 'updated_at' => now()]);
+            }
+        });
+
+        $this->decide('unpaid', ['2026-12-03'])->assertOk()->assertJsonPath('decisions.'.$this->worker->id.'.2026-12-03.decision', 'unpaid');
+        $this->assertTrue($raced);
+        $this->assertSame('unpaid', PayrollAbsentDecision::sole()->decision);
     }
 }

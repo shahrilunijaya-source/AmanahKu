@@ -60,7 +60,9 @@
             @php
                 $p->setRelation('payrollRun', $activeRun);
                 $locked = $p->locked_at !== null;
-                $editable = $activeRun->status !== 'finalized' && ! $activeRun->isBonus() && ! $activeRun->isMidMonth() && ! $locked;
+                // A limited data scope may read but not change a run (EnsurePayrollFullScope): no edit controls at all.
+                $canProcess = ! \App\Http\Middleware\EnsurePayrollFullScope::limited(request());
+                $editable = $canProcess && $activeRun->status !== 'finalized' && ! $activeRun->isBonus() && ! $activeRun->isMidMonth() && ! $locked;
                 $runOpen = $activeRun->status !== 'finalized';
                 $ov = fn (string $col) => $p->{$col} !== null ? number_format((float) $p->{$col}, 2, '.', '') : '';
                 $ytd = $ytdService->forPayslip($p);
@@ -129,6 +131,7 @@
                     </div>
                     {{-- Worksy-style payslip toolbar: remark, lock, reset, overwrite, more. --}}
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;" role="toolbar" :aria-label="$store.ui.lang==='en' ? 'Payslip actions' : 'Tindakan payslip'">
+                        @if ($canProcess)
                         <button type="button" class="pt-btn" @click="remarkOpen = ! remarkOpen" :aria-expanded="remarkOpen" @disabled(! $editable) :aria-label="$store.ui.lang==='en' ? 'Remark' : 'Catatan'" :title="$store.ui.lang==='en' ? 'Remark' : 'Catatan'">@include('partials.payroll.review.icon', ['name' => 'comment'])</button>
                         <div class="pt-seg" role="group" :aria-label="$store.ui.lang==='en' ? 'Lock payslip' : 'Kunci payslip'">
                             <form method="post" action="{{ route('payroll.payslips.unlock', $p) }}" style="display:contents;">@csrf
@@ -142,6 +145,7 @@
                             <button type="submit" class="pt-btn" @disabled(! $editable)>@include('partials.payroll.review.icon', ['name' => 'reset']) {!! $t('Reset to Default', 'Set semula') !!}</button>
                         </form>
                         <button type="button" class="pt-btn" :class="mode === 'edit' ? 'is-on' : ''" :aria-pressed="mode === 'edit'" @click="mode = 'edit'" @disabled(! $editable)>@include('partials.payroll.review.icon', ['name' => 'pencil']) {!! $t('Overwrite', 'Tindih') !!}</button>
+                        @endif
                         <a href="{{ route('payroll.payslips.preview', $p) }}" target="_blank" rel="noopener" class="pt-btn" style="text-decoration:none;">@include('partials.payroll.review.icon', ['name' => 'eye']) {!! $t('Preview', 'Pratonton') !!}</a>
                         <div style="position:relative;" @keydown.escape="menuOpen = false" @click.outside="menuOpen = false">
                             <button type="button" class="pt-btn" style="padding:0 8px;" @click="menuOpen = ! menuOpen" :aria-expanded="menuOpen" aria-haspopup="true" :aria-label="$store.ui.lang==='en' ? 'More actions' : 'Lagi tindakan'">@include('partials.payroll.review.icon', ['name' => 'kebab'])</button>
@@ -149,7 +153,9 @@
                                 @if ($activeRun->status === 'finalized')
                                     <a href="{{ route('payroll.payslips.pdf', $p) }}">@include('partials.payroll.review.icon', ['name' => 'download']) {!! $t('Download PDF', 'Muat turun PDF') !!}</a>
                                 @endif
+                                @if ($canProcess)
                                 <button type="button" @click="mode = 'edit'; showMore = ! showMore; menuOpen = false" @disabled(! $editable)>@include('partials.payroll.review.icon', ['name' => 'sliders']) {!! $t('More adjustments', 'Pelarasan lain') !!}</button>
+                                @endif
                             </div>
                         </div>
                     </div>
@@ -173,7 +179,9 @@
                 {{-- Spec F4 flags: s.24 deduction cap, negative net and the 104-hour overtime limit. --}}
                                 @if ($p->deduction_cap_exceeded || $p->net_pay < 0 || $p->carried_forward_amount > 0 || $p->pulled_overtime_hours > \App\Services\Payroll\PayrollCalculator::OVERTIME_HOURS_CAP)
                                     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 22px 12px 64px;">
-                                        @if ($p->deduction_cap_exceeded)
+                                        @if ($p->deduction_cap_exceeded && ! $canProcess)
+                                            <span class="uj-pill" style="background:{{ $p->deduction_consent_confirmed ? 'var(--red-tint)' : '#fff7e6' }};color:{{ $p->deduction_consent_confirmed ? 'var(--success)' : 'var(--amber)' }};font-size:10.5px;" x-text="$store.ui.lang==='en' ? 'Deductions over 50% (s.24)' : 'Potongan melebihi 50% (s.24)'">Deductions over 50% (s.24)</span>
+                                        @elseif ($p->deduction_cap_exceeded)
                                             <form method="post" action="{{ route('payroll.payslips.consent', $p) }}" style="display:flex;align-items:center;gap:6px;">@csrf
                                                 <span class="uj-pill" style="background:{{ $p->deduction_consent_confirmed ? 'var(--red-tint)' : '#fff7e6' }};color:{{ $p->deduction_consent_confirmed ? 'var(--success)' : 'var(--amber)' }};font-size:10.5px;" x-text="$store.ui.lang==='en' ? 'Deductions over 50% (s.24)' : 'Potongan melebihi 50% (s.24)'">Deductions over 50% (s.24)</span>
                                                 @if ($activeRun->status !== 'finalized')
@@ -188,7 +196,7 @@
                                         @if ($p->net_pay < 0)
                                             <form method="post" action="{{ route('payroll.payslips.carry-forward', $p) }}" style="display:flex;align-items:center;gap:6px;">@csrf
                                                 <span class="uj-pill" style="background:var(--red-tint);color:var(--error);font-size:10.5px;" x-text="$store.ui.lang==='en' ? 'Net pay negative' : 'Gaji bersih negatif'">Net pay negative</span>
-                                                @if ($activeRun->status !== 'finalized')
+                                                @if ($activeRun->status !== 'finalized' && $canProcess)
                                                     <button type="submit" class="uj-btn-ghost" style="height:26px;padding:0 8px;font-size:11px;" x-text="$store.ui.lang==='en' ? 'Carry to next month' : 'Bawa ke bulan depan'">Carry to next month</button>
                                                 @endif
                                             </form>

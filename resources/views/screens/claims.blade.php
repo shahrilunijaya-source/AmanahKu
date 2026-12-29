@@ -174,7 +174,14 @@
         .uj-cl .cl-ap-date { grid-area:date; color:var(--muted); }
         .uj-cl .cl-ap-type { grid-area:type; color:var(--muted); }
         .uj-cl .cl-ap-acts { grid-area:acts; justify-content:flex-end; }
+        /* The payroll month on its own line under the claim, so no tap is needed to see it. */
+        .uj-cl .uj-ap-row:has(.cl-ap-pay) { grid-template-areas:"name name name" "rem rem num" "pay pay pay" "date type acts"; }
+        /* A pending row's Approve and Decline get their own line, so they squeeze nothing. */
+        .uj-cl .uj-ap-row:has(.cl-ap-acts form) { grid-template-areas:"name name name" "rem rem num" "date type type" "acts acts acts"; }
+        .uj-cl .uj-ap-row:has(.cl-ap-pay):has(.cl-ap-acts form) { grid-template-areas:"name name name" "rem rem num" "pay pay pay" "date type type" "acts acts acts"; }
+        .uj-cl .cl-ap-pay { grid-area:pay; display:flex; gap:6px; align-items:baseline; flex-wrap:wrap; }
     }
+    .uj-cl .cl-ap-pay b { font-weight:500; color:var(--ink); }
     /* The company ledger, HR view (partials.claims-hr-ledger). */
     /* Room under the list so the floating Setup pill never sits on the pager. */
     .uj-ch { display:flex; flex-direction:column; gap:14px; min-width:0; padding-bottom:56px; }
@@ -645,7 +652,7 @@
                             <span x-text="$store.ui.lang==='en' ? 'No claims here for this filter.' : 'Tiada tuntutan di sini untuk penapis ini.'">No claims here for this filter.</span>
                         </div>
                     @else
-                        @include('partials.claims-review-queue', ['items' => $list, 'mode' => null])
+                        @include('partials.claims-review-queue', ['items' => $list, 'mode' => null, 'payCol' => $state === 'approved'])
                     @endif
                 </div>
             @endforeach
