@@ -356,6 +356,10 @@ class PayrollAbsentDecisionTest extends TestCase
         $this->decide('unpaid', ['2026-12-03'])->assertUnprocessable()
             ->assertJsonPath('message', 'A day under leave waiting for a decision cannot be Unpaid. Decide the leave first, or mark it Paid. / Hari dengan cuti yang belum diputuskan tidak boleh Tanpa gaji. Putuskan cuti dahulu, atau tandakan Bergaji.');
         $this->assertSame('paid', PayrollAbsentDecision::whereDate('date', '2026-12-03')->sole()->decision);
+        // Posted under another month's period, the same day is still refused.
+        $this->asRole('hr')->postJson(route('payroll.absent-days.decide'), ['period' => '2027-01', 'decision' => 'unpaid',
+            'days' => [['employee_id' => $this->worker->id, 'date' => '2026-12-03']]])->assertUnprocessable();
+        $this->assertSame('paid', PayrollAbsentDecision::whereDate('date', '2026-12-03')->sole()->decision);
         // Another held day without leave still changes as before.
         $this->decide('paid', ['2026-12-17'], 'Masalah sistem')->assertOk();
     }

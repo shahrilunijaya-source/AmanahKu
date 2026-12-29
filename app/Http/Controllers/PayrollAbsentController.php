@@ -168,10 +168,12 @@ class PayrollAbsentController extends Controller
             ->whereHas('payrollRun', fn ($q) => $q->where('status', '!=', 'finalized'))->get(['employee_id', 'absent_dates'])
             ->flatMap(fn (Payslip $p) => array_map(fn (string $d) => $p->employee_id.'|'.$d, $p->absent_dates ?? []))->flip();
         // Leave still waiting on a held day blocks Unpaid there too, as AbsentDays marks it on a listed day.
-        $waiting = $this->monthRequests($ids->all(), $data['period'], ['submitted', 'verified']);
+        // Over the posted dates, not the period: a held day may sit in another month's draft.
+        $waiting = LeaveRequest::query()->whereIn('employee_id', $ids)->whereIn('status', ['submitted', 'verified'])
+            ->whereDate('date_from', '<=', $days->max('date'))->whereDate('date_to', '>=', $days->min('date'))->get();
         foreach ($days as $d) {
             $listed = collect($candidates[$d['employee_id']]['days'] ?? [])->firstWhere('date', $d['date'])
-                ?? (isset($heldOnDraft[$d['employee_id'].'|'.$d['date']]) ? ['date' => $d['date'], 'pending' => self::dayStatus($waiting->where('employee_id', $d['employee_id']), $d['date']) !== null] : null);
+                ?? (isset($heldOnDraft[$d['employee_id'].'|'.$d['date']]) ? ['date' => $d['date'], 'pending' => $waiting->contains(fn (LeaveRequest $l) => $l->employee_id === $d['employee_id'] && $d['date'] >= $l->date_from->toDateString() && $d['date'] <= $l->date_to->toDateString())] : null);
             if ($listed === null) {
                 return response()->json(['message' => 'A chosen day is no longer a day without clock in. Reload the list.'], 422);
             }
