@@ -783,7 +783,16 @@ trait BuildsWorkData
             // Current staff, plus leavers who have take-on figures so HR can still check them.
             'openingEmployees' => Employee::where(fn ($q) => $q->whereNull('archived_at')
                 ->orWhereIn('id', PayrollOpeningFigure::select('employee_id')))->with(['department', 'employmentType'])->orderBy('name')->get(),
-            'openingFigures' => PayrollOpeningFigure::get()->groupBy('employee_id'),
+            // The take-on rows only; a previous employer's TP3 is edited on the profile.
+            'openingFigures' => PayrollOpeningFigure::where('kind', PayrollOpeningFigure::TAKEON)->get()->groupBy('employee_id'),
+            // TP3 rows, shown above the Take On form so HR does not key the same figures twice.
+            'openingTp3' => PayrollOpeningFigure::where('kind', PayrollOpeningFigure::TP3)->get(['employee_id', 'year', 'gross', 'epf', 'pcb_paid', 'previous_employer'])
+                ->reduce(function (array $byEmployee, PayrollOpeningFigure $o) {
+                    $byEmployee[$o->employee_id][$o->year] = ['gross' => number_format($o->gross, 2), 'epf' => number_format($o->epf, 2),
+                        'pcb' => number_format($o->pcb_paid, 2), 'employer' => $o->previous_employer];
+
+                    return $byEmployee;
+                }, []),
             // PCB reminder: staff whose earlier pay this year is missing (PcbMissingPay), for this month's payroll.
             // Same default payroll month as the Process Payroll wizard.
             'pcbPeriod' => $pcbPeriod = $request->route('screen') === 'payroll-transaction' ? $this->defaultPayrollPeriod() : null,

@@ -6,6 +6,15 @@
 <form method="post" action="{{ route('payroll.opening') }}" style="display:flex;flex-direction:column;gap:10px;">
     @csrf
     <input type="hidden" name="employee_id" value="{{ $p->id }}" />
+    <input type="hidden" name="kind" value="tp3" />
+    {{-- This company's own take-on for the same year, so HR does not key the same figures twice. --}}
+    @foreach (($openingTakeOn ?? collect())->when($o !== null, fn ($rows) => $rows->where('year', $o->year)) as $t)
+        <div data-opening-other="takeon" style="font-size:12.5px;line-height:1.5;padding:10px 12px;border:1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));background:color-mix(in srgb, var(--amber) 8%, #fff);border-radius:8px;color:var(--amber-ink);">
+            <strong>{!! $L('Payroll Figures Take On '.$t->year.' (this company, before AmanahKu)', 'Angka Pembukaan Gaji '.$t->year.' (syarikat ini, sebelum AmanahKu)') !!}:</strong>
+            {!! $L('Gross', 'Kasar') !!} RM {{ number_format($t->gross, 2) }} · {!! $L('EPF', 'KWSP') !!} RM {{ number_format($t->epf, 2) }} · PCB RM {{ number_format($t->pcb_paid, 2) }} · {!! $L('Employer: this company', 'Majikan: syarikat ini') !!}.
+            {!! $L('Do not enter the same figures twice: TP3 is only what the previous employer paid.', 'Jangan masukkan angka yang sama dua kali: TP3 hanya untuk gaji daripada majikan terdahulu.') !!}
+        </div>
+    @endforeach
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 14px;">
         <div><label style="{{ $lbl }}">{!! $L('Year', 'Tahun') !!}</label><input type="number" name="year" required min="2000" max="2100" value="{{ $ov('year', now()->year) }}" {{ $o ? 'readonly' : '' }} style="{{ $fs }}" /></div>
         <div><label style="{{ $lbl }}">{!! $L('Gross', 'Kasar') !!}</label>{!! $num('gross') !!}</div>

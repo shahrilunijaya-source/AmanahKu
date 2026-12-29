@@ -91,7 +91,6 @@
                             <div style="font-size:12.5px;font-weight:600;color:var(--ink);">{{ $r['name'] }}@if ($r['staff_id'])<span style="font-weight:400;color:var(--muted);"> · {{ $r['staff_id'] }}</span>@endif</div>
                             <div style="font-size:12px;color:var(--body);line-height:1.45;margin-top:2px;" x-text="$store.ui.lang==='en' ? @js($r['en']) : @js($r['ms'])">{{ $r['en'] }}</div>
                         </div>
-                        @unless ($r['tp3_gap'])
                         <div style="display:flex;gap:4px 16px;align-items:center;flex-wrap:wrap;">
                             @if ($r['joined'])
                                 <a href="{{ $r['profile_url'] }}" style="color:var(--red);font-size:12.5px;font-weight:500;" x-text="$store.ui.lang==='en' ? 'Fill in TP3' : 'Isi TP3'">Fill in TP3</a>
@@ -100,14 +99,16 @@
                                 <a href="{{ $r['takeon_url'] }}" style="color:var(--red);font-size:12.5px;font-weight:500;" x-text="$store.ui.lang==='en' ? 'Fill in Take On' : 'Isi Angka Pembukaan Gaji'">Fill in Take On</a>
                             @endif
                         </div>
-                        @endunless
+                        {{-- A TP3 joiner's own months go in the take-on row, so there is nothing to mark. --}}
+                        @unless ($r['tp3_gap'])
                         <div>
                             <form method="post" action="{{ route('payroll.pcb-clear') }}" style="margin:0;">
                                 @csrf
                                 <input type="hidden" name="employee_id" value="{{ $r['id'] }}"><input type="hidden" name="year" value="{{ $r['year'] }}">
-                                <button type="submit" class="uj-btn-ghost" style="height:28px;padding:0 10px;font-size:12px;" x-text="$store.ui.lang==='en' ? @js($r['tp3_gap'] ? 'Checked' : 'No other pay this year') : @js($r['tp3_gap'] ? 'Dah semak' : 'Tiada gaji lain tahun ini')">{{ $r['tp3_gap'] ? 'Checked' : 'No other pay this year' }}</button>
+                                <button type="submit" class="uj-btn-ghost" style="height:28px;padding:0 10px;font-size:12px;" x-text="$store.ui.lang==='en' ? 'No other pay this year' : 'Tiada gaji lain tahun ini'">No other pay this year</button>
                             </form>
                         </div>
+                        @endunless
                     </li>
                 @endforeach
             </ul>
@@ -148,6 +149,8 @@
         toggle(k, v) { this.f[k] = this.f[k] === v ? '' : v; },
         get shown() { return this.rows.filter(r => this.hit(r)).length; },
         data: @js($takeOnData),
+        tp3: @js($openingTp3 ?? []),
+        other() { return (this.tp3[this.pick] || {})[this.year] || null; },
         editing: false,
         vals: {},
         hit(r) { return (this.q.trim() === '' || r.h.includes(this.q.trim().toLowerCase())) && ['s', 't', 'd'].every(k => !this.f[k] || r[k] === this.f[k]); },
@@ -342,6 +345,7 @@
                 @csrf
                 <input type="hidden" name="employee_id" :value="pick" />
                 <input type="hidden" name="year" :value="year" />
+                <input type="hidden" name="kind" value="takeon" />
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <button type="button" @click="year--" :disabled="editing || year <= years[0]" class="uj-btn-ghost" style="height:30px;width:32px;padding:0;font-size:14px;" aria-label="Previous year">‹</button>
                     <button type="button" @click="year++" :disabled="editing || year >= years[years.length - 1]" class="uj-btn-ghost" style="height:30px;width:32px;padding:0;font-size:14px;" aria-label="Next year">›</button>
@@ -354,6 +358,14 @@
                         <button type="button" x-show="editing" x-cloak @click="editing = false" class="uj-btn-ghost" style="height:30px;padding:0 12px;font-size:12px;" x-text="$store.ui.lang==='en' ? 'Cancel' : 'Batal'">Cancel</button>
                         <button type="submit" x-show="editing" x-cloak class="uj-btn-primary" style="height:30px;padding:0 16px;font-size:12px;" x-text="$store.ui.lang==='en' ? 'Save' : 'Simpan'">Save</button>
                     </div>
+                </div>
+                {{-- The previous employer's TP3 for the same person and year, so HR does not key the same figures twice. --}}
+                <div x-show="other()" x-cloak data-opening-other="tp3" style="margin-top:14px;font-size:12.5px;line-height:1.5;padding:10px 12px;border:1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));background:color-mix(in srgb, var(--amber) 8%, #fff);border-radius:8px;color:var(--amber-ink);">
+                    <template x-if="other()"><span>
+                        <strong x-text="($store.ui.lang==='en' ? 'Previous employer\'s TP3 ' : 'TP3 majikan terdahulu ') + year + ':'"></strong>
+                        <span x-text="($store.ui.lang==='en' ? 'Gross' : 'Kasar') + ' RM ' + other().gross + ' · ' + ($store.ui.lang==='en' ? 'EPF' : 'KWSP') + ' RM ' + other().epf + ' · PCB RM ' + other().pcb + ' · ' + ($store.ui.lang==='en' ? 'Employer: ' : 'Majikan: ') + (other().employer || '—') + '.'"></span>
+                        <span x-text="$store.ui.lang==='en' ? 'Do not enter the same figures twice: Take On is only what this company paid.' : 'Jangan masukkan angka yang sama dua kali: Angka Pembukaan Gaji hanya untuk gaji daripada syarikat ini.'"></span>
+                    </span></template>
                 </div>
                 <div style="margin:14px 0;">
                     @include('partials.hint', [
@@ -504,7 +516,7 @@
      */
     (() => {
         const register = () => Alpine.data('takeOnImport', (cfg) => ({
-            fields: cfg.fields, allNames: false, rows: null, staff: [], byId: {}, tp3: [], err: '', busy: false, view: 'all',
+            fields: cfg.fields, allNames: false, rows: null, staff: [], byId: {}, err: '', busy: false, view: 'all',
             pk: { row: null, el: null, q: '', idx: 0, style: '' },
             views: [
                 { key: 'needs', en: 'Needs you', ms: 'Perlu tindakan' },
@@ -525,7 +537,6 @@
                     if (Math.abs(parts - v.gross) > 0.005) e.gross = `BASIC + BONUS + ALLOWANCE + MEDICAL + MILEAGE + OTHERS = ${this.fmt(parts)}, but GROSS is ${this.fmt(v.gross)} (${this.fmt(Math.abs(parts - v.gross))} apart).`;
                     if (v.unpaid > v.basic) e.unpaid = 'UNPAID LEAVE is more than BASIC.';
                 }
-                if (this.tp3.includes(Number(r.employee_id))) e.employee_id = `Already has a previous employer's Form TP3 for ${this.year}. Enter their figures by hand.`;
                 return { ...e, ...r.server };
             },
             status(r) {
@@ -600,7 +611,7 @@
                 const body = new FormData(); body.append('file', f); body.append('year', this.year);
                 const { ok, j } = await this.send(cfg.previewUrl, body);
                 if (!ok) return;
-                this.staff = j.staff; this.tp3 = j.tp3; this.byId = Object.fromEntries(j.staff.map(s => [s.id, s]));
+                this.staff = j.staff; this.byId = Object.fromEntries(j.staff.map(s => [s.id, s]));
                 this.rows = j.rows.map(r => ({ ...r, employee_id: r.employee_id ? String(r.employee_id) : '', skipped: false, server: {} }));
                 this.view = this.tally().needs ? 'needs' : 'all';
             },

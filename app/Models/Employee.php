@@ -593,8 +593,10 @@ class Employee extends Model
             ->whereNotIn('status', ['rejected', 'cancelled'])
             ->whereYear('date', $year)
             ->sum('amount');
+        // Summed over the year's opening rows: only the take-on screen fills it in, but a row
+        // shared with a TP3 before the two were split may still carry it.
         $takeOn = (float) PayrollOpeningFigure::where('tenant_id', $this->tenant_id)
-            ->where('employee_id', $this->id)->where('year', $year)->value('medical_claimed');
+            ->where('employee_id', $this->id)->where('year', $year)->sum('medical_claimed');
 
         return round($here + $takeOn, 2);
     }

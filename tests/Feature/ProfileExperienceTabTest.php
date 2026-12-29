@@ -52,7 +52,7 @@ class ProfileExperienceTabTest extends TestCase
         $e = $this->emp('Adibah');
         $e->salaryStructure()->create(['tenant_id' => $this->tenant->id, 'basic_salary' => 3000, 'bank_name' => 'Maybank', 'bank_account_no' => '112233445566']);
         $e->certificates()->create(['tenant_id' => $this->tenant->id, 'name' => 'AWS SAA']);
-        PayrollOpeningFigure::create(['tenant_id' => $this->tenant->id, 'employee_id' => $e->id, 'year' => 2025, 'gross' => 12000]);
+        PayrollOpeningFigure::create(['tenant_id' => $this->tenant->id, 'employee_id' => $e->id, 'year' => 2025, 'kind' => PayrollOpeningFigure::TP3, 'gross' => 12000]);
         $this->get("/app/profile?emp={$e->id}")->assertOk()
             ->assertSee('data-tab="bank"', false)->assertSee('data-tab="experience"', false)
             ->assertSee('112233445566')->assertSee('name="bank_holder_name"', false)

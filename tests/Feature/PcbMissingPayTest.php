@@ -110,7 +110,8 @@ class PcbMissingPayTest extends TestCase
         $this->assertSame([], $this->listed());
     }
 
-    public function test_tp3_joiner_with_own_months_missing_has_no_fill_in_link_and_a_checked_button(): void
+    /** Two opening rows (29 Dec): the TP3 joiner's own months go in the take-on row, so the link is back and there is no button. */
+    public function test_tp3_joiner_with_own_months_missing_gets_the_take_on_link_and_leaves_once_it_is_filled(): void
     {
         $this->travelTo('2026-12-29 10:00');
         PayrollRun::create(['tenant_id' => $this->tenant->id, 'period' => '2026-11', 'kind' => 'monthly'])->forceFill(['status' => 'draft'])->save();
@@ -120,13 +121,29 @@ class PcbMissingPayTest extends TestCase
 
         $row = app(PcbMissingPay::class)->forPeriod('2026-12')[0];
         $this->assertTrue($row['tp3_gap']);
-        $this->assertSame('TP3 dah ada. Gaji Sep–Nov 2026 di sini belum ada dalam sistem.', $row['ms']);
+        $this->assertSame('TP3 dah ada. Gaji Sep–Nov 2026 di sini belum ada dalam sistem. Isi Angka Pembukaan Gaji.', $row['ms']);
 
-        $page = $this->asHr()->get('/app/payroll-transaction?tab=takeon')->assertOk()->assertSee('Dah semak')
-            ->assertDontSee('Tiada gaji lain tahun ini');
+        $page = $this->asHr()->get('/app/payroll-transaction?tab=takeon')->assertOk();
         $box = substr($page->getContent(), strpos($page->getContent(), 'id="pcb-title"'), 20000);
-        $this->assertStringNotContainsString('tab=takeon&amp;emp='.$e->id, substr($box, 0, strpos($box, '</section>')));
-        $this->assertStringNotContainsString('tab=experience', substr($box, 0, strpos($box, '</section>')));
+        $box = substr($box, 0, strpos($box, '</section>'));
+        $this->assertStringContainsString('tab=takeon&amp;emp='.$e->id, $box);
+        $this->assertStringContainsString('Isi Angka Pembukaan Gaji', $box);
+        $this->assertStringNotContainsString('tab=experience', $box);
+        $this->assertStringNotContainsString('Dah semak', $box);
+        $this->assertStringNotContainsString('Tiada gaji lain tahun ini', $box);
+
+        // Take On saves the take-on row next to the TP3, and the person leaves the list.
+        $this->asHr()->post('/app/payroll/opening', ['employee_id' => $e->id, 'year' => 2026, 'kind' => 'takeon', 'gross' => 15000])->assertSessionHasNoErrors();
+        $this->assertSame(2, PayrollOpeningFigure::where('employee_id', $e->id)->count());
+        $this->assertSame([], $this->listed());
+    }
+
+    /** A "Dah semak" mark made before the take-on row existed still takes them off, and Undo still works. */
+    public function test_an_existing_checked_mark_on_a_tp3_joiner_keeps_working(): void
+    {
+        $e = $this->staff('Joiner', '2026-07-01');
+        PayrollOpeningFigure::create(['employee_id' => $e->id, 'year' => 2026, 'gross' => 30000, 'previous_employer' => 'Old Co']);
+        $this->pay([$e], [7, 8]);
 
         $this->asHr()->post('/app/payroll/pcb-clear', ['employee_id' => $e->id, 'year' => 2026])->assertSessionHas('ok.en', 'Joiner: checked for 2026. Taken off the PCB reminder.');
         $this->assertTrue(AuditLog::where('action', 'Marked checked (PCB reminder)')->exists());

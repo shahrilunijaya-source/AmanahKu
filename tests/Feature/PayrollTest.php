@@ -413,25 +413,52 @@ class PayrollTest extends TestCase
         $this->assertSame('C1234567890', $row->previous_employer_tin);
     }
 
-    /** The Take On tab saves EA lines without wiping what the profile's TP3 form set, and the other way round. */
-    public function test_take_on_tab_saves_ea_lines_and_keeps_fields_it_did_not_send(): void
+    /** Two opening rows (29 Dec): the profile's TP3 form and the Take On tab each edit their own row, never the other's. */
+    public function test_tp3_form_and_take_on_tab_each_edit_their_own_row(): void
     {
         $this->actingHr()->post('/app/payroll/opening', [
-            'employee_id' => $this->emp1->id, 'year' => 2026, 'previous_employer' => 'Acme Prior Sdn Bhd', 'additional_epf' => 220,
-        ])->assertRedirect();
+            'employee_id' => $this->emp1->id, 'year' => 2026, 'kind' => 'tp3', 'previous_employer' => 'Acme Prior Sdn Bhd', 'gross' => 18000, 'additional_epf' => 220,
+        ])->assertSessionHasNoErrors();
         $this->actingHr()->post('/app/payroll/opening', [
-            'employee_id' => $this->emp1->id, 'year' => 2026, 'gross' => 24000,
+            'employee_id' => $this->emp1->id, 'year' => 2026, 'kind' => 'takeon', 'gross' => 24000,
             'ea' => ['b1c' => '1600', 'b3' => '0', 'b3_details' => '', 'b1c_details' => 'Phone allowance', 'employer_epf' => '3120'],
         ])->assertSessionHasNoErrors();
 
-        $row = PayrollOpeningFigure::where('employee_id', $this->emp1->id)->firstOrFail();
-        $this->assertSame(24000.0, $row->gross);
-        $this->assertSame(220.0, $row->additional_epf);
-        $this->assertSame('Acme Prior Sdn Bhd', $row->previous_employer);
-        $this->assertSame(['b1c' => '1600', 'b1c_details' => 'Phone allowance', 'employer_epf' => '3120'], $row->ea_lines);
+        $rows = PayrollOpeningFigure::where('employee_id', $this->emp1->id)->get()->keyBy('kind');
+        $this->assertCount(2, $rows);
+        $this->assertSame(18000.0, $rows['tp3']->gross);
+        $this->assertSame(220.0, $rows['tp3']->additional_epf);
+        $this->assertSame('Acme Prior Sdn Bhd', $rows['tp3']->previous_employer);
+        $this->assertNull($rows['tp3']->ea_lines);
+        $this->assertSame(24000.0, $rows['takeon']->gross);
+        $this->assertSame(0.0, $rows['takeon']->additional_epf);
+        $this->assertNull($rows['takeon']->previous_employer);
+        $this->assertSame(['b1c' => '1600', 'b1c_details' => 'Phone allowance', 'employer_epf' => '3120'], $rows['takeon']->ea_lines);
 
-        $this->actingHr()->post('/app/payroll/opening', ['employee_id' => $this->emp1->id, 'year' => 2026, 'ea' => ['nope' => 1]])
+        // Editing the TP3 again leaves the take-on row as it was, and the other way round.
+        $this->actingHr()->post('/app/payroll/opening', ['employee_id' => $this->emp1->id, 'year' => 2026, 'kind' => 'tp3', 'gross' => 19000])->assertSessionHasNoErrors();
+        $this->actingHr()->post('/app/payroll/opening', ['employee_id' => $this->emp1->id, 'year' => 2026, 'kind' => 'takeon', 'pcb_paid' => 900])->assertSessionHasNoErrors();
+        $rows = PayrollOpeningFigure::where('employee_id', $this->emp1->id)->get()->keyBy('kind');
+        $this->assertSame(19000.0, $rows['tp3']->gross);
+        $this->assertSame(0.0, $rows['tp3']->pcb_paid);
+        $this->assertSame(24000.0, $rows['takeon']->gross);
+        $this->assertSame(900.0, $rows['takeon']->pcb_paid);
+        $this->assertSame(1600.0, $rows['takeon']->line('b1c'));
+
+        $this->actingHr()->post('/app/payroll/opening', ['employee_id' => $this->emp1->id, 'year' => 2026, 'kind' => 'takeon', 'ea' => ['nope' => 1]])
             ->assertSessionHasErrors('ea');
+        $this->actingHr()->post('/app/payroll/opening', ['employee_id' => $this->emp1->id, 'year' => 2026, 'kind' => 'other'])
+            ->assertSessionHasErrors('kind');
+    }
+
+    /** A post without a kind (an old page still open) keeps the old rule: a named previous employer is a TP3. */
+    public function test_opening_post_without_a_kind_uses_the_old_rule(): void
+    {
+        $this->actingHr()->post('/app/payroll/opening', ['employee_id' => $this->emp1->id, 'year' => 2026, 'previous_employer' => 'Acme Prior', 'gross' => 100])->assertSessionHasNoErrors();
+        $this->actingHr()->post('/app/payroll/opening', ['employee_id' => $this->emp1->id, 'year' => 2026, 'gross' => 200])->assertSessionHasNoErrors();
+
+        $this->assertSame(['takeon' => 200.0, 'tp3' => 100.0], PayrollOpeningFigure::where('employee_id', $this->emp1->id)->orderBy('kind')->pluck('gross', 'kind')->all());
+        $this->assertTrue(AuditLog::where('action', 'Updated payroll opening figures')->where('target', 'like', '% · 2026 · TP3')->exists());
     }
 
     /** Take-on B1(c) allowances are taxable pay this year, so they raise ∑Y like gross does. */
