@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property array<string, float>|null $cp38_applied
  * @property list<int>|null $overtime_request_ids
  * @property list<int>|null $unpaid_leave_request_ids
+ * @property list<string>|null $absent_dates days without clock in HR confirmed as unpaid (Y-m-d)
  *
  * pcb_exempt_amount is declared here because its migration adds the column from an arrow
  * function (2026_10_02_100002), which the schema reader does not follow — the column and
@@ -66,6 +67,7 @@ class Payslip extends Model
             'unpaid_deduction' => 'float',
             'unpaid_leave_request_ids' => 'array',
             'pulled_unpaid_days' => 'float',
+            'absent_dates' => 'array',
             'unpaid_days_overridden' => 'boolean',
             'fixed_deductions_total' => 'float',
             'hrdf_levy' => 'float',

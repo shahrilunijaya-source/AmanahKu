@@ -1,4 +1,4 @@
-{{-- Bulk joined date update (JoinedDateBulkUpdate): template download, upload, preview, confirm.
+{{-- Bulk joined and confirmation date update (JoinedDateBulkUpdate): template download, upload, preview, confirm.
      Uses the .sl-drop / .sl-report styles from screens/staff-load. --}}
 @php
     $jdPreview = session('joined_dates_preview');
@@ -11,8 +11,8 @@
         : '—';
 @endphp
 <div class="uj-card" style="padding:20px;margin-bottom:16px;" x-data="{ file: null, busy: false }">
-    <h3 class="uj-card-title" style="margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Bulk update joined dates' : 'Kemas kini tarikh menyertai secara pukal'">Bulk update joined dates</span></h3>
-    <p style="font-size:12.5px;color:var(--muted);margin:0 0 14px;max-width:75ch;"><span x-text="$store.ui.lang==='en' ? 'Download the template. It lists every current staff member with their joined date today. Paste the new dates into the New joined date column as dd/mm/yyyy (or as Excel dates), leave a row blank to keep its date, then upload it. You see what will change before anything is saved.' : 'Muat turun templat. Ia menyenaraikan setiap staf semasa dengan tarikh menyertai mereka sekarang. Tampal tarikh baharu dalam lajur New joined date sebagai dd/mm/yyyy (atau tarikh Excel), biarkan kosong untuk mengekalkan tarikh, kemudian muat naik. Anda melihat apa yang akan berubah sebelum apa-apa disimpan.'">Download the template, paste the new dates, upload it, check the preview, then confirm.</span></p>
+    <h3 class="uj-card-title" style="margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Bulk update joined and confirmation dates' : 'Kemas kini tarikh menyertai dan pengesahan secara pukal'">Bulk update joined and confirmation dates</span></h3>
+    <p style="font-size:12.5px;color:var(--muted);margin:0 0 14px;max-width:75ch;"><span x-text="$store.ui.lang==='en' ? 'Download the template. It lists every current staff member with their joined and confirmation dates today. Paste the new dates into the New joined date and New confirmation date columns as dd/mm/yyyy (or as Excel dates), leave a cell blank to keep its date, then upload it. A confirmation date only corrects the record: status and salary stay as they are, and staff on probation are confirmed through Progression > Confirmation. You see what will change before anything is saved.' : 'Muat turun templat. Ia menyenaraikan setiap staf semasa dengan tarikh menyertai dan tarikh pengesahan mereka sekarang. Tampal tarikh baharu dalam lajur New joined date dan New confirmation date sebagai dd/mm/yyyy (atau tarikh Excel), biarkan sel kosong untuk mengekalkan tarikh, kemudian muat naik. Tarikh pengesahan hanya membetulkan rekod: status dan gaji kekal, dan staf dalam percubaan disahkan melalui Kemajuan Kerjaya > Pengesahan. Anda melihat apa yang akan berubah sebelum apa-apa disimpan.'">Download the template, paste the new dates, upload it, check the preview, then confirm.</span></p>
     <p style="font-size:12.5px;color:var(--ink);margin:-6px 0 14px;"><span x-text="$store.ui.lang==='en' ? 'Day first: 05/11/2018 is 5 November 2018.' : 'Hari dahulu: 05/11/2018 ialah 5 November 2018.'">Day first: 05/11/2018 is 5 November 2018.</span></p>
     <form method="post" action="{{ route('employees.joined-dates.preview') }}" enctype="multipart/form-data" @submit="busy = true" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
         @csrf
@@ -37,7 +37,7 @@
                 @if ($jdCounts->get('change'))
                     <span x-text="$store.ui.lang==='en' ? @js('Confirm saves only the '.$jdCounts->get('change').' rows marked Will change. Rows with an error and rows with no change are not touched.') : @js('Sahkan hanya menyimpan '.$jdCounts->get('change').' baris bertanda Akan berubah. Baris dengan ralat dan baris tanpa perubahan tidak disentuh.')"></span>
                 @else
-                    <span x-text="$store.ui.lang==='en' ? 'Nothing to save: no row would change a joined date. Fix the rows with an error and upload again.' : 'Tiada apa untuk disimpan: tiada baris yang mengubah tarikh menyertai. Betulkan baris dengan ralat dan muat naik semula.'"></span>
+                    <span x-text="$store.ui.lang==='en' ? 'Nothing to save: no row would change a date. Fix the rows with an error and upload again.' : 'Tiada apa untuk disimpan: tiada baris yang mengubah tarikh. Betulkan baris dengan ralat dan muat naik semula.'"></span>
                 @endif
                 <span x-text="$store.ui.lang==='en' ? 'Past payslips and leave balances are not recalculated.' : 'Slip gaji dan baki cuti yang lalu tidak dikira semula.'"></span>
             </p>
@@ -47,8 +47,10 @@
                         <th style="width:56px;" x-text="$store.ui.lang==='en' ? 'Row' : 'Baris'">Row</th>
                         <th x-text="$store.ui.lang==='en' ? 'Staff ID' : 'ID Staf'">Staff ID</th>
                         <th x-text="$store.ui.lang==='en' ? 'Name' : 'Nama'">Name</th>
-                        <th x-text="$store.ui.lang==='en' ? 'Current' : 'Semasa'">Current</th>
-                        <th x-text="$store.ui.lang==='en' ? 'New' : 'Baharu'">New</th>
+                        <th x-text="$store.ui.lang==='en' ? 'Joined: current' : 'Menyertai: semasa'">Joined: current</th>
+                        <th x-text="$store.ui.lang==='en' ? 'Joined: new' : 'Menyertai: baharu'">Joined: new</th>
+                        <th x-text="$store.ui.lang==='en' ? 'Confirmed: current' : 'Disahkan: semasa'">Confirmed: current</th>
+                        <th x-text="$store.ui.lang==='en' ? 'Confirmed: new' : 'Disahkan: baharu'">Confirmed: new</th>
                         <th style="width:120px;" x-text="$store.ui.lang==='en' ? 'Result' : 'Keputusan'">Result</th>
                         <th x-text="$store.ui.lang==='en' ? 'Reason' : 'Sebab'">Reason</th>
                     </tr></thead>
@@ -60,6 +62,8 @@
                                 <td style="font-weight:500;">{{ $r['name'] !== '' ? $r['name'] : '—' }}</td>
                                 <td style="white-space:nowrap;">{!! $jdDate($r['current']) !!}</td>
                                 <td style="white-space:nowrap;font-weight:500;">{!! $jdDate($r['new']) !!}</td>
+                                <td style="white-space:nowrap;">{!! $jdDate($r['current_confirmed'] ?? null) !!}</td>
+                                <td style="white-space:nowrap;font-weight:500;">{!! $jdDate($r['new_confirmed'] ?? null) !!}</td>
                                 <td><span class="uj-stamp" data-tone="{{ $jdStamp[$r['outcome']][0] }}" x-text="$store.ui.lang==='en' ? @js($jdStamp[$r['outcome']][1]) : @js($jdStamp[$r['outcome']][2])">{{ $jdStamp[$r['outcome']][1] }}</span></td>
                                 <td style="color:{{ $r['outcome'] === 'error' ? 'var(--error)' : 'var(--muted)' }};">{{ $r['reason'] ?? '—' }}</td>
                             </tr>
@@ -71,7 +75,7 @@
                 <form method="post" action="{{ route('employees.joined-dates.apply') }}" style="margin-top:12px;">
                     @csrf
                     <input type="hidden" name="token" value="{{ $jdPreview['token'] }}" />
-                    <button type="submit" class="uj-btn-primary" style="height:40px;padding:0 20px;font-size:13.5px;"><span x-text="$store.ui.lang==='en' ? @js('Confirm and update '.$jdCounts->get('change').' joined dates') : @js('Sahkan dan kemas kini '.$jdCounts->get('change').' tarikh menyertai')">Confirm</span></button>
+                    <button type="submit" class="uj-btn-primary" style="height:40px;padding:0 20px;font-size:13.5px;"><span x-text="$store.ui.lang==='en' ? @js('Confirm and update '.$jdCounts->get('change').' staff') : @js('Sahkan dan kemas kini '.$jdCounts->get('change').' staf')">Confirm</span></button>
                 </form>
             @endif
         </section>

@@ -100,6 +100,25 @@
                     </form>
                     @error('payment_date')<div style="flex-basis:100%;font-size:12px;color:var(--error-ink);">{{ $message }}</div>@enderror
                 </div>
+                {{-- Confirmed days without clock in that would no longer be absent: finalize refuses until these payslips are recalculated. --}}
+                @php $absentStale = session('absentStale')[$r->id] ?? ($payoutAbsentStale[$r->id] ?? []); @endphp
+                @if ($absentStale !== [])
+                    <div role="alert" style="margin-top:10px;padding:10px 12px;background:var(--red-tint);border:1px solid var(--red);border-radius:8px;font-size:12.5px;color:var(--ink);">
+                        <div style="font-weight:600;color:var(--error-ink);" x-text="$store.ui.lang==='en' ? 'Not ready to finalize: these confirmed days without clock in are no longer absent days, so they must not be cut.' : 'Belum boleh finalize: hari tanpa clock in yang disahkan ini bukan lagi hari tidak hadir, jadi tidak boleh dipotong.'">Not ready to finalize: these confirmed days without clock in are no longer absent days, so they must not be cut.</div>
+                        <ul style="margin:6px 0 8px;padding-left:18px;">
+                            @foreach ($absentStale as $staleSlip)
+                                <li><b>{{ $staleSlip['name'] }}</b>:
+                                    @foreach ($staleSlip['dates'] as [$staleEn, $staleMs])
+                                        <span x-text="$store.ui.lang==='en' ? @js($staleEn) : @js($staleMs)">{{ $staleEn }}</span>@unless ($loop->last), @endunless
+                                    @endforeach
+                                </li>
+                            @endforeach
+                        </ul>
+                        <form method="post" action="{{ route('payroll.runs.recheck-absent', $r) }}">@csrf
+                            <button class="uj-btn-primary uj-payout-btn" data-tip-wrap :data-tip="{{ $tip('Recalculates only these payslips. Every override you typed stays; only these dates stop being cut. Then finalize.', 'Kira semula payslip ini sahaja. Semua tindihan yang anda taip kekal; hanya tarikh ini tidak lagi dipotong. Kemudian finalize.') }}" x-text="$store.ui.lang==='en' ? 'Recalculate these payslips' : 'Kira semula slip ini'">Recalculate these payslips</button>
+                        </form>
+                    </div>
+                @endif
             @elseif (! $r->isPublished() || ! $r->paid_at)
                 <div class="uj-payout-actions">
                     @unless ($r->isPublished())

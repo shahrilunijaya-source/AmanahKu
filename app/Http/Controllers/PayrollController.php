@@ -23,6 +23,7 @@ use App\Models\PayslipLine;
 use App\Models\SalaryStructure;
 use App\Notifications\PayslipPublished;
 use App\Services\FeatureManager;
+use App\Services\Payroll\AbsentDays;
 use App\Services\Payroll\EpfCalculator;
 use App\Services\Payroll\ExemptionCap;
 use App\Services\Payroll\HrdCorpLevy;
@@ -44,6 +45,7 @@ use App\Support\StatutoryOptions;
 use App\Tenancy\CurrentTenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -985,6 +987,11 @@ class PayrollController extends Controller
             'pull_claims' => ['nullable', 'boolean'],
             'pull_overtime' => ['nullable', 'boolean'],
             'pull_unpaid' => ['nullable', 'boolean'],
+            'pull_absent' => ['nullable', 'boolean'],
+            // Pull Absent As Unpaid: the no-clock-in days HR ticked, per employee id.
+            'absent_days' => ['nullable', 'array'],
+            'absent_days.*' => ['array'],
+            'absent_days.*.*' => ['date_format:Y-m-d'],
             'exclude_employee_ids' => ['nullable', 'array'],
             'exclude_employee_ids.*' => ['integer', Rule::exists('employees', 'id')->where('tenant_id', $tid)],
             // Process Payroll wizard: when sent, the run covers only these people.
@@ -997,6 +1004,11 @@ class PayrollController extends Controller
         // A tick that was never sent counts as on, so a post without the ticks pulls everything as before.
         $pulls = collect(PayrollRun::PULL_SOURCES)->mapWithKeys(fn (string $s) => [$s => $request->boolean('pull_'.$s, true)])->all();
         $kind = $data['kind'] ?? 'monthly';
+        // Unlike the other ticks, a missing absent tick is off: nothing is cut unless HR asked for it.
+        if ($request->boolean('pull_absent', false) && in_array($kind, ['monthly', 'final'], true)) {
+            $pulls['absent'] = true;
+        }
+        $absentPosted = ($pulls['absent'] ?? false) ? ($data['absent_days'] ?? []) : [];
 
         // Spec F10: a final pay run is for one leaver whose last working day falls inside
         // the period, and there is only ever one of them per person.
@@ -1068,6 +1080,9 @@ class PayrollController extends Controller
                 $problems[] = $row['employee']->name.': '.implode(', ', $row['blocking']);
             }
         }
+        if (array_diff(array_map('intval', array_keys($absentPosted)), $inThisRun) !== []) {
+            return back()->withErrors(['absent_days' => 'Days without clock in were sent for someone who is not in this run. Nothing was created.'])->withInput();
+        }
         if ($problems !== []) {
             return back()->withErrors(['readiness' => 'Not ready to run payroll. '.implode(' · ', $problems)])->withInput();
         }
@@ -1087,11 +1102,12 @@ class PayrollController extends Controller
         $hrdfRate = HrdCorpLevy::rate((string) app(FeatureManager::class)->value($tenant, 'payroll.hrdf'));
 
         $overtimeWarnings = [];
+        $absentRefused = [];
         // EA s.20: a leaver's wages are due on the day the contract ends, so that is the
         // pay date unless HR typed one in.
         $finalPayDate = $leaver === null ? null : $this->lastWorkingDayFor($leaver, $data['period'])?->toDateString();
 
-        $run = DB::transaction(function () use ($tid, $data, $kind, $leaver, $finalPayDate, $employees, $periodEnd, $catalog, $pulls, $excluded, $hrdfRate, &$overtimeWarnings) {
+        $run = DB::transaction(function () use ($tid, $data, $kind, $leaver, $finalPayDate, $employees, $periodEnd, $catalog, $pulls, $excluded, $hrdfRate, $absentPosted, &$overtimeWarnings, &$absentRefused) {
             // Two runs created at the same moment would both read the claims already taken
             // before either wrote a payslip, and pay the same claim twice. The company row
             // lock makes the second wait until the first has committed its payslips.
@@ -1136,7 +1152,11 @@ class PayrollController extends Controller
                     throw ValidationException::withMessages(['period' => 'Nobody is due a mid-month advance for '.$this->periodStart($run->period)->format('F Y').'. Everyone chosen joined after the cutoff day or had left before the month began.']);
                 }
             } else {
-                $this->buildMonthlyPayslips($run, $employees, $periodEnd, $catalog, $pulls, $hrdfRate, $overtimeWarnings);
+                $this->buildMonthlyPayslips($run, $employees, $periodEnd, $catalog, $pulls, $hrdfRate, $overtimeWarnings, $absentPosted, $absentRefused);
+                $absentCut = $run->payslips()->whereNotNull('absent_dates')->get(['absent_dates']);
+                if ($absentCut->isNotEmpty()) {
+                    AuditLog::record('Confirmed days without clock in as unpaid', $run->label.' · '.$absentCut->sum(fn (Payslip $p) => count($p->absent_dates)).' days for '.$absentCut->count().' staff');
+                }
             }
 
             $this->recalcTotals($run);
@@ -1153,6 +1173,9 @@ class PayrollController extends Controller
         }
         if ($overtimeWarnings !== []) {
             $msg .= ' Warning: overtime above the 104-hour monthly limit for '.implode(', ', $overtimeWarnings).'.';
+        }
+        if ($absentRefused !== []) {
+            $msg .= ' Not cut, no longer a day without clock in: '.implode('; ', $absentRefused).'.';
         }
 
         return redirect()->route('app.screen', ['screen' => 'payroll-process', 'tab' => 'monthly', 'step' => 'results', 'run' => $run->id])
@@ -1232,10 +1255,16 @@ class PayrollController extends Controller
      * @param  Collection<string, PayrollItem>  $catalog
      * @param  array<string, bool>  $pulls
      * @param  list<string>  $overtimeWarnings
+     * @param  array<int|string, list<string>>  $absentPosted  ticked days without clock in, per employee id
+     * @param  list<string>  $absentRefused  filled with the ticked days that are no longer cuttable
      */
-    private function buildMonthlyPayslips(PayrollRun $run, Collection $employees, Carbon $periodEnd, Collection $catalog, array $pulls, float $hrdfRate, array &$overtimeWarnings): void
+    private function buildMonthlyPayslips(PayrollRun $run, Collection $employees, Carbon $periodEnd, Collection $catalog, array $pulls, float $hrdfRate, array &$overtimeWarnings, array $absentPosted = [], array &$absentRefused = []): void
     {
         $period = $run->period;
+        // Decided again here, inside the company lock: only a day that is still a candidate is cut.
+        $absentCandidates = $absentPosted === [] ? [] : app(AbsentDays::class)->candidates(
+            $employees, $period, null, null, $run->isFinal() ? $this->lastWorkingDayFor($employees->first(), $period)?->toDateString() : null
+        );
         // Claims already attached to any run must never be pulled again — prevents
         // double reimbursement across concurrent or sequential draft runs.
         $usedClaimIds = Payslip::whereNotNull('claim_ids')
@@ -1270,6 +1299,11 @@ class PayrollController extends Controller
             }
             $unpaidLeaveRequests = $pulls['unpaid'] ? $this->pullableUnpaidLeaveFor($employee, $period, $usedLeaveIds) : collect();
             $pulledUnpaidDays = round($unpaidLeaveRequests->sum(fn (LeaveRequest $l) => (float) $l->days), 2);
+            [$absentDates, $refused] = AbsentDays::confirm($absentCandidates[$employee->id] ?? null, $absentPosted[$employee->id] ?? []);
+            if ($refused !== []) {
+                $absentRefused[] = $employee->name.': '.implode(', ', $refused);
+            }
+            $pulledUnpaidDays += count($absentDates);
 
             $age = $employee->date_of_birth === null ? null : (int) $employee->date_of_birth->diffInYears($periodEnd);
             // electedBefore1998 has no column — no tenant has data going back that far,
@@ -1375,6 +1409,7 @@ class PayrollController extends Controller
                 'pulled_overtime_hours' => $pulledOvertimeHours,
                 'unpaid_leave_request_ids' => $unpaidLeaveRequests->pluck('id')->all() ?: null,
                 'pulled_unpaid_days' => $pulledUnpaidDays,
+                'absent_dates' => $absentDates ?: null,
             ])->save();
             $this->writePayslipLines($payslip, $comp, $ftLines, $itLines, $catalog);
         }
@@ -1563,7 +1598,12 @@ class PayrollController extends Controller
     {
         $this->authorizeAdmin($request);
         $this->assertTenant($payslip);
-        $this->assertPayslipEditable($payslip);
+        // recheckAbsentDays() recalculates a locked payslip too: dropping a day that is no longer absent only lowers the cut.
+        if ($request->attributes->get('absent_recheck')) {
+            abort_unless($payslip->payrollRun->isEditable(), 422, 'This payroll run is finalized and locked.');
+        } else {
+            $this->assertPayslipEditable($payslip);
+        }
         // Spec F10: a bonus payslip is nothing but the individual transactions flagged for
         // the bonus run — recomputing it through the monthly path would put SOCSO/EIS and
         // the levy back on it and tax the bonus as normal pay. Change the transaction and
@@ -1658,10 +1698,11 @@ class PayrollController extends Controller
             $overrideInputs[$key] = $request->has($key) ? ($data[$key] ?? null) : $payslip->{$key};
         }
 
+        $absentDropped = [];
         $comp = DB::transaction(function () use (
             $request, $data, $payslip, $overrideInputs, $structure, $epfPart, $periodEnd,
             $overtimeOverridden, $rawOvertimeHours, $rawOvertimeMultiplier, $unpaidOverridden, $rawUnpaidDays,
-            $basicOverridden, $rawBasic, $resetBasic,
+            $basicOverridden, $rawBasic, $resetBasic, &$absentDropped,
         ) {
             if ($structure !== null) {
                 $structure->fill(array_filter([
@@ -1674,15 +1715,34 @@ class PayrollController extends Controller
                 }
             }
 
-            $overtimeRequests = ! $payslip->payrollRun->pulls('overtime') ? collect() : $this->pullableOvertimeFor(
-                $payslip->employee, $payslip->payrollRun->period, $this->usedOvertimeIds($payslip->id)
-            );
+            // recheckAbsentDays() changes only the absent days: the overtime and unpaid leave this payslip already holds stay as they are.
+            $recheck = (bool) $request->attributes->get('absent_recheck');
+            $overtimeRequests = match (true) {
+                $recheck => OvertimeRequest::whereIn('id', $payslip->overtime_request_ids ?? [])->get(),
+                ! $payslip->payrollRun->pulls('overtime') => collect(),
+                default => $this->pullableOvertimeFor($payslip->employee, $payslip->payrollRun->period, $this->usedOvertimeIds($payslip->id)),
+            };
             $pulledOvertimeGroups = $this->overtimeGroups($overtimeRequests);
             $pulledOvertimeHours = round($overtimeRequests->sum(fn (OvertimeRequest $o) => (float) $o->hours), 2);
-            $unpaidLeaveRequests = ! $payslip->payrollRun->pulls('unpaid') ? collect() : $this->pullableUnpaidLeaveFor(
-                $payslip->employee, $payslip->payrollRun->period, $this->usedUnpaidLeaveIds($payslip->id)
-            );
-            $pulledUnpaidDays = round($unpaidLeaveRequests->sum(fn (LeaveRequest $l) => (float) $l->days), 2);
+            // Confirmed days without clock in stay, unless one stopped being a candidate (e.g. leave approved since).
+            $absentDates = $payslip->absent_dates ?? [];
+            if ($absentDates !== []) {
+                $period = $payslip->payrollRun->period;
+                $candidate = app(AbsentDays::class)->candidates(collect([$payslip->employee]), $period, $payslip->payroll_run_id, null,
+                    $payslip->payrollRun->isFinal() ? $this->lastWorkingDayFor($payslip->employee, $period)?->toDateString() : null)[$payslip->employee_id] ?? null;
+                [$absentDates, $absentDropped] = AbsentDays::confirm($candidate, $absentDates);
+            }
+            $pullableUnpaid = fn () => $this->pullableUnpaidLeaveFor($payslip->employee, $payslip->payrollRun->period, $this->usedUnpaidLeaveIds($payslip->id));
+            $unpaidLeaveRequests = match (true) {
+                ! $payslip->payrollRun->pulls('unpaid') => $recheck ? LeaveRequest::whereIn('id', $payslip->unpaid_leave_request_ids ?? [])->get() : collect(),
+                // A dropped day that is now approved unpaid leave moves to that leave, as a normal save would pull it;
+                // unrelated leave approved since stays out of a recheck.
+                $recheck => LeaveRequest::whereIn('id', $payslip->unpaid_leave_request_ids ?? [])->get()->merge($pullableUnpaid()->filter(
+                    fn (LeaveRequest $l) => collect($absentDropped)->contains(fn (string $d) => $d >= $l->date_from->toDateString() && $d <= $l->date_to->toDateString())
+                ))->unique('id')->values(),
+                default => $pullableUnpaid(),
+            };
+            $pulledUnpaidDays = round($unpaidLeaveRequests->sum(fn (LeaveRequest $l) => (float) $l->days), 2) + count($absentDates);
 
             $baseInputs = [
                 'basic' => $basicOverridden ? (float) $rawBasic : $payslip->basic,
@@ -1816,6 +1876,7 @@ class PayrollController extends Controller
                 'overtime_overridden' => $overtimeOverridden,
                 'unpaid_leave_request_ids' => $unpaidLeaveRequests->pluck('id')->all() ?: null,
                 'pulled_unpaid_days' => $pulledUnpaidDays,
+                'absent_dates' => $absentDates ?: null,
                 'unpaid_days_overridden' => $unpaidOverridden,
                 'basic_overridden' => ! $resetBasic && ($basicOverridden || $payslip->basic_overridden),
             ])->save();
@@ -1836,10 +1897,11 @@ class PayrollController extends Controller
         });
 
         $this->recalcTotals($payslip->payrollRun);
-        AuditLog::record('Updated payslip', $payslip->employee->name.' · '.$payslip->payrollRun->label);
+        AuditLog::record('Updated payslip', $payslip->employee->name.' · '.$payslip->payrollRun->label.($absentDropped ? ' · days without clock in no longer cut: '.implode(', ', $absentDropped) : ''));
 
         return redirect()->route('app.screen', ['screen' => 'payroll-review', 'tab' => 'individual', 'run' => $payslip->payroll_run_id, 'payslip' => $payslip->id])
-            ->with('ok', 'Payslip updated for '.$payslip->employee->name.' (net RM '.number_format($comp->netPay, 2).').');
+            ->with('ok', 'Payslip updated for '.$payslip->employee->name.' (net RM '.number_format($comp->netPay, 2).').'
+                .($absentDropped ? ' No longer cut, leave or a clock in was recorded since: '.implode(', ', $absentDropped).'.' : ''));
     }
 
     /** A payslip is editable while its run is not finalized and HR has not locked it. */
@@ -1892,6 +1954,55 @@ class PayrollController extends Controller
         AuditLog::record('Reset payslip to default', $payslip->employee->name.' · '.$payslip->payrollRun->label);
 
         return $response;
+    }
+
+    /**
+     * "Kira semula slip ini": recalculate only the payslips of this run whose confirmed days
+     * without clock in are no longer absent days, through updatePayslip() with every override
+     * HR typed kept, so those dates drop. Works on a locked payslip and on an approved run;
+     * as with any edit of an approved run, the approval stays.
+     */
+    public function recheckAbsentDays(Request $request, PayrollRun $run): RedirectResponse
+    {
+        $this->authorizeAdmin($request);
+        $this->assertTenant($run);
+        abort_unless($run->isEditable(), 422, 'This payroll run is finalized and locked.');
+
+        // No pay figures in the audit line: line managers can read Audit Logs.
+        $done = $byHand = [];
+        foreach (app(AbsentDays::class)->staleForRun($run, $this->absentCapFor($run)) as $item) {
+            $payslip = $run->payslips()->with(['payrollRun', 'employee'])->findOrFail($item['payslip_id']);
+            // Only these four values reach updatePayslip: the query string is cleared too, so nothing else posted
+            // (basic, tx_*, overrides) can change a locked or approved payslip. Absent keys keep their stored value.
+            $request->query->replace([]);
+            $request->replace([
+                'bonus' => $payslip->bonus,
+                'overtime_hours' => $payslip->overtime_overridden ? $payslip->overtime_hours : '',
+                'overtime_multiplier' => $payslip->overtime_overridden ? $payslip->overtime_multiplier : '',
+                'unpaid_days' => $payslip->unpaid_days_overridden ? $payslip->unpaid_days : '',
+            ]);
+            $request->attributes->set('absent_recheck', true);
+            $this->updatePayslip($request, $payslip);
+            $done[] = $item['name'].': '.implode(', ', array_keys($item['dates']));
+            foreach ($item['unpaid_by_hand'] as [$hintEn, $hintMs]) {
+                $byHand[] = $item['name'].': '.$hintEn.' / '.$hintMs;
+            }
+        }
+        if ($done !== []) {
+            AuditLog::record('Recalculated payslips for days no longer without clock in', $run->label.' · '.implode('; ', $done));
+        }
+
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
+            ->with('ok', $done === [] ? 'Nothing to recalculate.' : 'Recalculated, these days are no longer cut: '.implode('; ', $done).'.'
+                .($byHand === [] ? ' Finalize when ready.' : ' '.implode(' ', $byHand)));
+    }
+
+    /** A final run's last working day (also from the offboarding case), the same cap createRun and updatePayslip use. */
+    private function absentCapFor(PayrollRun $run): ?string
+    {
+        $leaver = $run->isFinal() ? $run->payslips()->with('employee')->first()?->employee : null;
+
+        return $leaver === null ? null : $this->lastWorkingDayFor($leaver, $run->period)?->toDateString();
     }
 
     /** The payslip remark, printed in the PDF REMARK box. */
@@ -2036,7 +2147,7 @@ class PayrollController extends Controller
         });
         AuditLog::record('Approved payroll run', $run->label);
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll approved. Finalize to issue payslips.');
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payroll approved. Finalize to issue payslips.');
     }
 
     public function finalizeRun(Request $request, PayrollRun $run): RedirectResponse
@@ -2080,6 +2191,13 @@ class PayrollController extends Controller
             // Checked again on the locked row: a second finalize or a delete at the same moment sees the committed status.
             $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
             abort_unless(in_array($locked->status, $finalizable, true), 422, 'This run changed in the meantime. Reload the page.');
+            // A confirmed day without clock in that has since gained leave or a clock in must not be cut.
+            // Refuse and change nothing: HR recalculates those payslips first (recheckAbsentDays).
+            if (($stale = app(AbsentDays::class)->staleForRun($locked, $this->absentCapFor($locked))) !== []) {
+                throw new HttpResponseException(redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
+                    ->with('absentStale', [$run->id => $stale])
+                    ->withErrors(['absent_stale' => 'Not finalized: '.collect($stale)->map(fn (array $s) => $s['name'].': '.collect($s['dates'])->pluck(0)->implode(', '))->implode('; ').'. Recalculate these payslips first.']));
+            }
             // status + finalized_at are excluded from $fillable — set them directly.
             $locked->forceFill([
                 'status' => 'finalized',
@@ -2145,13 +2263,13 @@ class PayrollController extends Controller
         // Spec F13: staff see nothing until the run is published. HR may do both at once.
         if ($request->boolean('publish_now')) {
             if (! $this->publish($run)) {
-                return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized. It was already published, so nobody was notified again.');
+                return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payroll finalized. It was already published, so nobody was notified again.');
             }
 
-            return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized, payslips published and employees notified in the app and by email.');
+            return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payroll finalized, payslips published and employees notified in the app and by email.');
         }
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll finalized. Publish it when staff should see their payslips.');
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payroll finalized. Publish it when staff should see their payslips.');
     }
 
     /**
@@ -2169,7 +2287,7 @@ class PayrollController extends Controller
         // Checked again under a row lock inside publish(): two requests at once publish once.
         abort_unless($this->publish($run), 422, 'This run has already been published.');
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payslips published and employees notified in the app and by email.');
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payslips published and employees notified in the app and by email.');
     }
 
     /**
@@ -2299,7 +2417,7 @@ class PayrollController extends Controller
             $label.' ('.$period.')'.($wasFinalized ? ' · claims/overtime/unpaid-leave reversed to unpaid' : ''),
         );
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout'])->with('ok', $label.' payroll run deleted.');
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($period, 0, 4)])->with('ok', $label.' payroll run deleted.');
     }
 
     /**
@@ -2350,7 +2468,7 @@ class PayrollController extends Controller
 
         AuditLog::record('UNLOCKED FINALIZED PAYROLL RUN', $run->label.' ('.$run->period.') · '.$data['reason']);
 
-        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])
+        return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
             ->with('ok', $run->label.' unlocked. Edit the payslips, then finalize and publish it again.');
     }
 
