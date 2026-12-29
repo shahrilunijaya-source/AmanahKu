@@ -130,11 +130,37 @@ class ClaimsPayrollColumnTest extends TestCase
         $response->assertDontSee('<span class="uj-stamp" x-text="$store.ui.lang===\'en\' ? \'paid\'', false);
     }
 
-    public function test_a_claim_paid_outside_payroll_says_so_and_guesses_no_month(): void
+    public function test_a_paid_claim_no_payslip_holds_says_paid_with_no_month(): void
     {
         $claim = $this->claim('2026-12-10 09:00:00', 'paid');
 
-        $this->assertSame('Paid outside payroll', $this->cell($this->screen(), $claim));
+        $response = $this->screen();
+
+        $this->assertSame('Paid no payroll on record', $this->cell($response, $claim));
+        $response->assertSee("'tiada rekod gaji'", false)->assertDontSee('outside payroll');
+    }
+
+    public function test_a_leavers_claim_waits_for_the_final_pay_then_is_in_it_then_paid_by_it(): void
+    {
+        $this->travelTo(Carbon::parse('2026-11-28 10:00:00', 'Asia/Kuala_Lumpur'));
+        $november = $this->createRun('2026-11');
+        $this->asHr()->post("/app/payroll/runs/{$november->id}/finalize")->assertSessionHasNoErrors();
+        $this->staff->forceFill(['last_working_day' => '2026-12-20', 'status' => 'resigned'])->save();
+        $claim = $this->claim('2026-12-26 09:00:00');
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
+
+        // Waiting: the row and the timeline under it both name the final pay.
+        $response = $this->screen();
+        $this->assertSame('Dec 2026 due in final pay', $this->cell($response, $claim));
+        $response->assertSee("Goes into Worker's final pay")->assertSee("'menunggu gaji akhir'", false);
+
+        $this->asHr()->post('/app/payroll/runs', ['period' => '2026-12', 'kind' => 'final', 'employee_id' => $this->staff->id])->assertSessionHasNoErrors();
+        $final = PayrollRun::where('kind', 'final')->firstOrFail();
+        $this->assertSame('Dec 2026 in final pay', $this->cell($this->screen(), $claim));
+
+        $this->asHr()->post("/app/payroll/runs/{$final->id}/finalize")->assertSessionHasNoErrors();
+        $this->assertSame('paid', $claim->fresh()->status);
+        $this->assertSame('Dec 2026 paid in final pay', $this->cell($this->screen(), $claim));
     }
 
     public function test_a_pending_claim_shows_its_month_in_the_queue(): void

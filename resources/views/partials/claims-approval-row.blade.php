@@ -14,14 +14,17 @@
         $pay = ($claimPayroll ?? [])[$c->id] ?? null;
         $payState = $pay ? \App\Support\ClaimPayroll::stateText($pay) : null;
         $payMonth = $pay && $payState === null ? \Illuminate\Support\Carbon::createFromFormat('!Y-m', $pay['period']) : null;
+        $finalRun = ($pay['run'] ?? null)?->kind === 'final';
+        // Paid with no payslip holding it (older data): no month is known, so none is guessed.
+        $payHead = $c->status === 'paid' && $pay === null ? ['Paid', 'Dibayar'] : null;
         $payWord = match (true) {
             $payState !== null => $payState,
-            $c->status === 'paid' && $pay !== null => ['paid', 'dibayar'],
-            // Paid with no payslip holding it: no run is known, so no month is guessed.
-            $c->status === 'paid' => ['Paid outside payroll', 'Dibayar di luar gaji'],
+            $payHead !== null => ['no payroll on record', 'tiada rekod gaji'],
+            $c->status === 'paid' => $finalRun ? ['paid in final pay', 'dibayar dalam gaji akhir'] : ['paid', 'dibayar'],
             $pay === null => null,
-            $pay['run'] !== null => ['in payroll', 'dalam gaji'],
-            $pay['finalPay'] => ['final pay', 'gaji akhir'],
+            $pay['run'] !== null => $finalRun ? ['in final pay', 'dalam gaji akhir'] : ['in payroll', 'dalam gaji'],
+            // No final run holds it yet; the timeline below says the same (finalPayAware).
+            $pay['finalPay'] => ['due in final pay', 'menunggu gaji akhir'],
             $pay['late'] => ['moved, due', 'dipindah, akan dibayar'],
             default => ['due', 'akan dibayar'],
         };
@@ -45,6 +48,7 @@
         </span>
         @if ($payCol)
             <span class="cl-ap-pay" data-pay-cell="{{ $c->id }}">
+                @if ($payHead)<b x-text="$store.ui.lang==='en' ? @js($payHead[0]) : @js($payHead[1])">{{ $payHead[0] }}</b>@endif
                 @if ($payMonth)<b x-text="$store.ui.lang==='en' ? @js($payMonth->format('M Y')) : @js($payMonth->locale('ms')->translatedFormat('M Y'))">{{ $payMonth->format('M Y') }}</b>@endif
                 @if ($payWord)<small class="uj-ap-sub" x-text="$store.ui.lang==='en' ? @js($payWord[0]) : @js($payWord[1])">{{ $payWord[0] }}</small>@elseif (! $payMonth)<span aria-hidden="true">–</span>@endif
             </span>
@@ -80,7 +84,7 @@
     <div class="uj-lv-fold" :style="open ? 'grid-template-rows:1fr' : 'grid-template-rows:0fr'">
         <div><div class="uj-lv-rw-in uj-ap-in">
             @if ($c->reason)<div class="uj-lv-quote">“{{ $c->reason }}”</div>@endif
-            @include('partials.claims-timeline', ['c' => $c])
+            @include('partials.claims-timeline', ['c' => $c, 'finalPayAware' => true])
         </div></div>
     </div>
 </div>
