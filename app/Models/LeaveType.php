@@ -135,6 +135,21 @@ class LeaveType extends Model
     }
 
     /**
+     * The key a screen picks a type's colour and icon by: "Annual Leave" is 'annual',
+     * "Sick" is 'medical', "Hospitalisation" is 'hospitalization'. Display only.
+     */
+    public static function slug(string $name): string
+    {
+        $bare = strtolower(self::bareName($name));
+
+        return match ($bare) {
+            'sick' => 'medical',
+            'hospitalisation' => 'hospitalization',
+            default => $bare,
+        };
+    }
+
+    /**
      * The Malay name in its natural order ("Cuti kecemasan", never "Emergency cuti").
      * A type the company named itself keeps its own name after "Cuti".
      */
@@ -142,10 +157,10 @@ class LeaveType extends Model
     {
         $bare = self::bareName($name);
 
-        return match (strtolower($bare)) {
+        return match (self::slug($name)) {
             'annual' => 'Cuti tahunan',
-            'medical', 'sick' => 'Cuti sakit',
-            'hospitalization', 'hospitalisation' => 'Cuti hospital',
+            'medical' => 'Cuti sakit',
+            'hospitalization' => 'Cuti hospital',
             'maternity' => 'Cuti bersalin',
             'paternity' => 'Cuti paterniti',
             'replacement' => 'Cuti ganti',

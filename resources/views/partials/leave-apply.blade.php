@@ -100,7 +100,7 @@
     // rather than in a ten-row dropdown that buries the common case. Matched without a
     // trailing "leave": a company that calls it "Annual Leave" must still see it up front.
     $primarySlugs = ['annual', 'medical', 'emergency', 'replacement'];
-    $primary = $leaveTypes->filter(fn ($t) => in_array(strtolower(\App\Models\LeaveType::bareName($t->name)), $primarySlugs, true));
+    $primary = $leaveTypes->filter(fn ($t) => in_array(\App\Models\LeaveType::slug($t->name), $primarySlugs, true));
     $primary = $primary->isEmpty() ? $leaveTypes->take(4) : $primary;
     $rest = $leaveTypes->reject(fn ($t) => $primary->contains('id', $t->id));
 
@@ -400,7 +400,7 @@
                 <div class="uj-lv-types">
                     @foreach ($primary->concat($rest) as $t)
                         @php
-                            $slug = strtolower($bareName($t->name));
+                            $slug = \App\Models\LeaveType::slug($t->name);
                             $m = $leaveMeta[$slug] ?? [null, '#8a8f98', '#eef0f2', 'Company leave type.', 'Jenis cuti syarikat.'];
                             $isRest = $rest->contains('id', $t->id);
                             $balTypeId = $t->deducts_from_leave_type_id ?: $t->id;
