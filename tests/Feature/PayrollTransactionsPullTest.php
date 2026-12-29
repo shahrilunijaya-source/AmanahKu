@@ -398,7 +398,7 @@ class PayrollTransactionsPullTest extends TestCase
         $html = $this->actingHr()->get('/app/payroll-process')->assertOk()->getContent();
 
         foreach (['pull_fixed', 'pull_claims', 'pull_overtime', 'pull_unpaid'] as $name) {
-            $this->assertMatchesRegularExpression('/<input type="checkbox" name="'.$name.'" value="1"\s+style=/', $html);
+            $this->assertMatchesRegularExpression('/<input type="checkbox" name="'.$name.'" value="1"\s+x-model="pulls\.\w+"\s+style=/', $html);
         }
     }
 

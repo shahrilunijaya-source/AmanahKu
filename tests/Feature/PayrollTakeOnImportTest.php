@@ -81,7 +81,7 @@ class PayrollTakeOnImportTest extends TestCase
 
     private function row(Employee $employee, int $year = 2026): ?PayrollOpeningFigure
     {
-        return PayrollOpeningFigure::where('employee_id', $employee->id)->where('year', $year)->first();
+        return PayrollOpeningFigure::where('employee_id', $employee->id)->where('year', $year)->where('kind', PayrollOpeningFigure::TAKEON)->first();
     }
 
     public function test_a_summary_row_lands_on_the_right_take_on_lines(): void
@@ -288,16 +288,29 @@ class PayrollTakeOnImportTest extends TestCase
         $this->assertDatabaseMissing('audit_logs', ['action' => 'Imported payroll take-on figures']);
     }
 
-    public function test_a_previous_employer_tp3_row_is_flagged_and_not_overwritten(): void
+    /** Two opening rows (29 Dec): someone with a TP3 is imported into their take-on row, and the TP3 stays as it was. */
+    public function test_import_with_an_existing_tp3_saves_the_take_on_row_and_leaves_the_tp3(): void
     {
         PayrollOpeningFigure::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->aina->id, 'year' => 2026,
-            'gross' => 5000, 'previous_employer' => 'Acme Prior Sdn Bhd']);
+            'gross' => 5000, 'pcb_paid' => 120, 'previous_employer' => 'Acme Prior Sdn Bhd']);
 
-        $preview = $this->preview(['Aina Binti Ahmad,"1,000.00",0.00,0.00,0.00,0.00,0.00,"1,000.00",0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,']);
-        $preview->assertJsonPath('tp3', [$this->aina->id]);
-        $this->import($preview->json('rows'))->assertStatus(422)->assertJsonPath('problems.2.employee_id', fn ($m) => str_contains($m, 'Form TP3'));
+        $preview = $this->preview(['Aina Binti Ahmad,"1,000.00",0.00,0.00,0.00,0.00,0.00,"1,000.00",110.00,30.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,']);
+        $preview->assertJsonMissingPath('tp3');
+        $this->import($preview->json('rows'))->assertOk();
 
-        $this->assertSame(5000.0, $this->row($this->aina)?->gross);
+        $rows = PayrollOpeningFigure::where('employee_id', $this->aina->id)->where('year', 2026)->get()->keyBy('kind');
+        $this->assertCount(2, $rows);
+        $this->assertSame(5000.0, $rows['tp3']->gross);
+        $this->assertSame(120.0, $rows['tp3']->pcb_paid);
+        $this->assertSame('Acme Prior Sdn Bhd', $rows['tp3']->previous_employer);
+        $this->assertSame(1000.0, $rows['takeon']->gross);
+        $this->assertSame(30.0, $rows['takeon']->pcb_paid);
+        $this->assertNull($rows['takeon']->previous_employer);
+
+        // A second import overwrites the take-on row only.
+        $this->import($this->preview(['Aina Binti Ahmad,"2,000.00",0.00,0.00,0.00,0.00,0.00,"2,000.00",220.00,60.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,'])->json('rows'))->assertOk();
+        $this->assertSame(2000.0, PayrollOpeningFigure::where('employee_id', $this->aina->id)->where('kind', 'takeon')->value('gross'));
+        $this->assertSame(5000.0, PayrollOpeningFigure::where('employee_id', $this->aina->id)->where('kind', 'tp3')->value('gross'));
     }
 
     public function test_a_staff_member_from_another_company_cannot_be_picked(): void

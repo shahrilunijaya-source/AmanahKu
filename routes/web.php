@@ -68,6 +68,7 @@ use App\Http\Controllers\PayrollController;
 use App\Http\Controllers\PayrollCp38Controller;
 use App\Http\Controllers\PayrollExportController;
 use App\Http\Controllers\PayrollNoticeController;
+use App\Http\Controllers\PayrollPcbClearController;
 use App\Http\Controllers\PayrollPdfController;
 use App\Http\Controllers\PayrollStaffFormController;
 use App\Http\Controllers\PayrollSubmissionController;
@@ -282,6 +283,7 @@ Route::middleware('auth')->group(function () {
         // Public holidays managed alongside leave types on the Leave Setup screen.
         Route::post('/app/leave-setup/holidays', [LeaveSetupController::class, 'storeHoliday'])->name('holiday.store');
         Route::post('/app/leave-setup/holidays/standard', [LeaveSetupController::class, 'loadStandardHolidays'])->name('holiday.standard');
+        Route::post('/app/leave-setup/holidays/{holiday}', [LeaveSetupController::class, 'updateHoliday'])->name('holiday.update');
         Route::post('/app/leave-setup/holidays/{holiday}/greeting', [LeaveSetupController::class, 'updateHolidayGreeting'])->name('holiday.greeting');
         Route::post('/app/leave-setup/holidays/{holiday}/delete', [LeaveSetupController::class, 'deleteHoliday'])->name('holiday.delete');
         // Throttled: every post accepts a 4MB selfie, and a real day needs two punches, not
@@ -321,6 +323,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/position/{position}/delete', [PositionController::class, 'destroy'])->name('position.destroy');
         Route::post('/app/position/assign/{employee}', [PositionController::class, 'assign'])->name('position.assign');
         Route::post('/app/claims', [ClaimController::class, 'store'])->name('claims.store');
+        Route::post('/app/claims/settings', [ClaimController::class, 'updateSettings'])->name('claims.settings.update');
         Route::post('/app/claims/{claim}/verify', [ClaimController::class, 'verify'])->name('claims.verify');
         Route::post('/app/claims/{claim}/approve', [ClaimController::class, 'approve'])->name('claims.approve');
         Route::post('/app/claims/{claim}/reject', [ClaimController::class, 'reject'])->name('claims.reject');
@@ -779,11 +782,17 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/wellness/requests/{req}', [WellnessController::class, 'resolveRequest'])->name('wellness.resolve');
         Route::post('/app/wellness/resources', [WellnessController::class, 'storeResource'])->name('wellness.resources');
         Route::get('/app/payroll/absent-days', [PayrollAbsentController::class, 'candidates'])->name('payroll.absent-days');
+        Route::get('/app/payroll/attendance', [PayrollAbsentController::class, 'attendance'])->name('payroll.attendance');
+        Route::get('/app/payroll/pull-preview', [PayrollController::class, 'pullPreview'])->name('payroll.pull-preview');
+        Route::get('/app/payroll/absent-days/{employee}/leave', [PayrollAbsentController::class, 'leave'])->name('payroll.absent-days.leave');
+        Route::post('/app/payroll/absent-days/decide', [PayrollAbsentController::class, 'decide'])->middleware('throttle:60,1')->name('payroll.absent-days.decide');
         Route::middleware('throttle:30,1,payroll')->group(function () {
             Route::post('/app/payroll/salary', [PayrollController::class, 'storeSalary'])->name('payroll.salary');
             Route::post('/app/payroll/opening', [PayrollController::class, 'storeOpening'])->name('payroll.opening');
             Route::post('/app/payroll/opening/preview', [PayrollController::class, 'previewOpening'])->name('payroll.opening.preview');
             Route::post('/app/payroll/opening/import', [PayrollController::class, 'importOpening'])->name('payroll.opening.import');
+            Route::post('/app/payroll/pcb-clear', [PayrollPcbClearController::class, 'store'])->name('payroll.pcb-clear');
+            Route::post('/app/payroll/pcb-clear/undo', [PayrollPcbClearController::class, 'destroy'])->name('payroll.pcb-clear.undo');
             Route::post('/app/payroll/fixed-transactions', [PayrollController::class, 'storeFixedTransaction'])->name('payroll.fixed-transactions.store');
             Route::post('/app/payroll/fixed-transactions/{fixedTransaction}', [PayrollController::class, 'updateFixedTransaction'])->name('payroll.fixed-transactions.update');
             Route::post('/app/payroll/fixed-transactions/{fixedTransaction}/end', [PayrollController::class, 'endFixedTransaction'])->name('payroll.fixed-transactions.end');

@@ -205,7 +205,7 @@ final class StaffFormData
             ]],
             ['title' => 'E. Maklumat majikan terdahulu di Malaysia / Particulars of previous employer in Malaysia', 'fields' => [
                 $this->f('e1', 'E1', 'Nama majikan / Employer\'s name', PayrollOpeningFigure::withoutGlobalScopes()
-                    ->where('employee_id', $e->id)->where('year', $e->joined_at?->year)->value('previous_employer')),
+                    ->where('employee_id', $e->id)->where('year', $e->joined_at?->year)->where('kind', PayrollOpeningFigure::TP3)->value('previous_employer')),
                 $this->f('e2', 'E2', 'Alamat majikan / Employer\'s address', null, 'area'),
             ]],
             $this->declaration($tenant, 'F. Akuan pegawai yang diberi kuasa / Declaration by authorised officer', true),

@@ -13,6 +13,7 @@ use App\Models\IndividualTransaction;
 use App\Models\LeaveRequest;
 use App\Models\OffboardingCase;
 use App\Models\OvertimeRequest;
+use App\Models\PayrollAbsentDecision;
 use App\Models\PayrollCp38Month;
 use App\Models\PayrollItem;
 use App\Models\PayrollOpeningFigure;
@@ -45,6 +46,7 @@ use App\Support\StatutoryOptions;
 use App\Tenancy\CurrentTenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -233,6 +235,7 @@ class PayrollController extends Controller
         $data = $request->validate([
             'employee_id' => ['required', Rule::exists('employees', 'id')->where('tenant_id', $tid)],
             'year' => ['required', 'integer', 'min:2000', 'max:2100'],
+            'kind' => ['nullable', Rule::in([PayrollOpeningFigure::TP3, PayrollOpeningFigure::TAKEON])],
             'gross' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
             'epf' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
             'pcb_paid' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
@@ -251,9 +254,11 @@ class PayrollController extends Controller
             ...array_fill_keys(array_map(fn ($k) => 'ea.'.$k, PayrollOpeningFigure::EA_TEXT), ['nullable', 'string', 'max:200']),
         ]);
 
-        // Only the fields the form sent are written: the profile's TP3 form and the
-        // Take On tab each hold a different part of the same row.
-        $row = PayrollOpeningFigure::firstOrNew(['tenant_id' => $tid, 'employee_id' => $data['employee_id'], 'year' => $data['year']]);
+        // The profile's TP3 form sends kind=tp3 and the Take On tab kind=takeon, so each edits
+        // its own row. Without a kind, the old rule decides: a named previous employer is a TP3.
+        // Only the fields the form sent are written.
+        $kind = $data['kind'] ?? (blank($data['previous_employer'] ?? null) ? PayrollOpeningFigure::TAKEON : PayrollOpeningFigure::TP3);
+        $row = PayrollOpeningFigure::firstOrNew(['tenant_id' => $tid, 'employee_id' => $data['employee_id'], 'year' => $data['year'], 'kind' => $kind]);
         foreach (['gross', 'epf', 'pcb_paid', 'zakat_paid', 'additional_gross', 'additional_epf', 'socso', 'eis', 'optional_deductions', 'exempt_allowances', 'medical_claimed'] as $f) {
             if (array_key_exists($f, $data)) {
                 $row->{$f} = $data[$f] ?? 0;
@@ -268,10 +273,13 @@ class PayrollController extends Controller
             $lines = array_merge($row->ea_lines ?? [], $data['ea'] ?? []);
             $row->ea_lines = array_filter($lines, fn ($v) => $v !== null && $v !== '' && (! is_numeric($v) || (float) $v != 0));
         }
+        if (($twin = $this->openingTwin($tid, (int) $data['employee_id'], (int) $data['year'], $kind, (float) $row->gross, (float) $row->epf, (float) $row->pcb_paid)) !== null) {
+            throw ValidationException::withMessages(['gross' => $twin]);
+        }
         $row->save();
 
         $name = Employee::find($data['employee_id'])?->name;
-        AuditLog::record('Updated payroll opening figures', $name.' · '.$data['year']);
+        AuditLog::record('Updated payroll opening figures', $name.' · '.$data['year'].' · '.($kind === PayrollOpeningFigure::TP3 ? 'TP3' : 'take-on'));
 
         return back()->with('ok', 'Opening figures saved for '.$name.' ('.$data['year'].').');
     }
@@ -279,8 +287,8 @@ class PayrollController extends Controller
     /**
      * Take On in bulk: HR uploads the Summary tab of their own salary listing instead of
      * keying each person in (see TakeOnImport for how its columns map). All or nothing:
-     * one bad row saves no one. Only the fields the listing carries are written, so TP3
-     * details and EA lines it has no column for stay as they were.
+     * one bad row saves no one. It writes the take-on row only, and only the fields the
+     * listing carries, so EA lines it has no column for stay as they were.
      */
     /**
      * Step 1 of the salary listing import: read the file into rows for HR to review on the
@@ -307,7 +315,6 @@ class PayrollController extends Controller
         return response()->json([
             'rows' => $rows,
             'staff' => $employees->map(fn (Employee $e) => ['id' => $e->id, 'name' => $e->name, 'staff_id' => $e->staff_id, 'current' => $e->status !== 'resigned'])->values(),
-            'tp3' => $this->tp3EmployeeIds((int) $data['year'], $employees->pluck('id')->all()),
         ]);
     }
 
@@ -334,16 +341,11 @@ class PayrollController extends Controller
         }
 
         $employees = Employee::whereIn('id', array_column($picked, 'employee_id'))->get(['id', 'name', 'status']);
-        $tp3 = $this->tp3EmployeeIds((int) $data['year'], $employees->pluck('id')->all());
         $problems = [];
         foreach ($picked as $r) {
             $rowProblems = $import->problems($r['values']);
             if (! $employees->contains('id', $r['employee_id'])) {
                 $rowProblems['employee_id'] = 'Not a staff member here.';
-            } elseif (in_array($r['employee_id'], $tp3, true)) {
-                // A previous employer's Form TP3 is a different kind of take-on (see
-                // PayrollOpeningFigure::isTakeOn()); the listing must not overwrite it.
-                $rowProblems['employee_id'] = 'Already has a previous employer\'s Form TP3 for '.$data['year'].'. Enter their figures by hand.';
             }
             if ($rowProblems !== []) {
                 $problems[$r['line']] = $rowProblems;
@@ -354,9 +356,20 @@ class PayrollController extends Controller
         }
 
         $figures = $import->figures(array_map(fn ($r) => ['employee_id' => (int) $r['employee_id'], 'values' => $r['values']], $picked));
+        foreach ($picked as $r) {
+            $c = $figures[(int) $r['employee_id']]['columns'] ?? [];
+            $twin = $this->openingTwin($tid, (int) $r['employee_id'], (int) $data['year'], PayrollOpeningFigure::TAKEON, (float) ($c['gross'] ?? 0), (float) ($c['epf'] ?? 0), (float) ($c['pcb_paid'] ?? 0));
+            if ($twin !== null) {
+                $problems[$r['line']] = ['employee_id' => $twin];
+            }
+        }
+        if ($problems !== []) {
+            return response()->json(['message' => 'Nothing was imported. Fix the cells marked in red.', 'problems' => $problems], 422);
+        }
         DB::transaction(function () use ($figures, $tid, $data) {
             foreach ($figures as $employeeId => ['columns' => $columns, 'ea' => $ea]) {
-                $row = PayrollOpeningFigure::firstOrNew(['tenant_id' => $tid, 'employee_id' => $employeeId, 'year' => $data['year']]);
+                // The take-on row only: a previous employer's TP3 is a row of its own and stays as it is.
+                $row = PayrollOpeningFigure::firstOrNew(['tenant_id' => $tid, 'employee_id' => $employeeId, 'year' => $data['year'], 'kind' => PayrollOpeningFigure::TAKEON]);
                 $row->fill($columns);
                 // A zero from the listing clears the line, the same way a blank does on the form.
                 $row->ea_lines = array_filter(array_merge($row->ea_lines ?? [], $ea), fn ($v) => ! is_numeric($v) || (float) $v != 0);
@@ -377,16 +390,22 @@ class PayrollController extends Controller
     }
 
     /**
-     * Which of these employees already hold a previous employer's Form TP3 for the year.
-     *
-     * @param  list<int>  $employeeIds
-     * @return list<int>
+     * The same figures already sit in this person's other opening row for the year (gross,
+     * EPF and PCB all equal, gross above zero): saving them again would make PCB count them
+     * twice. Returns the message saying where they are, or null.
      */
-    private function tp3EmployeeIds(int $year, array $employeeIds): array
+    private function openingTwin(int $tid, int $employeeId, int $year, string $kind, float $gross, float $epf, float $pcb): ?string
     {
-        return PayrollOpeningFigure::where('year', $year)->whereIn('employee_id', $employeeIds)
-            ->whereNotNull('previous_employer')->where('previous_employer', '!=', '')
-            ->pluck('employee_id')->map(fn ($id) => (int) $id)->values()->all();
+        $other = PayrollOpeningFigure::where('tenant_id', $tid)->where('employee_id', $employeeId)->where('year', $year)
+            ->where('kind', $kind === PayrollOpeningFigure::TP3 ? PayrollOpeningFigure::TAKEON : PayrollOpeningFigure::TP3)->first();
+        $same = fn (float $a, float $b) => round($a, 2) === round($b, 2);
+        if ($other === null || round($gross, 2) <= 0 || ! $same($gross, (float) $other->gross) || ! $same($epf, (float) $other->epf) || ! $same($pcb, (float) $other->pcb_paid)) {
+            return null;
+        }
+
+        return $other->isTakeOn()
+            ? "These figures are already in {$year} Payroll Figures Take On (Transaction > Take On). Do not enter the same figures twice. / Angka ini sudah ada dalam Angka Pembukaan Gaji {$year} (Transaksi > Angka Pembukaan Gaji). Jangan masukkan angka yang sama dua kali."
+            : "These figures are already in the {$year} TP3 (profile > Experience). Do not enter the same figures twice. / Angka ini sudah ada dalam TP3 {$year} (profil > Pengalaman). Jangan masukkan angka yang sama dua kali.";
     }
 
     // ── Fixed Transactions (recurring per-employee pay/deduction lines) ────────────
@@ -998,6 +1017,10 @@ class PayrollController extends Controller
             'include_employee_ids' => ['nullable', 'array'],
             'include_employee_ids.*' => ['integer', Rule::exists('employees', 'id')->where('tenant_id', $tid)],
             'remarks' => ['nullable', 'string', 'max:1000'],
+            // The pull preview's note per person per source (not absent days): pull_remarks[source][employee id]. HR only, never on the payslip.
+            'pull_remarks' => ['nullable', 'array'],
+            'pull_remarks.*' => ['array'],
+            'pull_remarks.*.*' => ['nullable', 'string', 'max:200'],
             'mid_month_basis' => [Rule::requiredIf(fn () => $request->input('kind') === 'mid_month'), 'nullable', Rule::in(['cutoff', 'percentage'])],
             'mid_month_value' => ['nullable', 'integer', 'min:1', $request->input('mid_month_basis') === 'cutoff' ? 'max:28' : 'max:100'],
         ]);
@@ -1033,17 +1056,7 @@ class PayrollController extends Controller
         $excluded = array_map('intval', $data['exclude_employee_ids'] ?? []);
         // A final run is that one leaver and nobody else — they may already be marked
         // resigned, so the "currently employed" allowlist below would miss them.
-        $employees = $leaver !== null ? collect([$leaver]) : Employee::active()->with('salaryStructure')
-            ->whereHas('salaryStructure')
-            ->whereIn('status', ['active', 'probation', 'on_leave'])   // everyone currently employed (allowlist)
-            // Anyone already paid out in a final run is done with payroll for good.
-            ->whereNull('final_pay_run_id')
-            // A draft final run has not stamped final_pay_run_id yet, but it already holds
-            // this month's payslip for that leaver.
-            ->when(in_array($kind, ['monthly', 'mid_month'], true), fn ($q) => $q->whereNotIn('id', $this->finalRunPayslips($data['period'])->select('employee_id')))
-            ->when($kind === 'bonus', fn ($q) => $q->whereIn('id', IndividualTransaction::where('tenant_id', $tid)
-                ->forPeriod($data['period'])->forBonusRun(true)->select('employee_id')))
-            ->orderBy('name')->get();
+        $employees = $this->runEmployees($tid, $kind, $data['period'], $leaver);
         if ($leaver === null) {
             // Everyone eligible but not picked in the wizard counts as excluded, so the
             // readiness gate below and the stored exclusions treat them exactly alike.
@@ -1080,8 +1093,28 @@ class PayrollController extends Controller
                 $problems[] = $row['employee']->name.': '.implode(', ', $row['blocking']);
             }
         }
+        $pullRemarks = collect($data['pull_remarks'] ?? [])
+            ->map(fn (array $byEmployee) => array_filter(array_map(fn ($text) => trim((string) $text), $byEmployee), fn (string $text) => $text !== ''))
+            ->filter()->all();
+        if (array_diff(array_keys($pullRemarks), PayrollRun::PULL_SOURCES) !== []
+            || collect($pullRemarks)->flatMap(fn (array $byEmployee) => array_keys($byEmployee))->contains(fn ($id) => ! in_array((int) $id, $inThisRun, true))) {
+            return back()->withErrors(['pull_remarks' => 'A note was sent for someone who is not in this run. Nothing was created.'])->withInput();
+        }
         if (array_diff(array_map('intval', array_keys($absentPosted)), $inThisRun) !== []) {
             return back()->withErrors(['absent_days' => 'Days without clock in were sent for someone who is not in this run. Nothing was created.'])->withInput();
+        }
+        if ($pulls['absent'] ?? false) {
+            // Every listed day of everyone in this run needs HR's decision; the run cuts the Unpaid ones only.
+            $absentCap = $leaver === null ? null : $this->lastWorkingDayFor($leaver, $data['period'])?->toDateString();
+            $absentListed = app(AbsentDays::class)->candidates($employees, $data['period'], null, null, $absentCap);
+            $absentDecided = PayrollAbsentDecision::forMonth($inThisRun, $data['period']);
+            $undecided = collect($absentListed)->sum(fn (array $c, int $id) => collect($c['days'])->reject(fn (array $d) => isset($absentDecided[$id][$d['date']]))->count());
+            if ($undecided > 0) {
+                return back()->withErrors(['absent_days' => $undecided.' '.($undecided === 1 ? 'day' : 'days').' without clock in still '.($undecided === 1 ? 'has' : 'have').' no decision (Unpaid or Paid). Nothing was created.'])->withInput();
+            }
+            // Every Unpaid decision goes in; buildMonthlyPayslips() cuts only the days AbsentDays still allows and tells HR about the rest.
+            $absentPosted = collect($absentDecided)->map(fn (array $days) => array_keys(array_filter($days, fn (array $d) => $d['decision'] === 'unpaid')))
+                ->filter()->all();
         }
         if ($problems !== []) {
             return back()->withErrors(['readiness' => 'Not ready to run payroll. '.implode(' · ', $problems)])->withInput();
@@ -1107,7 +1140,7 @@ class PayrollController extends Controller
         // pay date unless HR typed one in.
         $finalPayDate = $leaver === null ? null : $this->lastWorkingDayFor($leaver, $data['period'])?->toDateString();
 
-        $run = DB::transaction(function () use ($tid, $data, $kind, $leaver, $finalPayDate, $employees, $periodEnd, $catalog, $pulls, $excluded, $hrdfRate, $absentPosted, &$overtimeWarnings, &$absentRefused) {
+        $run = DB::transaction(function () use ($tid, $data, $kind, $leaver, $finalPayDate, $employees, $periodEnd, $catalog, $pulls, $pullRemarks, $excluded, $hrdfRate, $absentPosted, &$overtimeWarnings, &$absentRefused) {
             // Two runs created at the same moment would both read the claims already taken
             // before either wrote a payslip, and pay the same claim twice. The company row
             // lock makes the second wait until the first has committed its payslips.
@@ -1133,6 +1166,7 @@ class PayrollController extends Controller
                 'run_by_id' => Auth::id(),
                 'payment_date' => $data['payment_date'] ?? $finalPayDate,
                 'pull_options' => $pulls,
+                'pull_remarks' => $pullRemarks ?: null,
                 'excluded_employee_ids' => $excluded ?: null,
                 'remarks' => $data['remarks'] ?? null,
                 'mid_month_basis' => $kind === 'mid_month' ? $data['mid_month_basis'] : null,
@@ -1162,6 +1196,8 @@ class PayrollController extends Controller
             $this->recalcTotals($run);
             $skipped = array_keys(array_filter($pulls, fn (bool $on) => ! $on));
             $note = $kind !== 'monthly' ? '' : ($skipped ? ' · not pulled: '.implode(', ', $skipped) : '').($excluded ? ' · excluded: '.count($excluded) : '');
+            $remarkCount = collect($pullRemarks)->sum(fn (array $byEmployee) => count($byEmployee));
+            $note .= $pullRemarks !== [] ? ' · pull notes: '.$remarkCount : '';
             AuditLog::record('Created payroll run', $run->label.' · '.$run->payslips()->count().' payslips'.$note);
 
             return $run;
@@ -1180,6 +1216,122 @@ class PayrollController extends Controller
 
         return redirect()->route('app.screen', ['screen' => 'payroll-process', 'tab' => 'monthly', 'step' => 'results', 'run' => $run->id])
             ->with('ok', $msg);
+    }
+
+    /**
+     * Who a $kind run for $period pays before the wizard's pick list: createRun() and the
+     * pull preview both start here.
+     *
+     * @return EloquentCollection<int, Employee>
+     */
+    private function runEmployees(int $tid, string $kind, string $period, ?Employee $leaver): EloquentCollection
+    {
+        // A final run is that one leaver and nobody else — they may already be marked
+        // resigned, so the "currently employed" allowlist below would miss them.
+        return $leaver !== null ? EloquentCollection::make([$leaver]) : Employee::active()->with('salaryStructure')
+            ->whereHas('salaryStructure')
+            ->whereIn('status', ['active', 'probation', 'on_leave'])   // everyone currently employed (allowlist)
+            // Anyone already paid out in a final run is done with payroll for good.
+            ->whereNull('final_pay_run_id')
+            // A draft final run has not stamped final_pay_run_id yet, but it already holds
+            // this month's payslip for that leaver.
+            ->when(in_array($kind, ['monthly', 'mid_month'], true), fn ($q) => $q->whereNotIn('id', $this->finalRunPayslips($period)->select('employee_id')))
+            ->when($kind === 'bonus', fn ($q) => $q->whereIn('id', IndividualTransaction::where('tenant_id', $tid)
+                ->forPeriod($period)->forBonusRun(true)->select('employee_id')))
+            ->orderBy('name')->get();
+    }
+
+    /**
+     * Approved, unpaid claims a run pulls for $employee, not already on any payslip.
+     * $claimsDueBefore is the month's cut-off (ClaimPayroll), null for a final run; a
+     * leaver whose last month this is takes everything.
+     *
+     * @param  array<int, string>  $leaverMonth  ClaimPayroll::leaverMonths()
+     * @param  array<int, int>  $usedClaimIds
+     * @return Collection<int, Claim>
+     */
+    private function pullableClaimsFor(Employee $employee, string $period, ?CarbonImmutable $claimsDueBefore, array $leaverMonth, array $usedClaimIds): Collection
+    {
+        $leavesByThisMonth = isset($leaverMonth[$employee->id]) && $leaverMonth[$employee->id] <= $period;
+        $cutoffFor = $leavesByThisMonth ? null : $claimsDueBefore;
+
+        return $employee->claims()
+            ->where('status', 'approved')->whereNull('paid_at')
+            ->whereNotIn('id', $usedClaimIds)
+            ->when($cutoffFor, fn ($q) => $q->where(fn ($w) => $w->whereNull('created_at')->orWhere('created_at', '<', $cutoffFor)))
+            ->lockForUpdate()->get();
+    }
+
+    /** @return array<int, int> */
+    private function usedClaimIds(): array
+    {
+        return Payslip::whereNotNull('claim_ids')->pluck('claim_ids')->flatten()->filter()->unique()->all();
+    }
+
+    /**
+     * Process Payroll step 1, "Lihat": what each pull would take for the period, per person,
+     * read through the same helpers buildMonthlyPayslips() uses. Reads only.
+     */
+    public function pullPreview(Request $request): JsonResponse
+    {
+        $this->authorizeAdmin($request);
+        $tid = app(CurrentTenant::class)->id();
+        $data = $request->validate([
+            'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'kind' => ['required', Rule::in(['monthly', 'final'])],
+            'employee_id' => ['nullable', 'integer'],
+        ]);
+        $period = $data['period'];
+        $leaver = null;
+        if ($data['kind'] === 'final') {
+            $leaver = Employee::with('salaryStructure')->where('tenant_id', $tid)->whereNotNull('last_working_day')->whereHas('salaryStructure')->find($data['employee_id'] ?? 0);
+            if ($leaver === null) {
+                return response()->json(['sources' => array_fill_keys(PayrollRun::PULL_SOURCES, [])]);
+            }
+        }
+        $employees = $this->runEmployees($tid, $data['kind'], $period, $leaver)->load('department');
+
+        $usedClaimIds = $this->usedClaimIds();
+        $usedOvertimeIds = $this->usedOvertimeIds(null);
+        $usedLeaveIds = $this->usedUnpaidLeaveIds(null);
+        $claimsDueBefore = $leaver !== null ? null : ClaimPayroll::firstMomentAfter($period);
+        $leaverMonth = ClaimPayroll::leaverMonths($employees->pluck('id')->all());
+
+        $sources = array_fill_keys(PayrollRun::PULL_SOURCES, []);
+        foreach ($employees as $employee) {
+            $person = ['id' => $employee->id, 'name' => $employee->name, 'staff_id' => $employee->staff_id, 'department' => $employee->department?->name];
+            $rows = [
+                'fixed' => $this->fixedTransactionLines($employee, $period)->map(fn (array $l) => [
+                    'id' => $l['fixed_transaction_id'], 'date' => null, 'label' => $l['item']->name,
+                    'qty' => (float) $l['amount'] * ($l['item']->type === 'deduction' ? -1 : 1), 'unit' => 'rm',
+                ])->values()->all(),
+                'overtime' => $this->pullableOvertimeFor($employee, $period, $usedOvertimeIds)->sortBy('ot_date')->map(fn (OvertimeRequest $o) => [
+                    'id' => $o->id, 'date' => Carbon::parse($o->ot_date)->toDateString(), 'label' => '× '.round((float) $o->rate_multiplier, 2),
+                    'qty' => (float) $o->hours, 'unit' => 'hours',
+                ])->values()->all(),
+                'claims' => $this->pullableClaimsFor($employee, $period, $claimsDueBefore, $leaverMonth, $usedClaimIds)->map(fn (Claim $c) => [
+                    'id' => $c->id, 'date' => ($c->date ?? $c->created_at)?->toDateString(), 'label' => (string) ($c->title ?: $c->type),
+                    'qty' => (float) $c->amount, 'unit' => 'rm',
+                ])->values()->all(),
+                'unpaid' => $this->pullableUnpaidLeaveFor($employee, $period, $usedLeaveIds)->sortBy('date_from')->map(fn (LeaveRequest $l) => [
+                    'id' => $l->id, 'date' => $l->date_from->toDateString(), 'label' => $l->date_to->equalTo($l->date_from) ? '' : '→ '.$l->date_to->toDateString(),
+                    'qty' => (float) $l->days, 'unit' => 'days',
+                ])->values()->all(),
+            ];
+            $edit = [
+                'fixed' => route('app.screen', ['screen' => 'payroll-transaction', 'tab' => 'fixed', 'emp' => $employee->id]),
+                'overtime' => route('app.screen', ['screen' => 'overtime']),
+                'claims' => route('app.screen', ['screen' => 'claims']),
+                'unpaid' => route('app.screen', ['screen' => 'leave']),
+            ];
+            foreach ($rows as $source => $items) {
+                if ($items !== []) {
+                    $sources[$source][] = [...$person, 'items' => $items, 'edit_url' => $edit[$source]];
+                }
+            }
+        }
+
+        return response()->json(['sources' => $sources]);
     }
 
     /**
@@ -1267,8 +1419,7 @@ class PayrollController extends Controller
         );
         // Claims already attached to any run must never be pulled again — prevents
         // double reimbursement across concurrent or sequential draft runs.
-        $usedClaimIds = Payslip::whereNotNull('claim_ids')
-            ->pluck('claim_ids')->flatten()->filter()->unique()->all();
+        $usedClaimIds = $this->usedClaimIds();
         // Same double-pull protection for approved overtime and unpaid leave.
         $usedOvertimeIds = $this->usedOvertimeIds(null);
         $usedLeaveIds = $this->usedUnpaidLeaveIds(null);
@@ -1283,13 +1434,7 @@ class PayrollController extends Controller
 
         foreach ($employees as $employee) {
             $structure = $employee->salaryStructure;
-            $leavesByThisMonth = isset($leaverMonth[$employee->id]) && $leaverMonth[$employee->id] <= $period;
-            $cutoffFor = $leavesByThisMonth ? null : $claimsDueBefore;
-            $claims = ! $pulls['claims'] ? collect() : $employee->claims()
-                ->where('status', 'approved')->whereNull('paid_at')
-                ->whereNotIn('id', $usedClaimIds)
-                ->when($cutoffFor, fn ($q) => $q->where(fn ($w) => $w->whereNull('created_at')->orWhere('created_at', '<', $cutoffFor)))
-                ->lockForUpdate()->get();
+            $claims = $pulls['claims'] ? $this->pullableClaimsFor($employee, $period, $claimsDueBefore, $leaverMonth, $usedClaimIds) : collect();
 
             $overtimeRequests = $pulls['overtime'] ? $this->pullableOvertimeFor($employee, $period, $usedOvertimeIds) : collect();
             $pulledOvertimeGroups = $this->overtimeGroups($overtimeRequests);
@@ -1726,11 +1871,15 @@ class PayrollController extends Controller
             $pulledOvertimeHours = round($overtimeRequests->sum(fn (OvertimeRequest $o) => (float) $o->hours), 2);
             // Confirmed days without clock in stay, unless one stopped being a candidate (e.g. leave approved since).
             $absentDates = $payslip->absent_dates ?? [];
-            if ($absentDates !== []) {
+            // HR's current Unpaid / Paid decisions, both ways: a day since marked Paid drops, one since marked Unpaid is cut.
+            $absentWanted = AbsentDays::decidedDates($payslip->employee_id, $payslip->payrollRun, $absentDates, AbsentDays::mayAddCut($payslip, $payslip->payrollRun));
+            if ($absentDates !== [] || $absentWanted !== []) {
                 $period = $payslip->payrollRun->period;
                 $candidate = app(AbsentDays::class)->candidates(collect([$payslip->employee]), $period, $payslip->payroll_run_id, null,
                     $payslip->payrollRun->isFinal() ? $this->lastWorkingDayFor($payslip->employee, $period)?->toDateString() : null)[$payslip->employee_id] ?? null;
-                [$absentDates, $absentDropped] = AbsentDays::confirm($candidate, $absentDates);
+                $held = $absentDates;
+                [$absentDates, $absentDropped] = AbsentDays::confirm($candidate, $absentWanted);
+                $absentDropped = collect($held)->diff($absentDates)->sort()->values()->all();
             }
             $pullableUnpaid = fn () => $this->pullableUnpaidLeaveFor($payslip->employee, $payslip->payrollRun->period, $this->usedUnpaidLeaveIds($payslip->id));
             $unpaidLeaveRequests = match (true) {
@@ -1969,7 +2118,7 @@ class PayrollController extends Controller
         abort_unless($run->isEditable(), 422, 'This payroll run is finalized and locked.');
 
         // No pay figures in the audit line: line managers can read Audit Logs.
-        $done = $byHand = [];
+        $done = $byHand = $addedBy = $removedBy = [];
         foreach (app(AbsentDays::class)->staleForRun($run, $this->absentCapFor($run)) as $item) {
             $payslip = $run->payslips()->with(['payrollRun', 'employee'])->findOrFail($item['payslip_id']);
             // Only these four values reach updatePayslip: the query string is cleared too, so nothing else posted
@@ -1982,8 +2131,17 @@ class PayrollController extends Controller
                 'unpaid_days' => $payslip->unpaid_days_overridden ? $payslip->unpaid_days : '',
             ]);
             $request->attributes->set('absent_recheck', true);
+            $before = $payslip->absent_dates ?? [];
             $this->updatePayslip($request, $payslip);
+            $after = $payslip->fresh()->absent_dates ?? [];
             $done[] = $item['name'].': '.implode(', ', array_keys($item['dates']));
+            // What the recalculation did: a day since marked Unpaid is added, a day no longer absent or marked Paid is removed.
+            if ($added = array_values(array_diff($after, $before))) {
+                $addedBy[] = $item['name'].': '.implode(', ', $added);
+            }
+            if ($removed = array_values(array_diff($before, $after))) {
+                $removedBy[] = $item['name'].': '.implode(', ', $removed);
+            }
             foreach ($item['unpaid_by_hand'] as [$hintEn, $hintMs]) {
                 $byHand[] = $item['name'].': '.$hintEn.' / '.$hintMs;
             }
@@ -1993,8 +2151,10 @@ class PayrollController extends Controller
         }
 
         return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])
-            ->with('ok', $done === [] ? 'Nothing to recalculate.' : 'Recalculated, these days are no longer cut: '.implode('; ', $done).'.'
-                .($byHand === [] ? ' Finalize when ready.' : ' '.implode(' ', $byHand)));
+            ->with('ok', $done === [] ? 'Nothing to recalculate. / Tiada apa untuk dikira semula.' : 'Recalculated. / Dikira semula.'
+                .($addedBy === [] ? '' : ' Days now cut: '.implode('; ', $addedBy).'. / Hari kini dipotong: '.implode('; ', $addedBy).'.')
+                .($removedBy === [] ? '' : ' Days no longer cut: '.implode('; ', $removedBy).'. / Hari tidak lagi dipotong: '.implode('; ', $removedBy).'.')
+                .($byHand === [] ? ' Finalize when ready. / Muktamadkan apabila sedia.' : ' '.implode(' ', $byHand)));
     }
 
     /** A final run's last working day (also from the offboarding case), the same cap createRun and updatePayslip use. */

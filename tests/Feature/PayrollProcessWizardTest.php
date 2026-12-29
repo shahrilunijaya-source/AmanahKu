@@ -55,16 +55,20 @@ class PayrollProcessWizardTest extends TestCase
         return $this;
     }
 
-    public function test_hr_sees_the_four_step_wizard_and_its_fields(): void
+    public function test_hr_sees_the_three_step_wizard_and_its_fields(): void
     {
         $this->asHr()->get('/app/payroll-process')->assertOk()
             ->assertSee('x-data="payrollWizard(', false)
             ->assertSee('id="create-run-form"', false)
-            ->assertSeeInOrder(['Period', 'Condition', 'Selected Employees', 'Results'])
+            ->assertSeeInOrder(['Month', 'Review', 'Results'])
             ->assertSeeInOrder(['Select Payroll Cycle', 'Bonus (Bonus)', 'Mid Month (MM)', 'Month End (ME)', 'Final Pay'])
-            ->assertSeeInOrder(['Pull Attendance Data', 'Pull Monthly Allowance/Deduction', 'Pull Monthly Overtime Allowance', 'Pull Claim Data', 'Pull Unpaid Data', 'Pull Absent As Unpaid', 'Pull None-Shift As Unpaid', 'Overwrite Pulled Transactions'])
-            ->assertSee('Payroll Policies')
-            ->assertSee('Choose one of the selection method below:')
+            ->assertSeeInOrder(['Pull Attendance Data', 'Monthly Overtime Allowance', 'Unpaid Leave', 'Days without clock in as unpaid', 'Pull Monthly Allowance/Deduction', 'Pull Claim Data'])
+            // Options that never worked and the one-choice policy list are gone from the screen.
+            ->assertDontSee('Pull None-Shift As Unpaid')
+            ->assertDontSee('Overwrite Pulled Transactions')
+            ->assertDontSee('Payroll Policies')
+            ->assertDontSee('Choose one of the selection method below:')
+            ->assertSee('Only some staff')
             ->assertSee('Your Selection Summary')
             ->assertSee('Additional Selections')
             ->assertSee('Process Payroll')
@@ -73,6 +77,48 @@ class PayrollProcessWizardTest extends TestCase
             ->assertSee('name="mid_month_value"', false)
             ->assertSee('name="remarks"', false)
             ->assertSee('name="include_employee_ids[]"', false);
+    }
+
+    /**
+     * The simpler screen posts exactly the fields the four-step one did, so the same choices
+     * make the same run: Pull Attendance Data is a screen control with no field of its own.
+     */
+    public function test_the_simpler_screen_posts_the_same_fields_as_before(): void
+    {
+        $html = $this->asHr()->get('/app/payroll-process')->getContent();
+        $form = substr($html, strpos($html, 'id="create-run-form"'));
+        $form = substr($form, 0, strpos($form, '</form>'));
+        preg_match_all('/\sname="([^"]+)"/', $form, $m);
+
+        $this->assertEqualsCanonicalizing([
+            '_token', 'period', 'kind', 'mid_month_basis', 'mid_month_value', 'employee_id', 'payment_date',
+            'pull_fixed', 'pull_overtime', 'pull_claims', 'pull_unpaid', 'pull_absent', 'remarks', 'include_employee_ids[]',
+        ], array_values(array_unique($m[1])));
+    }
+
+    /** The payloads the screen sends for each cycle still create the same runs. */
+    public function test_each_cycle_still_runs_from_the_screen_payload(): void
+    {
+        PayrollItem::seedFor($this->tenant);
+        $aina = $this->employee('Aina');
+        $leaver = $this->employee('Leaver', ['last_working_day' => '2026-06-20']);
+        $everyone = [$aina->id, Employee::where('name', 'Boss')->value('id')];
+        $ticks = ['pull_fixed' => '1', 'pull_overtime' => '1', 'pull_claims' => '0', 'pull_unpaid' => '1', 'pull_absent' => '0'];
+
+        $this->asHr()->post(route('payroll.runs.create'), ['period' => '2026-05', 'kind' => 'mid_month', 'mid_month_basis' => 'cutoff', 'mid_month_value' => '15', 'include_employee_ids' => $everyone, ...$ticks])->assertSessionHasNoErrors();
+        $this->asHr()->post(route('payroll.runs.create'), ['period' => '2026-06', 'kind' => 'monthly', 'include_employee_ids' => [$aina->id], ...$ticks])->assertSessionHasNoErrors();
+        $this->asHr()->post(route('payroll.runs.create'), ['period' => '2026-06', 'kind' => 'final', 'employee_id' => $leaver->id, ...$ticks])->assertSessionHasNoErrors();
+        IndividualTransaction::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $aina->id,
+            'payroll_item_id' => PayrollItem::where('tenant_id', $this->tenant->id)->value('id'), 'period' => '2026-07', 'amount' => 500, 'for_bonus_run' => true]);
+        $this->asHr()->post(route('payroll.runs.create'), ['period' => '2026-07', 'kind' => 'bonus', 'include_employee_ids' => [$aina->id], ...$ticks])->assertSessionHasNoErrors();
+
+        $runs = PayrollRun::with('payslips')->get()->keyBy('kind');
+        $this->assertSame(['fixed' => true, 'claims' => false, 'overtime' => true, 'unpaid' => true], $runs['monthly']->pull_options);
+        // A filtered pick list: only Aina; everyone else eligible is stored as excluded.
+        $this->assertSame([$aina->id], $runs['monthly']->payslips->pluck('employee_id')->all());
+        $this->assertSame([$leaver->id], $runs['final']->payslips->pluck('employee_id')->all());
+        $this->assertSame([$aina->id], $runs['bonus']->payslips->pluck('employee_id')->all());
+        $this->assertSame('cutoff', $runs['mid_month']->mid_month_basis);
     }
 
     /** September's payroll is run in early October, so the period starts on September until its Month End run exists. */
@@ -92,9 +138,9 @@ class PayrollProcessWizardTest extends TestCase
     {
         $html = $this->asHr()->get('/app/payroll-process')->getContent();
 
-        foreach (['pull_fixed', 'pull_claims', 'pull_overtime', 'pull_unpaid'] as $name) {
-            $this->assertStringContainsString('<input type="hidden" name="'.$name.'" value="0">', $html);
-            $this->assertMatchesRegularExpression('/<input type="checkbox" name="'.$name.'" value="1"\s+style=/', $html);
+        foreach (['fixed', 'claims', 'overtime', 'unpaid', 'absent'] as $source) {
+            $this->assertStringContainsString('<input type="hidden" name="pull_'.$source.'" value="0">', $html);
+            $this->assertStringContainsString('<input type="checkbox" name="pull_'.$source.'" value="1" x-model="pulls.'.$source.'"', $html);
         }
     }
 

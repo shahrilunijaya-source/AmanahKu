@@ -119,7 +119,7 @@
         $balances = $yearRows->reject(fn ($b) => $b->leaveType?->is_hr_granted_only || $b->leaveType?->deducts_from_leave_type_id)
             ->sortBy(fn ($b) => match (true) {
                 $b->id === $annualRowId => 0,
-                str_starts_with(mb_strtolower((string) $b->leaveType?->name), 'medical') => 1,
+                \App\Models\LeaveType::slug((string) $b->leaveType?->name) === 'medical' => 1,
                 default => 2,
             })->take(2);
         $statRows = [['EPF', 'epf'], ['SOCSO', 'socso'], ['EIS', 'eis'], ['PCB', 'pcb'], ['HRDF', 'hrdf']];

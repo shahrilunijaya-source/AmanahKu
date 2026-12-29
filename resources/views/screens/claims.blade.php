@@ -84,11 +84,25 @@
 
     $money = fn ($v) => 'RM ' . number_format((float) $v, 2);
 
+    // My claims filter: month by the claim's own date (the claim form PDF's rule) and a status group.
+    $mineGroup = ['submitted' => 'waiting', 'verified' => 'waiting', 'approved' => 'approved', 'paid' => 'paid', 'rejected' => 'declined', 'cancelled' => 'cancelled'];
+    $mineRows = $myClaims->map(fn ($c) => ['m' => $c->date->format('Y-m'), 's' => $mineGroup[$c->status] ?? $c->status, 'a' => (float) $c->amount])->values();
+    $mineMonthLabels = $mineRows->pluck('m')->push(now()->format('Y-m'))->unique()->sortDesc()
+        ->mapWithKeys(fn ($m) => [$m => [($d = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $m))->format('M Y'), $d->locale('ms')->translatedFormat('M Y')]]);
+    $mineMonths = $mineRows->pluck('m')->unique()->sortDesc()->values();
+
     // The tab belongs to anyone who can approve, not to whoever happens to have
     // something pending — a cleared queue must not take the decision history with it.
     $tabs = array_merge(['apply', 'mine'], $isApprover ? ['approvals'] : [], $privileged ? ['all'] : []);
     $requested = request()->query('tab');
-    $initialTab = in_array($requested, $tabs, true) ? $requested : 'apply';
+    // The Claims menu under Pay & Benefits opens this screen on its own tab.
+    $defaultTab = match ($screen ?? null) {
+        'claims-approvals' => 'approvals',
+        'claims-all' => 'all',
+        default => 'apply',
+    };
+    $defaultTab = in_array($defaultTab, $tabs, true) ? $defaultTab : 'apply';
+    $initialTab = in_array($requested, $tabs, true) ? $requested : $defaultTab;
     // The claim-approvals slug opens straight on the queue when there is one,
     // unless the link names a tab (the ledger's month picker reloads onto ?tab=all).
     if (($screen ?? null) === 'claim-approvals' && $reviewCount > 0 && ! in_array($requested, $tabs, true)) {
@@ -367,7 +381,7 @@
             this.tab = t;
             this.measure();
             const u = new URL(window.location);
-            t === 'apply' ? u.searchParams.delete('tab') : u.searchParams.set('tab', t);
+            t === @js($defaultTab) ? u.searchParams.delete('tab') : u.searchParams.set('tab', t);
             history.replaceState(null, '', u);
         },
     }" x-init="measure(); $watch('$store.ui.lang', () => tabInView())">
@@ -403,7 +417,9 @@
 
     {{-- ── My claims: the list first (status, amount, payroll month), the yearly ledger after ── --}}
     <div role="tabpanel" x-show="tab === 'mine'" x-cloak class="uj-lv-panel">
-        <div>
+        <div x-data="{ fm: '', fs: '', rows: @js($mineRows), labels: @js($mineMonthLabels), now: @js(now()->format('Y-m')),
+                       keep(m, s) { return (! this.fm || m === this.fm) && (! this.fs || s === this.fs) },
+                       get shown() { return this.rows.filter(r => this.keep(r.m, r.s)) } }">
             <h3 class="uj-card-title" style="margin-bottom:3px;"><span x-text="$store.ui.lang==='en' ? 'Your claims' : 'Tuntutan anda'">Your claims</span></h3>
             <p style="font-size:var(--t-sm);color:var(--muted);margin:0 0 12px;">
                 <span x-text="$store.ui.lang==='en'
@@ -423,11 +439,29 @@
             @endif
             @if ($employee ?? null)
                 {{-- The month's claims on the Borang Tuntutan Perjalanan, ready to sign and hand in. --}}
+                {{-- On All months it is this month's form. --}}
                 <form method="get" action="{{ route('claims.form', $employee) }}" style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:0 0 12px;">
-                    <input type="month" name="month" value="{{ now()->format('Y-m') }}" required class="uj-lv-in" style="width:auto;height:36px;">
+                    @if ($myClaims->isNotEmpty())
+                        <label class="uj-sr-only" for="mine-month" x-text="$store.ui.lang==='en' ? 'Month' : 'Bulan'">Month</label>
+                        <select id="mine-month" class="uj-tr-sel" style="height:36px;" x-model="fm" data-mine-month>
+                            <option value="" x-text="$store.ui.lang==='en' ? 'All months' : 'Semua bulan'">All months</option>
+                            @foreach ($mineMonths as $m)
+                                <option value="{{ $m }}" x-text="$store.ui.lang==='en' ? @js($mineMonthLabels[$m][0]) : @js($mineMonthLabels[$m][1])">{{ $mineMonthLabels[$m][0] }}</option>
+                            @endforeach
+                        </select>
+                        <label class="uj-sr-only" for="mine-status">Status</label>
+                        <select id="mine-status" class="uj-tr-sel" style="height:36px;" x-model="fs" data-mine-status>
+                            @foreach (['' => ['All', 'Semua'], 'waiting' => ['Waiting', 'Menunggu'], 'approved' => ['Approved', 'Diluluskan'], 'paid' => ['Paid', 'Dibayar'], 'declined' => ['Declined', 'Ditolak'], 'cancelled' => ['Cancelled', 'Dibatalkan']] as $v => [$en, $ms])
+                                <option value="{{ $v }}" x-text="$store.ui.lang==='en' ? @js($en) : @js($ms)">{{ $en }}</option>
+                            @endforeach
+                        </select>
+                        <span style="font-size:var(--t-sm);color:var(--muted);" data-mine-count
+                              x-text="shown.length + ($store.ui.lang==='en' ? (shown.length === 1 ? ' claim, ' : ' claims, ') : ' tuntutan, ') + 'RM ' + shown.reduce((t, r) => t + r.a, 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })">{{ $myClaims->count() }} {{ Str::plural('claim', $myClaims->count()) }}, {{ $money($myClaims->sum('amount')) }}</span>
+                    @endif
+                    <input type="hidden" name="month" value="{{ now()->format('Y-m') }}" :value="fm || now" data-form-month>
                     <button type="submit" class="uj-btn-ghost" style="height:36px;padding:0 14px;font-size:var(--t-sm);display:inline-flex;align-items:center;gap:7px;">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
-                        <span x-text="$store.ui.lang==='en' ? 'Download claim form' : 'Muat turun borang tuntutan'">Download claim form</span>
+                        <span x-text="$store.ui.lang==='en' ? 'Download form, ' + labels[fm || now][0] : 'Muat turun borang, ' + labels[fm || now][1]">Download form, {{ now()->format('M Y') }}</span>
                     </button>
                 </form>
             @endif
@@ -438,7 +472,7 @@
                         $stage = $stageOf($c);
                         $pm = $monthOf($c);
                     @endphp
-                    <div class="uj-lv-rw" x-data="{ open: false }" :data-open="open ? '' : null">
+                    <div class="uj-lv-rw" x-data="{ open: false }" :data-open="open ? '' : null" x-show="keep(@js($c->date->format('Y-m')), @js($mineGroup[$c->status] ?? $c->status))">
                         <button type="button" class="uj-lv-rw-head" @click="open = !open">
                             <span class="uj-lv-rw-ico" style="background:{{ $tm['bg'] }};color:{{ $tm['tint'] }};">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $tm['icon'] }}"/></svg>
@@ -498,6 +532,13 @@
                             </div></div>
                         </div>
                     </div>
+                    @if ($loop->last)
+                        <div class="uj-lv-empty" x-show="! shown.length" x-cloak data-mine-none>
+                            <span x-text="$store.ui.lang==='en' ? 'No claims match this month and status.' : 'Tiada tuntutan untuk bulan dan status ini.'">No claims match this month and status.</span>
+                            <button type="button" class="uj-btn-ghost" style="height:34px;padding:0 14px;font-size:var(--t-sm);margin-top:8px;" @click="fm = ''; fs = ''"
+                                    x-text="$store.ui.lang==='en' ? 'Show all' : 'Tunjuk semua'">Show all</button>
+                        </div>
+                    @endif
                 @empty
                     <div class="uj-lv-empty">
                         <b x-text="$store.ui.lang==='en' ? 'No claims yet' : 'Belum ada tuntutan'">No claims yet</b>

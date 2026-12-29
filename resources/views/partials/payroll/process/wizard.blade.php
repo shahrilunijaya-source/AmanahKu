@@ -9,8 +9,8 @@
         ...$payrollWizard,
         'employerGaps' => $readinessEmployer,
         'absentUrl' => route('payroll.absent-days'),
+        'previewUrl' => route('payroll.pull-preview'),
         'results' => $wizardResultRun !== null,
-        'hasOld' => $errors->any() || old('kind') !== null,
         'old' => [
             'period' => old('period', $payrollWizard['defaultPeriod']),
             'kind' => old('kind', ''),
@@ -19,10 +19,13 @@
             'remarks' => old('remarks', ''),
             'mid_month_basis' => old('mid_month_basis', 'cutoff'),
             'mid_month_value' => (string) old('mid_month_value', old('mid_month_basis') === 'percentage' ? 50 : 15),
-            'pull_absent' => old('pull_absent') === '1',
+            // A fresh form starts with every pull unticked, as before.
+            'pulls' => collect(['fixed', 'overtime', 'claims', 'unpaid', 'absent'])->mapWithKeys(fn (string $s) => [$s => old('pull_'.$s) === '1'])->all(),
+            'pull_remarks' => (array) old('pull_remarks', []),
         ],
     ];
-    $wizardSteps = [['Period', 'Tempoh'], ['Condition', 'Syarat'], ['Selected Employees', 'Pekerja Dipilih'], ['Results', 'Keputusan']];
+    // [step value, en, ms]: the old Condition step (2) is folded into Review; 4 was never used.
+    $wizardSteps = [[1, 'Month', 'Bulan'], [3, 'Review', 'Semak'], [5, 'Results', 'Selesai']];
 @endphp
 <style>
     .pw-label { display:block;font-size:13px;font-weight:500;color:var(--ink);margin:0 0 6px; }
@@ -45,12 +48,22 @@
     .pw-arrow:hover { border-color:var(--red);color:var(--red); }
     .pw-pillbtn { height:32px;padding:0 16px;border-radius:9999px;border:1px solid var(--hairline);background:#fff;color:var(--ink);font-size:12.5px;font-weight:500;cursor:pointer; }
     .pw-pillbtn:hover { border-color:var(--red);color:var(--red); }
+    .pw-card { border:1px solid var(--hairline);border-radius:10px;padding:10px 14px; }
+    .pw-pull { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-height:32px; }
+    .pw-pull-name { display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--ink);cursor:pointer; }
     .pw-out { margin-bottom:12px;background:color-mix(in srgb, var(--amber) 8%, #fff);border:1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));border-radius:10px;padding:14px 16px;color:var(--amber-ink); }
     .pw-out ul { list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:6px; }
     .pw-out li { display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#fff;border:1px solid color-mix(in srgb, var(--amber) 22%, var(--hairline));border-radius:8px; }
     .pw-fixlink { color:var(--red);font-size:12.5px;font-weight:500;text-decoration:none;white-space:nowrap; }
     .pw-fixlink:hover { text-decoration:underline;text-underline-offset:3px; }
     .pw-summary { min-width:150px;padding:12px 16px;border-radius:10px;background:var(--canvas);text-align:center; }
+    .pw-sumbar { border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center; }
+    /* Phone: Back and Process Payroll share the top row, the summary goes under them. */
+    @media (max-width: 720px) {
+        .pw-sumbar { grid-template-columns:1fr auto; }
+        .pw-sumbar > div { grid-column:1 / -1;order:3; }
+        .pw-sumbar .pw-summary { min-width:0;flex:1 1 90px; }
+    }
     .pw-av { width:34px;height:34px;border-radius:50%;background:var(--info);color:#fff;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center;flex-shrink:0; }
     .pw-switch { position:relative;display:inline-block;width:38px;height:22px;flex-shrink:0; }
     .pw-switch input { position:absolute;opacity:0;width:0;height:0; }
@@ -113,6 +126,9 @@ function payrollWizard(seed) {
         people: seed.people,
         leavers: seed.leavers,
         outside: seed.outside,
+        // PCB reminder for the chosen period (PcbMissingPay). Never blocks the run.
+        pcbByPeriod: seed.pcbByPeriod,
+        pcbList() { return this.pcbByPeriod[this.period] || []; },
         company: seed.company,
         employerGaps: seed.employerGaps,
         step: seed.results ? 5 : 1,
@@ -123,17 +139,8 @@ function payrollWizard(seed) {
         remarks: seed.old.remarks,
         mmBasis: seed.old.mid_month_basis,
         mmValue: seed.old.mid_month_value,
-        policies: [
-            { key: 'daily', en: 'Daily Rated Policy (Daily)', ms: 'Polisi Kadar Harian (Harian)', off: true },
-            { key: 'hourly', en: 'Hourly Rated Policy (Hourly)', ms: 'Polisi Kadar Sejam (Sejam)', off: true },
-            { key: 'monthly', en: 'Monthly Rated Policy (Monthly)', ms: 'Polisi Kadar Bulanan (Bulanan)', off: false },
-        ],
-        // Coming back with old input means Monthly was already included on the way out.
-        policyIn: seed.hasOld ? ['monthly'] : [],
-        policyPick: { out: [], in: [] },
-        policyQ: { out: '', in: '' },
-        policiesOpen: true,
         errs: {},
+        someOpen: false,
         method: 'all',
         filterQ: '',
         filters: [],
@@ -143,29 +150,35 @@ function payrollWizard(seed) {
         addPick: '',
         q: '',
         page: 1,
-        // Pull Absent As Unpaid: candidate days come from the server for the chosen period; every day starts unticked.
-        pullAbsent: seed.old.pull_absent,
+        // The posted pull_* ticks. Pull Attendance Data is only a screen control over overtime, unpaid and absent.
+        pulls: seed.old.pulls,
+        // Days without clock in: candidate days come from the server for the chosen period; every day starts unticked.
         absent: { people: [], until: null, loading: false, error: false },
         absentOn: {},
         absentQ: '',
+        absentFor: null,
+        // Step 1 "Lihat": what each pull would take (PayrollController::pullPreview), and HR's note per person per source.
+        pv: { key: null, loading: false, error: false, sources: {} },
+        pvOpen: null,
+        pvQ: '',
+        pvOpener: null,
+        remarksBy: Object.fromEntries(['fixed', 'overtime', 'claims', 'unpaid'].map(s => [s, { ...((seed.old.pull_remarks || {})[s] || {}) }])),
 
         t(en, ms) { return this.$store.ui.lang === 'en' ? en : ms; },
         initials(name) { return (name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase(); },
         person(id) { return byId[id]; },
 
-        // ── Step 1 ──
-        policyList(side) {
-            const q = this.policyQ[side].toLowerCase();
-            return this.policies.filter(p => (side === 'in') === this.policyIn.includes(p.key)
-                && (p.en + p.ms).toLowerCase().includes(q));
+        init() {
+            // "Only some staff": a filter change updates the Review list at once.
+            this.$watch('filters', () => { if (this.step === 3 && this.method === 'all') this.refilter(); });
+            this.loadPreview();
+            ['period', 'kind', 'employeeId'].forEach(k => this.$watch(k, () => this.loadPreview()));
         },
-        movePolicies(to, all) {
-            const from = to === 'in' ? 'out' : 'in';
-            const keys = (all ? this.policyList(from).map(p => p.key) : this.policyPick[from])
-                .filter(k => ! this.policies.find(p => p.key === k).off);
-            this.policyIn = to === 'in' ? [...new Set([...this.policyIn, ...keys])] : this.policyIn.filter(k => ! keys.includes(k));
-            this.policyPick[from] = [];
-        },
+
+        // ── Step 1, Month ──
+        attendanceAll() { return this.pulls.overtime && this.pulls.unpaid && this.pulls.absent; },
+        attendanceSome() { return ! this.attendanceAll() && (this.pulls.overtime || this.pulls.unpaid || this.pulls.absent); },
+        setAttendance(on) { this.pulls.overtime = on; this.pulls.unpaid = on; this.pulls.absent = on; },
         pickLeaver() {
             const l = this.leavers.find(x => String(x.id) === String(this.employeeId));
             if (l && l.last_working_day) {
@@ -179,15 +192,14 @@ function payrollWizard(seed) {
             if (! this.period) e.period = ['Choose the payroll period.', 'Pilih tempoh gaji.'];
             if (! this.kind) e.kind = ['Choose the payroll cycle.', 'Pilih kitaran gaji.'];
             if (this.kind === 'final' && ! this.employeeId) e.employee_id = ['Choose the leaver.', 'Pilih pekerja yang berhenti.'];
-            if (! this.policyIn.includes('monthly')) e.policies = ['Include the Monthly Rated Policy to continue.', 'Masukkan Polisi Kadar Bulanan untuk teruskan.'];
             this.errs = e;
             if (Object.keys(e).length) return;
-            // Final Pay is one named leaver: no condition to choose.
+            // Straight to Review with everyone available selected; Final Pay is one named leaver.
             if (this.absentWanted()) this.loadAbsent();
-            if (this.kind === 'final') this.select('final'); else this.step = 2;
+            this.select(this.kind === 'final' ? 'final' : 'all');
         },
 
-        // ── Step 2 ──
+        // ── Who is in the run ──
         eligible() {
             if (this.kind === 'final') return this.leavers.filter(l => String(l.id) === String(this.employeeId));
             if (this.kind === 'bonus') {
@@ -238,7 +250,14 @@ function payrollWizard(seed) {
             this.step = 3;
         },
 
-        // ── Step 3 ──
+        refilter() {
+            const ids = this.eligible().filter(p => this.matches(p)).map(p => p.id);
+            this.on = Object.fromEntries(ids.map(id => [id, this.on[id] ?? true]));
+            this.selection = ids;
+            this.page = 1;
+        },
+
+        // ── Step 3, Review ──
         methodLabel() {
             return { all: ['All Available Users', 'Semua Pengguna Tersedia'], manual: ['Manual Selections', 'Pilihan Manual'], final: ['Final Pay', 'Gaji Akhir'] }[this.method];
         },
@@ -258,15 +277,68 @@ function payrollWizard(seed) {
         },
         includedIds() { return [...this.selection.filter(id => this.on[id]), ...this.additional]; },
         blockers() { return this.includedIds().map(id => byId[id]).filter(p => p && p.blocking.length); },
-        absentWanted() { return this.pullAbsent && (this.kind === 'monthly' || this.kind === 'final'); },
-        loadAbsent() {
-            this.absentOn = {};
-            this.absent = { people: [], until: null, loading: true, error: false };
-            const params = new URLSearchParams({ period: this.period, kind: this.kind, employee_id: this.kind === 'final' ? this.employeeId : '' });
+        pvKind() { return this.kind === 'final' ? 'final' : 'monthly'; },
+        pvKey() { return [this.period, this.pvKind(), this.pvKind() === 'final' ? this.employeeId : ''].join('|'); },
+        pvReady() { return !! this.period && this.kind !== 'bonus' && this.kind !== 'mid_month' && (this.pvKind() !== 'final' || !! this.employeeId); },
+        loadPreview(force = false) {
+            if (! this.pvReady()) return;
+            this.loadAbsent(force);
+            const key = this.pvKey();
+            if (! force && this.pv.key === key && ! this.pv.error) return;
+            this.pv = { key, loading: true, error: false, sources: this.pv.key === key ? this.pv.sources : {} };
+            const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '' });
+            fetch(seed.previewUrl + '?' + params, { headers: { Accept: 'application/json' } })
+                .then(r => r.ok ? r.json() : Promise.reject(r))
+                .then(d => { if (this.pv.key === key) this.pv = { key, loading: false, error: false, sources: d.sources }; })
+                .catch(() => { if (this.pv.key === key) this.pv = { key, loading: false, error: true, sources: {} }; });
+        },
+        pvCount(src) {
+            if (src === 'absent') return this.absent.loading || this.absent.error || this.absentFor !== this.pvKey() ? null : this.absent.people.length;
+            return this.pv.loading || this.pv.error || this.pv.key !== this.pvKey() ? null : (this.pv.sources[src] || []).length;
+        },
+        pvLoading() { return this.pvOpen === 'absent' ? this.absent.loading : this.pv.loading; },
+        pvError() { return this.pvOpen === 'absent' ? this.absent.error : this.pv.error; },
+        pvMatch(p) { const q = this.pvQ.toLowerCase(); return ! q || [p.name, p.staff_id, p.department].join(' ').toLowerCase().includes(q); },
+        // Before Review nobody is picked yet, so the preview shows everyone the cycle pays.
+        pvAll() { return this.pvOpen === 'absent' ? this.absent.people : (this.pv.sources[this.pvOpen] || []); },
+        pvRows() { return this.pvAll().filter(p => this.pvMatch(p)); },
+        pvSum(p) { return p.items.reduce((n, i) => n + i.qty, 0); },
+        pvTotal() { return this.pvOpen === 'absent' ? this.pvAll().reduce((n, p) => n + p.days.length, 0) : this.pvAll().reduce((n, p) => n + this.pvSum(p), 0); },
+        pvUnit(src) { return { fixed: 'rm', claims: 'rm', overtime: 'hours', unpaid: 'days', absent: 'days' }[src]; },
+        pvFmt(n, unit) {
+            if (unit === 'rm') return 'RM ' + n.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            return (Math.round(n * 100) / 100) + ' ' + (unit === 'hours' ? this.t('hours', 'jam') : this.t('days', 'hari'));
+        },
+        pvDate(d) { return d ? new Date(d + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { day: 'numeric', month: 'short' }) : ''; },
+        pvPeriod() { return this.period ? new Date(this.period + '-01T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { month: 'short', year: 'numeric' }) : ''; },
+        pvShow(src, ev) { this.pvOpener = ev.currentTarget; this.pvQ = ''; this.pvOpen = src; this.loadPreview(); this.$nextTick(() => this.$refs.pvClose && this.$refs.pvClose.focus()); },
+        pvClose() { this.pvOpen = null; this.$nextTick(() => this.pvOpener && this.pvOpener.focus()); },
+        // Absent preview → the Review list, where each day is decided. Opening it means HR wants absent days pulled.
+        pvToAbsent() {
+            this.pvOpen = null;
+            this.pulls.absent = true;
+            this.nextFromPeriod();
+            this.$nextTick(() => { const el = document.getElementById('pw-absent-title'); if (this.step === 3 && el) { el.scrollIntoView({ block: 'start' }); } });
+        },
+        // A note goes with the run only for someone still in it.
+        remarkFields() {
+            const inRun = this.includedIds().map(String);
+            return Object.entries(this.remarksBy).flatMap(([src, byId]) => Object.entries(byId)
+                .filter(([id, text]) => text && text.trim() && inRun.includes(String(id))).map(([id, text]) => ({ name: 'pull_remarks[' + src + '][' + id + ']', text })));
+        },
+        absentWanted() { return this.pulls.absent && (this.kind === 'monthly' || this.kind === 'final'); },
+        // Keyed by period, cycle and leaver: the step 1 preview and Review tick the same absentOn, so a reload for the same key keeps the ticks.
+        loadAbsent(force = false) {
+            const key = this.pvKey();
+            if (! force && this.absentFor === key && ! this.absent.error) return;
+            if (this.absentFor !== key) this.absentOn = {};
+            this.absentFor = key;
+            this.absent = { people: force ? this.absent.people : [], until: this.absent.until, loading: true, error: false };
+            const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '' });
             fetch(seed.absentUrl + '?' + params, { headers: { Accept: 'application/json' } })
                 .then(r => r.ok ? r.json() : Promise.reject(r))
-                .then(d => { this.absent = { ...d, loading: false, error: false }; })
-                .catch(() => { this.absent = { people: [], until: null, loading: false, error: true }; });
+                .then(d => { if (this.absentFor === key) this.absent = { ...d, loading: false, error: false }; })
+                .catch(() => { if (this.absentFor === key) this.absent = { people: [], until: null, loading: false, error: true }; });
         },
         absentKey(p, d) { return p.id + '|' + d.date; },
         absentPeople() {
@@ -290,16 +362,15 @@ function payrollWizard(seed) {
 <div class="uj-card" style="padding:24px 24px 28px;margin-bottom:16px;" x-data="payrollWizard(@js($wizardSeed))">
     {{-- Stepper --}}
     <ol style="display:flex;justify-content:center;list-style:none;margin:0 auto 26px;padding:0;max-width:720px;">
-        @foreach ($wizardSteps as $i => [$en, $ms])
-            @php $n = $i + 1; @endphp
+        @foreach ($wizardSteps as $i => [$n, $en, $ms])
             <li style="flex:1;position:relative;text-align:center;">
-                @if ($n > 1)
+                @if ($i > 0)
                     <span aria-hidden="true" style="position:absolute;top:15px;right:50%;width:100%;height:2px;" :style="{ background: step >= {{ $n }} ? 'var(--red)' : 'var(--hairline)' }"></span>
                 @endif
                 <span style="position:relative;z-index:1;width:32px;height:32px;border-radius:50%;margin:0 auto 7px;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;"
                       :style="step > {{ $n }} ? { background: 'var(--red)', color: '#fff' } : (step === {{ $n }} ? { background: 'var(--red)', color: '#fff', boxShadow: '0 0 0 4px var(--red-tint)' } : { background: 'var(--canvas)', color: 'var(--muted)' })">
                     <template x-if="step > {{ $n }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></template>
-                    <template x-if="step <= {{ $n }}"><span>{{ $n }}</span></template>
+                    <template x-if="step <= {{ $n }}"><span>{{ $i + 1 }}</span></template>
                 </span>
                 <span style="font-size:12.5px;" :style="{ color: step === {{ $n }} ? 'var(--ink)' : 'var(--muted)', fontWeight: step === {{ $n }} ? 600 : 400 }" x-text="t(@js($en), @js($ms))">{{ $en }}</span>
             </li>
@@ -319,8 +390,9 @@ function payrollWizard(seed) {
               @keydown.enter="if ($event.target.tagName !== 'TEXTAREA') $event.preventDefault()">
             @csrf
             @include('partials.payroll.process.wizard-period')
-            @include('partials.payroll.process.wizard-condition')
             @include('partials.payroll.process.wizard-selected')
+            <template x-for="f in remarkFields()" :key="f.name"><input type="hidden" :name="f.name" :value="f.text"></template>
+            @include('partials.payroll.process.wizard-preview')
         </form>
     @endif
 </div>

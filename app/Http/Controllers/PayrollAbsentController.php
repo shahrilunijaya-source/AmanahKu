@@ -2,11 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Attendance\LedgerTotals;
+use App\Models\AuditLog;
 use App\Models\Employee;
+use App\Models\LeaveRequest;
+use App\Models\LeaveType;
+use App\Models\PayrollAbsentDecision;
+use App\Models\Payslip;
+use App\Services\DataScope;
 use App\Services\Payroll\AbsentDays;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /**
@@ -24,20 +33,22 @@ class PayrollAbsentController extends Controller
             'employee_id' => ['nullable', 'integer'],
         ]);
 
-        // Tenant-scoped (BelongsToTenant), the same people createRun() can pay.
-        $employees = $data['kind'] === 'final'
-            // The wizard only offers leavers with a last working day recorded; without one, show nothing.
-            ? Employee::whereKey($data['employee_id'] ?? 0)->whereNotNull('last_working_day')->whereHas('salaryStructure')->get()
-            : Employee::active()->whereHas('salaryStructure')->whereIn('status', ['active', 'probation', 'on_leave'])->whereNull('final_pay_run_id')->get();
+        $employees = $this->runPeople($data);
 
         $candidates = $absentDays->candidates($employees, $data['period']);
         $byId = $employees->keyBy('id');
+        $requests = $this->monthRequests(array_keys($candidates), $data['period'], ['submitted', 'verified', 'rejected', 'cancelled'])->groupBy('employee_id');
+        $decisions = PayrollAbsentDecision::forMonth(array_keys($candidates), $data['period']);
         $people = collect($candidates)->map(fn (array $c, int $id) => [
             'id' => $id,
             'name' => $byId[$id]->name,
             'staff_id' => $byId[$id]->staff_id,
             'department' => $byId[$id]->department?->name,
             ...$c,
+            // Leave status per listed day (waiting, rejected, cancelled), dates without a request left out; days itself is untouched.
+            // HR's saved Unpaid / Paid decision per listed day; a decision on a day no longer listed has no effect.
+            'decisions' => (object) array_intersect_key($decisions[$id] ?? [], array_flip(array_column($c['days'], 'date'))),
+            'leave' => (object) array_filter(array_combine(array_column($c['days'], 'date'), array_map(fn (array $d) => self::dayStatus($requests[$id] ?? collect(), $d['date']), $c['days']))),
         ])->sortBy('name')->values();
 
         $last = $absentDays->lastDayCounted($data['period']);
@@ -47,5 +58,218 @@ class PayrollAbsentController extends Controller
         $until = $monthOver ? null : ($last ?? CarbonImmutable::parse($data['period'].'-01')->subDay())->toDateString();
 
         return response()->json(['people' => $people, 'until' => $until]);
+    }
+
+    /**
+     * The Review step's reading tabs next to the absent list: late, short hours, no clock-out and with
+     * remark, straight from the attendance report's ledger and lenses (AbsentDays::ledgerRows,
+     * LedgerTotals::applyLens). Counts per person for every lens, rows only for the lens asked, so a tab
+     * loads its rows when opened. Nothing here cuts pay or blocks the run. No location data.
+     */
+    public function attendance(Request $request, AbsentDays $absentDays): JsonResponse
+    {
+        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $data = $request->validate([
+            'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'kind' => ['required', Rule::in(['monthly', 'final'])],
+            'employee_id' => ['nullable', 'integer'],
+            'lens' => ['nullable', Rule::in(self::READING_LENSES)],
+        ]);
+
+        // The attendance report's data scope: a branch/department-restricted viewer reads only their slice (AK-AUTHZ-01).
+        $visible = app(DataScope::class)->visibleEmployeeIds($request->attributes->get('tenantScope', 'company'), $request->attributes->get('employee'));
+        $employees = $this->runPeople($data)->when($visible !== null, fn (Collection $e) => $e->whereIn('id', $visible)->values());
+        $rows = $absentDays->ledgerRows($employees, $data['period']);
+        $staffIds = $employees->pluck('staff_id', 'id');
+        $last = $absentDays->lastDayCounted($data['period']);
+
+        return response()->json([
+            // Per lens, per person, so the screen can leave out people switched off in the run.
+            'counts' => collect(self::READING_LENSES)->mapWithKeys(fn (string $lens) => [$lens => (object) LedgerTotals::applyLens($rows, $lens)->countBy('employeeId')->all()]),
+            'rows' => isset($data['lens']) ? LedgerTotals::applyLens($rows, $data['lens'])->sortBy([['name', 'asc'], ['date', 'asc']])->map(fn (array $r) => [
+                'id' => $r['employeeId'],
+                'name' => $r['name'],
+                'staff_id' => $staffIds[$r['employeeId']] ?? null,
+                'department' => $r['dept'],
+                'date' => $r['date'],
+                'in' => $r['in'],
+                'out' => $r['out'],
+                'hours' => $r['hours'],
+                'late_minutes' => $r['lateMinutes'] ?? null,
+                'flags' => array_values(array_intersect($r['flags'], ['short', 'early', 'amended', 'auto', 'visit'])),
+                'note_in' => $r['noteIn'],
+                'note_out' => $r['noteOut'],
+            ])->values() : [],
+            // The same window, for the "Open Attendance Report" link.
+            'from' => $data['period'].'-01',
+            'to' => $last?->toDateString(),
+        ]);
+    }
+
+    /** The attendance report lenses shown as reading tabs beside the absent list. */
+    private const READING_LENSES = ['late', 'short', 'miss', 'remark'];
+
+    /**
+     * Tenant-scoped (BelongsToTenant), the same people createRun() can pay.
+     *
+     * @param  array{kind: string, employee_id?: int|string|null}  $data
+     * @return Collection<int, Employee>
+     */
+    private function runPeople(array $data): Collection
+    {
+        return $data['kind'] === 'final'
+            // The wizard only offers leavers with a last working day recorded; without one, show nothing.
+            ? Employee::whereKey($data['employee_id'] ?? 0)->whereNotNull('last_working_day')->whereHas('salaryStructure')->get()
+            : Employee::active()->whereHas('salaryStructure')->whereIn('status', ['active', 'probation', 'on_leave'])->whereNull('final_pay_run_id')->get();
+    }
+
+    /**
+     * Save HR's decision on the chosen days at once: Unpaid, Paid with a remark, or clear.
+     * Only days AbsentDays lists now; a day under leave waiting for a decision cannot be Unpaid.
+     * Not attendance and not leave: nothing else changes. One audit line per action.
+     */
+    public function decide(Request $request, AbsentDays $absentDays): JsonResponse
+    {
+        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $data = $request->validate([
+            'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'decision' => ['required', Rule::in([...PayrollAbsentDecision::DECISIONS, 'clear'])],
+            'remark' => ['nullable', 'required_if:decision,paid', 'string', 'max:200'],
+            'days' => ['required', 'array', 'max:3000'],
+            'days.*.employee_id' => ['required', 'integer'],
+            'days.*.date' => ['required', 'date_format:Y-m-d'],
+        ]);
+
+        // Tenant-scoped: someone from another company is simply not found.
+        $ids = collect($data['days'])->pluck('employee_id')->map(fn ($id) => (int) $id)->unique()->values();
+        $employees = Employee::query()->whereIn('id', $ids)->get();
+        abort_if($employees->count() !== $ids->count(), 404);
+        $candidates = $absentDays->candidates($employees, $data['period']);
+
+        $days = collect($data['days'])->map(fn (array $d) => ['employee_id' => (int) $d['employee_id'], 'date' => (string) $d['date']])->unique(fn (array $d) => $d['employee_id'].'|'.$d['date']);
+        // A day already held on a payslip of a run not yet finalized can still change (recalculation then follows it).
+        $heldOnDraft = Payslip::query()->whereIn('employee_id', $ids)->whereNotNull('absent_dates')
+            ->whereHas('payrollRun', fn ($q) => $q->where('status', '!=', 'finalized'))->get(['employee_id', 'absent_dates'])
+            ->flatMap(fn (Payslip $p) => array_map(fn (string $d) => $p->employee_id.'|'.$d, $p->absent_dates ?? []))->flip();
+        foreach ($days as $d) {
+            $listed = collect($candidates[$d['employee_id']]['days'] ?? [])->firstWhere('date', $d['date'])
+                ?? (isset($heldOnDraft[$d['employee_id'].'|'.$d['date']]) ? ['date' => $d['date'], 'pending' => false] : null);
+            if ($listed === null) {
+                return response()->json(['message' => 'A chosen day is no longer a day without clock in. Reload the list.'], 422);
+            }
+            if ($data['decision'] === 'unpaid' && $listed['pending']) {
+                return response()->json(['message' => 'A day under leave waiting for a decision cannot be Unpaid. Decide the leave first, or mark it Paid.'], 422);
+            }
+        }
+
+        DB::transaction(function () use ($days, $data, $request) {
+            foreach ($days as $d) {
+                $match = ['employee_id' => $d['employee_id'], 'date' => $d['date']];
+                if ($data['decision'] === 'clear') {
+                    PayrollAbsentDecision::query()->where('employee_id', $d['employee_id'])->whereDate('date', $d['date'])->delete();
+
+                    continue;
+                }
+                $row = PayrollAbsentDecision::query()->where('employee_id', $d['employee_id'])->whereDate('date', $d['date'])->first() ?? new PayrollAbsentDecision($match);
+                $row->fill([
+                    'decision' => $data['decision'],
+                    'remark' => $data['decision'] === 'paid' ? trim((string) $data['remark']) : null,
+                    'decided_by_id' => $request->user()?->id,
+                ])->save();
+            }
+        });
+
+        $label = ['unpaid' => 'Unpaid', 'paid' => 'Paid', 'clear' => 'Cleared'][$data['decision']];
+        AuditLog::record('Decided days without clock in', $label.' · '.$days->count().' days for '.$days->pluck('employee_id')->unique()->count().' staff · '.$data['period']
+            .($data['decision'] === 'paid' ? ' · with remark' : ''));
+
+        return response()->json(['decisions' => (object) collect(PayrollAbsentDecision::forMonth($ids->all(), $data['period']))->map(fn (array $d) => (object) $d)->all()]);
+    }
+
+    /**
+     * The popup behind a name in the absent list: this person's leave requests in the payroll
+     * month, then the rest of that year. Read only; attachments are never sent.
+     */
+    public function leave(Request $request, int $employee): JsonResponse
+    {
+        $this->authorizeTenantRole($request, ['management', 'hr']);
+        // Resolved here, not by route binding, so the tenant scope is on: another company's person is a 404.
+        $employee = Employee::query()->findOrFail($employee);
+        $period = $request->validate(['period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/']])['period'];
+        $monthStart = CarbonImmutable::parse($period.'-01');
+        $from = $monthStart->startOfYear()->toDateString();
+        $to = $monthStart->endOfYear()->toDateString();
+
+        $rows = LeaveRequest::query()->where('employee_id', $employee->id)
+            ->where('date_from', '<=', $to)->where('date_to', '>=', $from)
+            ->with(['leaveType:id,name', 'approvedBy:id,name', 'rejectedBy:id,name'])
+            ->orderByDesc('date_from')->orderByDesc('id')->get()
+            ->map(function (LeaveRequest $l) use ($monthStart) {
+                [$by, $at] = match ($l->status) {
+                    'approved' => [$l->approvedBy?->name, $l->approved_at],
+                    'rejected' => [$l->rejectedBy?->name, $l->rejected_at],
+                    default => [null, null],
+                };
+
+                return [
+                    'id' => $l->id,
+                    'type' => LeaveType::tileNames($l->leaveType->name ?? 'Leave'),
+                    'from' => $l->date_from->toDateString(),
+                    'to' => $l->date_to->toDateString(),
+                    'days' => (float) $l->days,
+                    'status' => self::statusKey($l->status),
+                    'reason' => $l->reason,
+                    'decided_by' => $by,
+                    'decided_at' => $at?->toDateString(),
+                    'in_month' => $l->date_from->toDateString() <= $monthStart->endOfMonth()->toDateString() && $l->date_to->toDateString() >= $monthStart->toDateString(),
+                ];
+            });
+
+        return response()->json([
+            'month' => $rows->where('in_month', true)->values(),
+            'year' => $rows->where('in_month', false)->values(),
+            'approvals_url' => url('/app/leave').'?'.http_build_query(['tab' => 'approvals', 'q' => $employee->staff_id ?: $employee->name]),
+        ]);
+    }
+
+    /**
+     * Leave requests of these people that touch the month, newest first: one query for everyone.
+     *
+     * @param  list<int>  $ids
+     * @param  list<string>  $statuses
+     * @return Collection<int, LeaveRequest>
+     */
+    private function monthRequests(array $ids, string $period, array $statuses): Collection
+    {
+        if ($ids === []) {
+            return new Collection;
+        }
+        $monthStart = CarbonImmutable::parse($period.'-01');
+
+        return LeaveRequest::query()->whereIn('employee_id', $ids)->whereIn('status', $statuses)
+            ->where('date_from', '<', $monthStart->addMonth()->toDateString())->where('date_to', '>=', $monthStart->toDateString())
+            ->with('leaveType:id,name')->orderByDesc('created_at')->orderByDesc('id')->get();
+    }
+
+    /**
+     * The leave status shown on one absent day: waiting wins over rejected, rejected over
+     * cancelled, the newest request first within each. Null when no request touches the day.
+     *
+     * @param  \Illuminate\Support\Collection<int, LeaveRequest>  $requests  newest first
+     * @return array{status: string, type: array{en: string, ms: string, enFull: string, msFull: string}}|null
+     */
+    private static function dayStatus(\Illuminate\Support\Collection $requests, string $date): ?array
+    {
+        $order = ['waiting' => 0, 'rejected' => 1, 'cancelled' => 2];
+        $hit = $requests->filter(fn (LeaveRequest $l) => $date >= $l->date_from->toDateString() && $date <= $l->date_to->toDateString())
+            ->sortBy(fn (LeaveRequest $l) => $order[self::statusKey($l->status)] ?? 9)->first();
+
+        return $hit === null ? null : ['status' => self::statusKey($hit->status), 'type' => LeaveType::tileNames($hit->leaveType->name ?? 'Leave')];
+    }
+
+    /** submitted and verified both read "waiting". */
+    private static function statusKey(string $status): string
+    {
+        return in_array($status, ['submitted', 'verified'], true) ? 'waiting' : $status;
     }
 }
