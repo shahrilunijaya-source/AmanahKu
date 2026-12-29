@@ -36,9 +36,9 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $this->assertSame(1, substr_count($html, '<template x-if="absentIsOpen(popupPerson(), d)"><input type="checkbox"'));
         $this->assertStringContainsString("t('Change', 'Ubah')", $html);
         $this->assertStringContainsString("'Ubah keputusan untuk ' + absentDay(d.date)", $html);
-        // Enter works on Change as well as Space (the wizard form swallows Enter).
-        $this->assertStringContainsString('@keydown.enter.prevent.stop="absentChange(popupPerson(), d, $el)"', $html);
-        $this->assertStringContainsString('@keydown.enter.prevent.stop="absentChange(p, absentPicked(p), $el)"', $html);
+        // Enter presses every ordinary button through the form's guard, so Change needs no Enter handler of its own.
+        $this->assertStringContainsString('@keydown.enter="enterGuard($event)"', $html);
+        $this->assertStringNotContainsString('@keydown.enter.prevent.stop="absentChange', $html);
         // A day shows a leave note only when there is a request: no "Not decided" or "No request" on each day any more.
         $this->assertStringContainsString('<span x-show="absentDayNote(popupPerson(), d)" class="pw-absent-note"', $html);
         // The calendar: loaded when the row opens, Mon to Sun weeks, a whole-cell tick with Enter as well as Space, a spoken name per
@@ -287,9 +287,9 @@ class PayrollAbsentDecidedDaysTest extends TestCase
             const out = { counts: ['all', 'undecided', 'late', 'short', 'miss', 'remark'].map(f => s.absentFilterCount(f)) };
             out.allShown = names(s.absentShown()); out.allRef = names(s.absentRefPeople());
             out.words = [s.absentLensWords(s.att.people[1]), s.absentLensWords(s.absent.people[1])];
-            out.left = s.absentLeft();
-            s.absentFilter = 'late'; out.lateShown = names(s.absentShown()); out.lateRef = names(s.absentRefPeople()); out.url = s.attReportUrl();
-            s.absentFilter = 'undecided'; out.undecidedRef = names(s.absentRefPeople()); out.undecidedShown = names(s.absentShown());
+            out.left = s.absentLeft(); out.everyoneAll = s.absentTickCount(s.absentEveryone());
+            s.absentFilter = 'late'; out.everyoneLate = s.absentTickCount(s.absentEveryone()); out.lateShown = names(s.absentShown()); out.lateRef = names(s.absentRefPeople()); out.url = s.attReportUrl();
+            s.absentFilter = 'undecided'; out.everyoneUndecided = s.absentTickCount(s.absentEveryone()); out.undecidedRef = names(s.absentRefPeople()); out.undecidedShown = names(s.absentShown());
             out.leftAfter = s.absentLeft();
             console.log(JSON.stringify(out));
             JS;
@@ -311,6 +311,29 @@ class PayrollAbsentDecidedDaysTest extends TestCase
         $this->assertSame(['Ali', 'Bala'], $out['undecidedShown']);
         // The lock and progress count only days to decide, whatever the filter or the reference people.
         $this->assertSame([2, 2], [$out['left'], $out['leftAfter']]);
+        // Select all for everyone (hidden at 0) stays under Semua and Perlu diputuskan, never under a lens: it would tick absent days.
+        $this->assertSame([2, 0, 2], [$out['everyoneAll'], $out['everyoneLate'], $out['everyoneUndecided']]);
+    }
+
+    /** The run form's Enter guard in node: ordinary buttons and textareas keep Enter; fields, submit buttons and the rest never submit. */
+    public function test_enter_presses_ordinary_buttons_but_never_submits_the_run_form(): void
+    {
+        if (! Process::run(['node', '--version'])->successful()) {
+            $this->markTestSkipped('node is not installed on this runner.');
+        }
+        preg_match('/<script>(.*?)<\/script>/s', file_get_contents(resource_path('views/partials/payroll/process/wizard.blade.php')), $m);
+
+        $js = $m[1].<<<'JS'
+            const w = payrollWizard({ people: [], leavers: [], outside: [], pcbByPeriod: {}, bonusByPeriod: {}, company: 'Acme', employerGaps: [], results: false, absentUrl: '', previewUrl: '', reviewStoreKey: 'k', monthlyRunPeriods: [],
+                old: { period: '2026-12', kind: '', payment_date: '', employee_id: '', remarks: '', mid_month_basis: 'cutoff', mid_month_value: '15', pulls: {}, pull_remarks: {} } });
+            const blocked = (tagName, type) => { let stopped = false; w.enterGuard({ target: { tagName, type }, preventDefault: () => { stopped = true; } }); return stopped; };
+            console.log(JSON.stringify([blocked('BUTTON', 'button'), blocked('TEXTAREA', 'textarea'), blocked('BUTTON', 'submit'), blocked('INPUT', 'text'),
+                blocked('INPUT', 'search'), blocked('INPUT', 'checkbox'), blocked('SELECT', 'select-one'), blocked('A', '')]));
+            JS;
+
+        $result = Process::run(['node', '-e', $js]);
+        $this->assertTrue($result->successful(), $result->errorOutput());
+        $this->assertSame([false, false, true, true, true, true, true, true], json_decode($result->output(), true));
     }
 
     /** The wizard's saved review in node with a fake localStorage: no typed text, each entry checked on its own, and the clean-up rules. */

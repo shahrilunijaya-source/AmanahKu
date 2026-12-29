@@ -64,7 +64,7 @@
                 <div x-show="absentPick[p.id]" role="status" class="pw-cal-detail">
                     <span x-text="absentPick[p.id] ? (absentPicked(p) ? absentDayName(p, absentPicked(p)) : absentQuietText(p, absentPick[p.id])) : ''"></span>
                     <template x-if="absentPicked(p) && ! absentIsOpen(p, absentPicked(p))">
-                        <button type="button" class="pw-absent-change" style="opacity:1;margin-left:6px;" @click.prevent="absentChange(p, absentPicked(p), $el)" @keydown.enter.prevent.stop="absentChange(p, absentPicked(p), $el)"
+                        <button type="button" class="pw-absent-change" style="opacity:1;margin-left:6px;" @click.prevent="absentChange(p, absentPicked(p), $el)"
                                 :aria-label="t('Change the decision for ' + absentDay(absentPicked(p).date), 'Ubah keputusan untuk ' + absentDay(absentPicked(p).date))" x-text="t('Change', 'Ubah')"></button>
                     </template>
                 </div>
