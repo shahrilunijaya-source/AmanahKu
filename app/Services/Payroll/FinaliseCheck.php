@@ -51,7 +51,10 @@ final class FinaliseCheck
             }
         };
         $cutoff = ClaimPayroll::firstMomentAfter($run->period);
-        $dueByCutoff = fn ($q) => $q->where(fn ($w) => $w->whereNull('created_at')->orWhere('created_at', '<', $cutoff));
+        // Same rule as the pull (PayrollController::pullableClaimsFor): a leaver whose last working day is in this
+        // month or earlier takes every claim, whatever the cut-off, since they have no next monthly run.
+        $leavers = array_keys(array_filter(ClaimPayroll::leaverMonths($ids), fn (string $month) => $month <= $run->period));
+        $dueByCutoff = fn ($q) => $q->where(fn ($w) => $w->whereIn('employee_id', $leavers)->orWhereNull('created_at')->orWhere('created_at', '<', $cutoff));
         $inPeriod = fn ($q, string $column) => $q->whereBetween($column, [$from->toDateString(), $to->toDateString()]);
         $overlaps = fn ($q) => $q->where('date_from', '<=', $to->toDateString())->where('date_to', '>=', $from->toDateString());
         $used = fn (string $column) => Payslip::whereNotNull($column)->pluck($column)->flatten()->filter()->unique()->all();
@@ -69,7 +72,7 @@ final class FinaliseCheck
         // 9. Made without a box that has records waiting: only a new draft with the box ticked takes them.
         $absentPulled = (bool) ($run->pull_options['absent'] ?? false);
         $skipped = collect([
-            'fixed' => $run->pulls('fixed') ? collect() : FixedTransaction::whereIn('employee_id', $ids)->activeDuring($run->period)->get(['employee_id']),
+            'fixed' => $run->pulls('fixed') ? collect() : FixedTransaction::whereIn('employee_id', $ids)->activeDuring($run->period)->whereHas('payrollItem')->get(['employee_id']),
             'claims' => $run->pulls('claims') ? collect() : $waiting['claims'],
             'overtime' => $run->pulls('overtime') ? collect() : $waiting['overtime'],
             'unpaid' => $run->pulls('unpaid') ? collect() : $waiting['unpaid'],
@@ -88,9 +91,15 @@ final class FinaliseCheck
 
         // 1. Approved since the draft was made: every approved, unpaid claim due this month that no payslip holds.
         if ($run->pulls('claims')) {
-            $add('claims_late', $who($waiting['claims']),
+            [$leaverClaims, $otherClaims] = $waiting['claims']->partition(fn ($c) => in_array((int) $c->employee_id, $leavers, true));
+            $add('claims_late', $who($otherClaims),
                 'approved claims due this month are not in this draft. They go into next month, or delete this draft and process it again.',
                 'tuntutan diluluskan yang patut dibayar bulan ini tiada dalam draf ini. Ia masuk bulan depan, atau padam draf ini dan proses semula.',
+                route('app.screen', 'claims-all'));
+            // A leaver has no next monthly run: the only way to pay these is a new draft.
+            $add('claims_late_leaver', $who($leaverClaims),
+                'leavers have approved claims not in this draft. They have no next month: delete this draft and process it again.',
+                'staf yang berhenti ada tuntutan diluluskan yang tiada dalam draf ini. Mereka tiada bulan depan: padam draf ini dan proses semula.',
                 route('app.screen', 'claims-all'));
         }
 

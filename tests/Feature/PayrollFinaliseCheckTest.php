@@ -24,6 +24,7 @@ use App\Services\Payroll\FinaliseCheck;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class PayrollFinaliseCheckTest extends TestCase
@@ -274,6 +275,38 @@ class PayrollFinaliseCheckTest extends TestCase
         $this->assertStringContainsString("x-show=\"kind !== 'final' && selection.filter(id => ! on[id]).length\"", $html);
         $this->assertStringContainsString('staff switched off. They are not paid in this run and cannot be added after payroll is processed.', $html);
         $this->assertStringContainsString('staf dimatikan. Mereka tidak dibayar dalam run ini dan tidak boleh ditambah selepas gaji diproses.', $html);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function leaverSources(): array
+    {
+        return ['last working day' => ['employee'], 'offboarding case' => ['offboarding']];
+    }
+
+    #[DataProvider('leaverSources')]
+    public function test_a_leaver_this_month_counts_claims_after_the_cut_off_like_the_pull(string $source): void
+    {
+        $leave = fn () => $source === 'employee'
+            ? $this->worker->forceFill(['last_working_day' => '2026-12-31'])->save()
+            : OffboardingCase::forceCreate(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'status' => 'in_progress', 'last_day' => '2026-12-31']);
+        $leave();
+        $run = $this->makeRun();
+        // Submitted after the 25th: due next month for anyone else, but a leaver has no next month.
+        $claim = fn (string $status) => Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->worker->id, 'type' => 'expense',
+            'title' => 'Taxi '.$status, 'amount' => 40, 'status' => $status, 'date' => '2026-12-28', 'created_at' => '2026-12-28 10:00']);
+        $claim('approved');
+        $claim('submitted');
+
+        $points = $this->points($run);
+        $this->assertSame(['Worker'], $points['claims_late_leaver']['names']);
+        $this->assertStringContainsString('padam draf ini dan proses semula', $points['claims_late_leaver']['ms']);
+        $this->assertArrayNotHasKey('claims_late', $points);
+        $this->assertSame(['Worker'], $points['pending_claims']['names']);
+
+        // The same claim under point 9 when the draft was made without claims.
+        $this->post(route('payroll.runs.delete', $run))->assertSessionHasNoErrors();
+        $this->post(route('payroll.runs.create'), ['period' => '2026-12', 'payment_date' => '2026-12-31', 'pull_claims' => '0'])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Tuntutan (1 staf)', $this->points(PayrollRun::firstOrFail())['unticked']['ms']);
     }
 
     public function test_a_finalized_run_has_no_panel(): void
