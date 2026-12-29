@@ -35,7 +35,7 @@ class WelcomeWizardController extends Controller
             'payrollEnabled' => $this->payrollEnabled(),
             'profileTestEnabled' => $this->profileTestEnabled(),
             'salary' => $employee->salaryStructure,
-            'certificates' => $employee->documents()->where('category', 'Certificate')->latest()->get(),
+            'certificates' => $employee->documents()->where('visibility', EmployeeDocument::STAFF_CAN_SEE)->where('category', 'Certificate')->latest()->get(),
             'personalityDone' => $completion->personalityDone($employee),
         ]);
     }

@@ -12,6 +12,29 @@ class EmployeeDocument extends Model
 {
     use BelongsToTenant;
 
+    /**
+     * The six file types of a staff folder, in display order: key => [EN, BM, old category].
+     * The old category is still written with every upload so code that only knows the
+     * four categories (and the Welcome wizard's certificate list) keeps working.
+     */
+    public const TYPES = [
+        'contract' => ['Offer letter & contract', 'Surat tawaran & kontrak', 'Contract'],
+        'id' => ['ID & personal', 'IC & peribadi', 'ID'],
+        'certificate' => ['Certificates', 'Sijil', 'Certificate'],
+        'official' => ['Official letters', 'Surat rasmi', 'Other'],
+        'medical' => ['Medical', 'Perubatan', 'Other'],
+        'other' => ['Other', 'Lain-lain', 'Other'],
+    ];
+
+    /** Old category => type, for rows saved before doc_type existed. */
+    public const TYPE_OF_CATEGORY = ['Contract' => 'contract', 'Certificate' => 'certificate', 'ID' => 'id', 'Other' => 'other'];
+
+    /** Only HR and management can see the file. */
+    public const HR_ONLY = 'hr';
+
+    /** The staff member can see the file too. */
+    public const STAFF_CAN_SEE = 'staff';
+
     protected $guarded = [];
 
     protected function casts(): array
@@ -29,5 +52,22 @@ class EmployeeDocument extends Model
     public function uploader(): BelongsTo
     {
         return $this->belongsTo(Employee::class, 'uploaded_by_employee_id');
+    }
+
+    /** One of the TYPES keys; a row from before doc_type existed maps from its category. */
+    public function typeKey(): string
+    {
+        return $this->doc_type ?? self::TYPE_OF_CATEGORY[$this->category];
+    }
+
+    public function isHrOnly(): bool
+    {
+        return $this->visibility === self::HR_ONLY;
+    }
+
+    /** The owner put this file in their own folder. */
+    public function uploadedByOwner(): bool
+    {
+        return $this->uploaded_by_employee_id !== null && $this->uploaded_by_employee_id === $this->employee_id;
     }
 }

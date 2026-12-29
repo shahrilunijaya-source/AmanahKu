@@ -9,6 +9,7 @@ use App\Models\Asset;
 use App\Models\Branch;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\EmployeeDocument;
 use App\Models\EmployeeSkill;
 use App\Models\EmploymentType;
 use App\Models\Goal;
@@ -186,7 +187,9 @@ trait BuildsPeopleData
         $canEditExperience = $canEditPersonal;
         $workGate = $experienceGate;          // HR/management, or own record
         $canEditWork = $canEdit;              // HR/management only
-        $attachmentGate = $experienceGate;
+        // Dokumen tab (the person's document folder): HR/management only. The person sees
+        // their own folder on Peti Dokumen, without HR-only files.
+        $attachmentGate = $canEdit;
 
         // Every tab/section gate is canViewFull (or canSeeMoney for the pay dossier) ANDed
         // with the tenant's module flag — a tab must never render for a module the tenant
@@ -306,7 +309,8 @@ trait BuildsPeopleData
             'attachmentGate' => $attachmentGate,
             'workSites' => $workGate && $canEditWork ? WorkSite::orderBy('name')->get(['id', 'name']) : collect(),
             'openingFigures' => ($experienceGate && $canEditSalaryStructure) ? PayrollOpeningFigure::where('employee_id', $e->id)->orderByDesc('year')->get() : collect(),
-            'documents' => $experienceGate ? $e->documents : collect(),
+            // Also the Experience attachment picker, so a self-view never lists an HR-only file.
+            'documents' => $experienceGate ? ($canEdit ? $e->documents : $e->documents->where('visibility', EmployeeDocument::STAFF_CAN_SEE)->values()) : collect(),
             'canAssign' => $this->hasTenantRole($request, ['manager', 'management', 'hr']),
             // Salary is board + HR only — gates the salary field inside the edit form so the
             // management role can edit everyone without seeing or changing pay (same rule as
