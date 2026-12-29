@@ -14,6 +14,7 @@ use App\Models\LeaveType;
 use App\Models\PayrollItem;
 use App\Models\PayrollNotice;
 use App\Models\PayrollOpeningFigure;
+use App\Models\PayrollPcbClear;
 use App\Models\PayrollRun;
 use App\Models\PayrollSubmission;
 use App\Models\PayrollTp1Claim;
@@ -28,6 +29,7 @@ use App\Services\GoogleCalendarClient;
 use App\Services\LeaveLedger;
 use App\Services\Payroll\AbsentDays;
 use App\Services\Payroll\PayrollReadiness;
+use App\Services\Payroll\PcbMissingPay;
 use App\Support\Calendar\CalendarSyncStatus;
 use App\Support\ClaimLedger;
 use App\Support\ClaimPayroll;
@@ -782,6 +784,13 @@ trait BuildsWorkData
             'openingEmployees' => Employee::where(fn ($q) => $q->whereNull('archived_at')
                 ->orWhereIn('id', PayrollOpeningFigure::select('employee_id')))->with(['department', 'employmentType'])->orderBy('name')->get(),
             'openingFigures' => PayrollOpeningFigure::get()->groupBy('employee_id'),
+            // PCB reminder: staff whose earlier pay this year is missing (PcbMissingPay), for this month's payroll.
+            // Same default payroll month as the Process Payroll wizard.
+            'pcbPeriod' => $pcbPeriod = $request->route('screen') === 'payroll-transaction' ? $this->defaultPayrollPeriod() : null,
+            'pcbReminder' => $pcbPeriod !== null ? app(PcbMissingPay::class)->forPeriod($pcbPeriod) : [],
+            'pcbCleared' => $pcbPeriod !== null
+                ? PayrollPcbClear::with('employee:id,name')->where('year', (int) substr((string) $pcbPeriod, 0, 4))->get()->sortBy('employee.name')->values()
+                : collect(),
             'payrollItems' => PayrollItem::orderBy('sort_order')->get(),
             // Fixed Transactions: every non-ended (or ended-in-the-future) one, grouped by
             // employee, for the Salary structures tab. currentPeriod is the default
@@ -809,6 +818,17 @@ trait BuildsWorkData
     }
 
     /**
+     * Payroll for a month usually runs early the next month, so until last month has its
+     * Month End run, the period starts on last month rather than the calendar month.
+     */
+    private function defaultPayrollPeriod(): string
+    {
+        $lastMonth = now()->subMonthNoOverflow()->format('Y-m');
+
+        return PayrollRun::where('period', $lastMonth)->where('kind', 'monthly')->exists() ? now()->format('Y-m') : $lastMonth;
+    }
+
+    /**
      * Everything the Process Payroll wizard filters and shows, as plain arrays for Alpine.
      * The people are the readiness rows already built for this request (same "currently
      * employed" allowlist createRun uses) narrowed to those createRun would actually pay:
@@ -816,7 +836,7 @@ trait BuildsWorkData
      *
      * @param  list<array{employee: Employee, blocking: list<string>, warnings: list<string>}>  $readinessRows
      * @param  EloquentCollection<int, Employee>  $finalPayCandidates
-     * @return array{company: ?string, defaultPeriod: string, people: list<array<string, mixed>>, outside: list<array{name: string, blocking: list<string>}>, bonusByPeriod: array<string, list<int>>, leavers: list<array<string, mixed>>}
+     * @return array{company: ?string, defaultPeriod: string, people: list<array<string, mixed>>, outside: list<array{name: string, blocking: list<string>}>, bonusByPeriod: array<string, list<int>>, pcbByPeriod: array<string, list<array<string, mixed>>>, leavers: list<array<string, mixed>>}
      */
     private function payrollWizardData(array $readinessRows, EloquentCollection $finalPayCandidates, PayrollReadiness $readiness, ?string $company): array
     {
@@ -863,15 +883,14 @@ trait BuildsWorkData
             'warnings' => $gaps['warnings'],
         ];
 
-        // Payroll for a month usually runs early the next month, so until last month has its
-        // Month End run, the period starts on last month rather than the calendar month.
-        $lastMonth = now()->subMonthNoOverflow()->format('Y-m');
-        $hasLastMonthRun = PayrollRun::where('period', $lastMonth)->where('kind', 'monthly')->exists();
+        $defaultPeriod = $this->defaultPayrollPeriod();
 
         return [
             'company' => $company,
-            'defaultPeriod' => $hasLastMonthRun ? now()->format('Y-m') : $lastMonth,
+            'defaultPeriod' => $defaultPeriod,
             'people' => array_map(fn (array $r) => $person($r['employee'], $r), $rows),
+            // PCB reminder per period of the default year; the wizard shows the chosen period's list.
+            'pcbByPeriod' => app(PcbMissingPay::class)->forYear((int) substr($defaultPeriod, 0, 4)),
             // Currently employed but not payable (no salary structure): they never appear in
             // the selection, but their gaps can still trip the server's readiness gate.
             // id, staff_id and department let the notice link each person straight to their pay setup.

@@ -113,6 +113,9 @@ function payrollWizard(seed) {
         people: seed.people,
         leavers: seed.leavers,
         outside: seed.outside,
+        // PCB reminder for the chosen period (PcbMissingPay). Never blocks the run.
+        pcbByPeriod: seed.pcbByPeriod,
+        pcbList() { return this.pcbByPeriod[this.period] || []; },
         company: seed.company,
         employerGaps: seed.employerGaps,
         step: seed.results ? 5 : 1,

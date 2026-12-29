@@ -6,7 +6,7 @@
         'individual' => ['Individual Transaction', 'Transaksi Individu'],
         'cp38' => ['CP38', 'CP38'],
         'rebate' => ['Tax Rebate', 'Rebat Cukai'],
-        'takeon' => ['Payroll Figures Take On', 'Angka Pembukaan Gaji'],
+        'takeon' => ['Payroll Figures Take On', 'Angka Pembukaan Gaji', ...(count($pcbReminder) ? [['count' => count($pcbReminder), 'en' => 'staff whose PCB may be too low', 'ms' => 'staf yang PCB mungkin terlalu rendah']] : [])],
         'tp1' => ['Personal Tax Relief (TP1)', 'Pelepasan Cukai (TP1)'],
         'items' => ['Payroll Items', 'Item Gaji'],
     ];
