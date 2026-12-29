@@ -86,6 +86,7 @@ class LeaveSetupController extends Controller
     public function save(Request $request): RedirectResponse
     {
         $this->authorizeTenantRole($request, self::PRIVILEGED_ROLES);
+        $this->unpackChanges($request);
 
         $validated = $request->validate([
             'balances' => ['array'],
@@ -276,6 +277,34 @@ class LeaveSetupController extends Controller
         return $kept === [] ? $response : $response->withErrors(['applies' => $ms
             ? 'Tidak dinyahtanda kerana ada cuti yang ditempah padanya: '.implode('; ', $kept).'. Batalkan atau tolak cuti itu dahulu.'
             : 'Not unticked, because leave is booked against it: '.implode('; ', $kept).'. Cancel or reject that leave first.']);
+    }
+
+    /**
+     * The balances page posts every change as one JSON field, `changes`, holding the same
+     * applies / balances / entitlements arrays the old grid posted as separate inputs. One
+     * field cannot be cut short by PHP's max_input_vars (1000), which silently dropped the
+     * rest of a large save. The decoded arrays then go through the same validation and
+     * whitelists as before; a post in the old shape (no `changes`) is still accepted.
+     * A `changes` value that is not a JSON object is refused before anything is written.
+     */
+    private function unpackChanges(Request $request): void
+    {
+        if (! $request->has('changes')) {
+            return;
+        }
+
+        $changes = json_decode((string) $request->input('changes'), true);
+        if (! is_array($changes) || array_is_list($changes) && $changes !== []) {
+            throw ValidationException::withMessages(['changes' => app()->isLocale('ms')
+                ? 'Perubahan tidak dapat dibaca, jadi tiada apa disimpan. Muat semula halaman dan cuba lagi.'
+                : 'The changes could not be read, so nothing was saved. Reload the page and try again.']);
+        }
+
+        $request->merge([
+            'applies' => $changes['applies'] ?? [],
+            'balances' => $changes['balances'] ?? [],
+            'entitlements' => $changes['entitlements'] ?? [],
+        ]);
     }
 
     /** Pending or approved leave that spends $type's balance on a day in $year. */

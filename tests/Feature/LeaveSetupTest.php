@@ -128,7 +128,7 @@ class LeaveSetupTest extends TestCase
         // Every person × type cell is on the page (not offered yet: on false) ...
         $response->assertSee('\u0022'.$this->staff->id.'_'.$this->annual->id.'\u0022:{\u0022on\u0022:false', false);
         // ... and Save posts applies[person][type] as 0 or 1 once the tick changed.
-        $response->assertSee("if (this.changed(k, 'on')) add('applies[' + e + '][' + t + ']', c.on ? 1 : 0);", false);
+        $response->assertSee("if (this.changed(k, 'on')) put('applies', e, t, c.on ? 1 : 0);", false);
     }
 
     public function test_unticking_a_type_stops_it_for_the_person(): void
