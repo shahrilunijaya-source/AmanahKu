@@ -8,8 +8,10 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\LeaveLedger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -243,5 +245,229 @@ class LeaveCarryViewTest extends TestCase
         $this->assertSame(15.0, $row->yearEntitlement());
         $this->assertSame(22.0, $row->effectiveEntitlement());
         $this->assertSame(0.0, $this->row($staff, 2026)->carriedDays(), 'Nothing carried into 2026.');
+    }
+
+    // ── Unpaid leave used (MR !170, Adri): a bare count under the balances ──
+
+    private function unpaidType(?Tenant $tenant = null): LeaveType
+    {
+        return LeaveType::create([
+            'tenant_id' => ($tenant ?? $this->tenant)->id, 'name' => 'Unpaid', 'entitlement' => 0, 'is_unpaid' => true,
+        ]);
+    }
+
+    /** A staff member with an Annual balance for $year, so the balance card shows. */
+    private function staffWithBalance(int $year = 2026): Employee
+    {
+        $staff = $this->member('employee', 'Staff');
+        LeaveBalance::create(['employee_id' => $staff->id, 'leave_type_id' => $this->annual->id, 'year' => $year, 'balance' => 10]);
+
+        return $staff;
+    }
+
+    private function leave(Employee $e, LeaveType $type, string $from, string $to, float $days, string $status = 'approved', array $extra = []): LeaveRequest
+    {
+        return LeaveRequest::create([
+            'tenant_id' => $e->tenant_id, 'employee_id' => $e->id, 'leave_type_id' => $type->id,
+            'date_from' => $from, 'date_to' => $to, 'days' => $days, 'status' => $status,
+        ] + $extra);
+    }
+
+    private function unpaidRow(string $html): string
+    {
+        $this->assertSame(1, preg_match('/<div class="uj-lv-led" data-k="unpaid".*?<\/div>/s', $html, $m), 'The Unpaid row is on the card.');
+
+        return $m[0];
+    }
+
+    public function test_unpaid_used_shows_zero_when_none_was_taken(): void
+    {
+        $this->unpaidType();
+        $staff = $this->staffWithBalance();
+
+        $row = $this->unpaidRow($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+
+        $this->assertStringContainsString('Cuti tanpa gaji 2026', $row);
+        $this->assertStringContainsString('Unpaid leave 2026', $row);
+        $this->assertStringContainsString('<b>0</b>', $row);
+        $this->assertStringContainsString('hari dah digunakan', $row);
+        $this->assertStringContainsString('days used', $row);
+        // A count, not a balance: no "of N", no bar, no "days left".
+        $this->assertStringNotContainsString('uj-lv-led-bar', $row);
+        $this->assertStringNotContainsString('days left', $row);
+        $this->assertStringNotContainsString(' of ', $row);
+    }
+
+    public function test_unpaid_used_counts_the_part_split_off_at_approval_and_half_days(): void
+    {
+        $unpaid = $this->unpaidType();
+        $staff = $this->staffWithBalance();
+        // Annual ran short at approval: 2 days stayed Annual, 3 were split off as Unpaid.
+        $parent = $this->leave($staff, $this->annual, '2026-12-07', '2026-12-08', 2);
+        $this->leave($staff, $unpaid, '2026-12-09', '2026-12-11', 3, 'approved', ['part_of_id' => $parent->id]);
+        $this->leave($staff, $unpaid, '2026-12-14', '2026-12-14', 0.5, 'approved', ['half_day_period' => 'am']);
+
+        $row = $this->unpaidRow($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+
+        $this->assertStringContainsString('<b>3.5</b>', $row);
+    }
+
+    public function test_unpaid_used_across_the_year_end_counts_each_day_in_its_own_year(): void
+    {
+        $unpaid = $this->unpaidType();
+        $staff = $this->staffWithBalance(2027);
+        // Wed 30 Dec 2026 to Tue 5 Jan 2027: two work days in 2026, three in 2027.
+        $request = $this->leave($staff, $unpaid, '2026-12-30', '2027-01-05', 5);
+        $byYear = LeaveLedger::daysByYear($request);
+        $this->assertSame(5.0, array_sum($byYear));
+
+        $this->assertSame([$staff->id => $byYear[2026]], LeaveLedger::unpaidDaysUsed([$staff->id], 2026));
+        $this->assertSame([$staff->id => $byYear[2027]], LeaveLedger::unpaidDaysUsed([$staff->id], 2027));
+        $this->assertSame(2.0, $byYear[2026]);
+
+        Carbon::setTestNow('2027-01-06 09:00:00');
+        $row = $this->unpaidRow($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+        $this->assertStringContainsString('Cuti tanpa gaji 2027', $row);
+        $this->assertStringContainsString('<b>3</b>', $row);
+    }
+
+    public function test_pending_rejected_and_cancelled_unpaid_leave_is_not_counted(): void
+    {
+        $unpaid = $this->unpaidType();
+        $staff = $this->staffWithBalance();
+        foreach (['submitted', 'verified', 'rejected', 'cancelled'] as $i => $status) {
+            $day = sprintf('2026-12-%02d', 1 + $i);
+            $this->leave($staff, $unpaid, $day, $day, 1, $status);
+        }
+        $this->leave($staff, $unpaid, '2026-12-10', '2026-12-10', 1);
+        // Approved Annual is not Unpaid.
+        $this->leave($staff, $this->annual, '2026-12-11', '2026-12-11', 1);
+
+        $row = $this->unpaidRow($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+
+        $this->assertStringContainsString('<b>1</b>', $row);
+    }
+
+    public function test_another_companys_unpaid_leave_is_not_counted(): void
+    {
+        $unpaid = $this->unpaidType();
+        $staff = $this->staffWithBalance();
+        $hr = $this->member('hr', 'HR');
+
+        $other = Tenant::create(['slug' => 'other', 'name' => 'Other', 'initials' => 'OT']);
+        $outsider = Employee::create([
+            'tenant_id' => $other->id, 'name' => 'Outsider', 'status' => 'active', 'workload' => 'green', 'joined_at' => '2024-03-01',
+        ]);
+        $this->leave($outsider, $this->unpaidType($other), '2026-12-01', '2026-12-04', 4);
+        $this->leave($staff, $unpaid, '2026-12-07', '2026-12-07', 1);
+
+        $row = $this->unpaidRow($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+        $this->assertStringContainsString('<b>1</b>', $row);
+
+        $html = $this->as($hr)->get('/app/leave-setup')->assertOk()->assertDontSee('Outsider')->getContent();
+        preg_match_all('/data-k="unpaid-used"[^>]*>([^<]*)</', $html, $cells);
+        $this->assertContains('1', $cells[1]);
+        $this->assertNotContains('4', $cells[1]);
+    }
+
+    public function test_hr_leave_setup_shows_unpaid_used_read_only_with_one_query(): void
+    {
+        $unpaid = $this->unpaidType();
+        $a = $this->staffWithBalance();
+        $b = $this->staffWithBalance();
+        $hr = $this->member('hr', 'HR');
+        $this->leave($a, $unpaid, '2026-12-07', '2026-12-08', 2);
+        $this->leave($b, $unpaid, '2026-12-09', '2026-12-09', 0.5, 'approved', ['half_day_period' => 'pm']);
+
+        $html = $this->as($hr)->get('/app/leave-setup')->assertOk()
+            ->assertSee('tiada kuota · hari digunakan 2026', false)
+            ->getContent();
+
+        preg_match_all('/<td data-k="unpaid-used"[^>]*>([^<]*)</', $html, $cells);
+        $this->assertEqualsCanonicalizing(['2', '0.5', '0'], array_values(array_unique($cells[1])));
+        // Read-only: no input posts a value for the Unpaid type.
+        $this->assertStringNotContainsString("[{$unpaid->id}]\"", $html);
+
+        // One query for everyone, however many people.
+        DB::enableQueryLog();
+        LeaveLedger::unpaidDaysUsed([$a->id, $b->id, $hr->id], 2026);
+        $unpaidQueries = collect(DB::getQueryLog())->filter(fn ($q) => str_contains($q['query'], 'leave_requests'));
+        $this->assertCount(1, $unpaidQueries);
+    }
+
+    public function test_hr_save_writes_nothing_for_unpaid(): void
+    {
+        $unpaid = $this->unpaidType();
+        $staff = $this->staffWithBalance();
+        $hr = $this->member('hr', 'HR');
+        $this->leave($staff, $unpaid, '2026-12-07', '2026-12-08', 2);
+        $before = LeaveRequest::orderBy('id')->get()->toArray();
+
+        $this->as($hr)->post('/app/leave-setup', [
+            'balances' => [$staff->id => [$this->annual->id => 10, $unpaid->id => 9]],
+        ])->assertRedirect();
+
+        $this->assertDatabaseMissing('leave_balances', ['leave_type_id' => $unpaid->id]);
+        $this->assertSame($before, LeaveRequest::orderBy('id')->get()->toArray());
+        $row = $this->unpaidRow($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+        $this->assertStringContainsString('<b>2</b>', $row);
+    }
+
+    // ── Pending days split by year (checker, MR !170) ──
+
+    private function annualLine(string $html): string
+    {
+        preg_match_all('/<div class="uj-lv-led" style=.*?<\/div>/s', $html, $m);
+        $lines = array_values(array_filter($m[0], fn ($l) => str_contains($l, 'Annual')));
+        $this->assertCount(1, $lines, 'One Annual line on the card.');
+
+        return $lines[0];
+    }
+
+    public function test_a_january_request_seen_in_december_is_not_pending_on_this_years_line(): void
+    {
+        $staff = $this->staffWithBalance(2026);
+        $this->leave($staff, $this->annual, '2027-01-05', '2027-01-06', 2, 'submitted');
+        $this->leave($staff, $this->emergency, '2027-01-11', '2027-01-11', 1, 'verified');
+        $this->leave($staff, $this->annual, '2026-12-30', '2026-12-30', 1, 'submitted');
+
+        $line = $this->annualLine($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+
+        $this->assertStringContainsString('1 pending', $line);
+        $this->assertStringNotContainsString('4 pending', $line);
+        $this->assertStringNotContainsString('3 pending', $line);
+    }
+
+    public function test_an_old_2026_pending_request_is_not_pending_on_the_2027_line(): void
+    {
+        $staff = $this->rolledOver(10);
+        $this->leave($staff, $this->annual, '2026-07-01', '2026-07-03', 3, 'submitted');
+        $this->leave($staff, $this->annual, '2027-01-18', '2027-01-19', 2, 'submitted');
+        // Emergency spends Annual, so it shows on the Annual 2027 line.
+        $this->leave($staff, $this->emergency, '2027-01-25', '2027-01-25', 1, 'submitted');
+
+        $line = $this->annualLine($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+
+        $this->assertStringContainsString('3 pending', $line);
+        $this->assertStringContainsString('<b>22</b>', $line);
+        // Days left on the bar: 22 - 3 pending, not 22 - 6.
+        $this->assertSame(3.0, LeaveLedger::pendingDays($staff, $this->annual, 2027));
+    }
+
+    public function test_a_pending_request_across_31_december_counts_each_day_in_its_own_year(): void
+    {
+        $staff = $this->staffWithBalance(2026);
+        LeaveBalance::create(['employee_id' => $staff->id, 'leave_type_id' => $this->annual->id, 'year' => 2027, 'balance' => 15]);
+        $request = $this->leave($staff, $this->annual, '2026-12-30', '2027-01-05', 5, 'submitted');
+        $byYear = LeaveLedger::daysByYear($request);
+        $this->assertSame(2.0, $byYear[2026]);
+
+        $line = $this->annualLine($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+        $this->assertStringContainsString('2 pending', $line);
+
+        Carbon::setTestNow('2027-01-06 09:00:00');
+        $line = $this->annualLine($this->as($staff)->get('/app/leave?tab=mine')->assertOk()->getContent());
+        $this->assertStringContainsString(rtrim(rtrim(number_format($byYear[2027], 1), '0'), '.').' pending', $line);
+        $this->assertStringNotContainsString('5 pending', $line);
     }
 }

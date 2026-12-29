@@ -57,8 +57,19 @@
     // Ledger: every type the person carries a real entitlement in, with the days
     // already spent and the days still awaiting a decision.
     // Emergency spends Annual's balance, so its pending days are counted on Annual's line.
-    $pendingByType = $pending->groupBy(fn ($r) => $r->leaveType?->deducts_from_leave_type_id ?: $r->leave_type_id)
-        ->map(fn ($g) => (float) $g->sum('days'));
+    // Split by year as LeaveLedger::pendingDays() does: a January request seen in December
+    // is pending on next year's balance, and a request across 31 December on both.
+    $pendingByTypeYear = [];
+    foreach ($pending as $r) {
+        $balanceTypeId = $r->leaveType?->deducts_from_leave_type_id ?: $r->leave_type_id;
+        foreach (\App\Services\LeaveLedger::daysByYear($r) as $y => $d) {
+            $pendingByTypeYear[$balanceTypeId][$y] = ($pendingByTypeYear[$balanceTypeId][$y] ?? 0.0) + $d;
+        }
+    }
+    // A line without a year (a granted quota) counts every pending day of its type.
+    $pendingFor = fn ($b) => (float) ($b->year
+        ? ($pendingByTypeYear[$b->leave_type_id][$b->year] ?? 0.0)
+        : array_sum($pendingByTypeYear[$b->leave_type_id] ?? []));
     // A granted type (Replacement) carries no yearly entitlement: its quota is the sum of
     // what HR has granted, so that sum is the denominator its line counts against.
     $myGrants = $myLeaveGrants ?? collect();
@@ -181,7 +192,7 @@
                             $own = $quota - $carried;
                             $over = max(0, -(float) $b->balance);
                             $granted = (bool) $b->leaveType?->is_hr_granted_only;
-                            $pendDays = $pendingByType->get($b->leave_type_id, 0.0);
+                            $pendDays = $pendingFor($b);
                             $w = fn ($v) => $quota > 0 ? min(100, $v / $quota * 100) : 0;
                         @endphp
                         <div class="uj-lv-led" style="--acc:{{ $m[1] }};">
@@ -239,6 +250,20 @@
                             </span>
                         </div>
                     @endforeach
+                    @if ($leaveTypes->contains('is_unpaid', true))
+                        {{-- A bare count, shown at 0 too: there is no quota, so no "of", bar or "left". --}}
+                        @php $unpaidMeta = $leaveMeta['unpaid']; @endphp
+                        <div class="uj-lv-led" data-k="unpaid" style="--acc:{{ $unpaidMeta[1] }};">
+                            <span class="uj-lv-led-ico" style="background:{{ $unpaidMeta[2] }};">
+                                @include('partials.leave-type-icon', ['slug' => 'unpaid', 'accent' => $unpaidMeta[1]])
+                            </span>
+                            <span class="uj-lv-led-n" x-text="$store.ui.lang==='en' ? 'Unpaid leave {{ now()->year }}' : 'Cuti tanpa gaji {{ now()->year }}'">Unpaid leave {{ now()->year }}</span>
+                            <span class="uj-lv-led-v">
+                                <b>{{ $num($myUnpaidUsed ?? 0) }}</b>
+                                <span x-text="$store.ui.lang==='en' ? 'days used' : 'hari dah digunakan'">days used</span>
+                            </span>
+                        </div>
+                    @endif
                 </div>
             </div>
         @endif

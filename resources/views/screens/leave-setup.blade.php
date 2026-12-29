@@ -289,6 +289,8 @@
             .lbx-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--surface, #fff); box-shadow: inset 0 -1px 0 var(--hairline); }
             .lbx-scroll thead th:first-child { left: 0; z-index: 3; }
             .lbx-scroll tbody td { border-bottom: 1px solid var(--hairline-soft); }
+            /* Phone: the sticky staff column was wider than the screen and hid every type column. */
+            @media (max-width: 640px) { .lbx-scroll td[role=rowheader] { padding-left: 12px !important; padding-right: 8px !important; } .lbx-scroll td[role=rowheader] > div { max-width: 112px; overflow: hidden; text-overflow: ellipsis; } }
             .lbx-cell { scroll-margin: 84px 0 0 240px; cursor: pointer; outline: none; transition: background-color 120ms ease; }
             @media (hover: hover) and (pointer: fine) { .lbx-cell:hover { background: var(--canvas); } }
             .lbx-cell:focus-visible, .lbx-cell.is-sel { background: var(--canvas); box-shadow: inset 0 0 0 1.5px var(--red); }
@@ -401,7 +403,7 @@
                                         {{-- Not an entitlement — salary not paid for a day not worked. No quota
                                              to open, and open to everyone, so there is nothing to tick. --}}
                                         <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;"
-                                             x-text="$store.ui.lang==='en' ? 'no quota, open to all' : 'tiada kuota, untuk semua'">no quota, open to all</div>
+                                             x-text="$store.ui.lang==='en' ? 'no quota · days used {{ now()->year }}' : 'tiada kuota · hari digunakan {{ now()->year }}'">no quota · days used {{ now()->year }}</div>
                                     @elseif ($type->deducts_from_leave_type_id)
                                         {{-- Spends another type's balance, so there is nothing to open here. --}}
                                         <div style="margin-top:3px;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;"
@@ -428,7 +430,7 @@
                             @php $row = $balanceMatrix->get($e->id); @endphp
                             <tr x-show="hit({{ $loop->index }})">
                                 <td role="rowheader" style="position:sticky;left:0;z-index:1;background:var(--surface,#fff);padding:9px 16px;">
-                                    <div style="font-weight:600;color:var(--ink);white-space:nowrap;">{{ $e->display_name }}</div>
+                                    <div style="font-weight:600;color:var(--ink);white-space:nowrap;" title="{{ $e->display_name }}">{{ $e->display_name }}</div>
                                     <div style="font-size:11px;color:var(--muted);white-space:nowrap;">{{ $e->position ?? '—' }}@if ($e->display_name !== $e->name) · {{ $e->name }}@endif</div>
                                 </td>
                                 @foreach ($leaveTypes as $type)
@@ -437,7 +439,8 @@
                                         {{-- Read-only: the balance is the sum of the grants, not something typed here. --}}
                                         <td style="padding:9px 12px;font-size:12.5px;color:var(--muted);font-family:var(--font-mono);">{{ $cell === null ? '—' : $days($cell) }}</td>
                                     @elseif ($type->is_unpaid)
-                                        <td style="padding:9px 12px;font-size:12.5px;color:var(--muted);font-family:var(--font-mono);">—</td>
+                                        {{-- Read-only count of approved Unpaid days this year: no input, never saved. --}}
+                                        <td data-k="unpaid-used" style="padding:9px 12px;font-size:12.5px;color:var(--ink);font-family:var(--font-mono);font-weight:600;">{{ $days($unpaidUsed[$e->id] ?? 0) ?: '0' }}</td>
                                     @elseif ($type->deducts_from_leave_type_id)
                                         @php $src = $row?->get($type->deducts_from_leave_type_id); @endphp
                                         <td style="padding:9px 12px;font-size:12.5px;color:var(--muted);font-family:var(--font-mono);">{{ $src === null ? '—' : $days($src) }}</td>
