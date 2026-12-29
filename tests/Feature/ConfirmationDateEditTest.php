@@ -216,4 +216,47 @@ class ConfirmationDateEditTest extends TestCase
         $this->assertContains($this->post(route('employees.update', $foreign), $this->form($foreign, '2019-07-01'))->status(), [403, 404]);
         $this->assertNull(Employee::withoutGlobalScopes()->find($foreign->id)->confirmed_at);
     }
+
+    public function test_a_joined_date_after_the_confirmation_date_is_refused(): void
+    {
+        $this->login('hr');
+        // Confirmed before the Timeline existed: no Confirmed row, only the column.
+        $e = $this->staff(['confirmed_at' => '2019-07-01']);
+
+        $this->post(route('employees.update', $e), $this->form($e, '2019-07-01', ['joined_at' => '2019-09-01']))
+            ->assertSessionHasErrors(['joined_at' => 'Joined date cannot be after the confirmation date (01 Jul 2019).']);
+        $this->withUnencryptedCookie('amanahku-lang', 'ms')
+            ->post(route('employees.update', $e), $this->form($e, '2019-07-01', ['joined_at' => '2019-09-01']))
+            ->assertSessionHasErrors(['joined_at' => 'Tarikh mula kerja tidak boleh selepas tarikh pengesahan (01 Jul 2019).']);
+        $this->assertSame('2019-04-01', $e->refresh()->joined_at->toDateString());
+
+        // Both moved later in one save: each is checked against the other's new value.
+        $this->post(route('employees.update', $e), $this->form($e, '2019-12-01', ['joined_at' => '2019-09-01']))->assertSessionHasNoErrors();
+        $this->assertSame(['2019-09-01', '2019-12-01'], [$e->refresh()->joined_at->toDateString(), $e->confirmed_at->toDateString()]);
+    }
+
+    public function test_joined_and_confirmed_rows_move_later_together(): void
+    {
+        $this->login('hr');
+        $e = $this->staff();
+        $this->post(route('employees.update', $e), $this->form($e, '2019-07-01'))->assertSessionHasNoErrors();
+
+        $this->post(route('employees.update', $e), $this->form($e->refresh(), '2019-07-01', ['joined_at' => '2019-08-01']))->assertSessionHasErrors('joined_at');
+        $this->post(route('employees.update', $e), $this->form($e, '2019-12-01', ['joined_at' => '2019-08-01']))->assertSessionHasNoErrors();
+
+        $this->assertSame(['2019-08-01', '2019-12-01'], [$e->refresh()->joined_at->toDateString(), $e->confirmed_at->toDateString()]);
+        $this->assertSame(['2019-12-01'], $this->confirmedRows($e));
+        $this->assertSame('2019-08-01', EmployeeProgression::where('employee_id', $e->id)->where('type', 'hired')->sole()->effective_on->toDateString());
+    }
+
+    public function test_staff_whose_dates_already_disagree_can_still_save_other_fields(): void
+    {
+        $this->login('hr');
+        $e = $this->staff(['joined_at' => '2020-01-01', 'confirmed_at' => '2019-07-01']);
+
+        $this->post(route('employees.update', $e), $this->form($e, '2019-07-01', ['nickname' => 'Dibah']))->assertSessionHasNoErrors();
+
+        $e->refresh();
+        $this->assertSame(['Dibah', '2020-01-01', '2019-07-01'], [$e->nickname, $e->joined_at->toDateString(), $e->confirmed_at->toDateString()]);
+    }
 }

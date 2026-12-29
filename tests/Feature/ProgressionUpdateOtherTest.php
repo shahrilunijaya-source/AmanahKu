@@ -133,6 +133,8 @@ class ProgressionUpdateOtherTest extends TestCase
         foreach (["/app/profile?emp={$e->id}&tab=timeline", "/app/progression?emp={$e->id}&action=update"] as $url) {
             $this->get($url)->assertOk()->assertDontSee('<b>x</b>', false)->assertSee('Others: &lt;b&gt;x&lt;/b&gt;', false);
         }
+        // A long note without spaces wraps inside the card instead of running out of it.
+        $this->get("/app/profile?emp={$e->id}&tab=timeline")->assertSee('min-width:0;overflow-wrap:anywhere;', false);
     }
 
     public function test_the_dropdown_offers_others_with_both_labels_and_the_specify_box(): void

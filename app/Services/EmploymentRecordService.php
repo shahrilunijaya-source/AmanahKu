@@ -191,18 +191,36 @@ final class EmploymentRecordService
         app(LifecycleNotices::class)->onJoinedDateCorrected($e);
     }
 
+    /**
+     * The status a profile save or a staff import update may set. 'resigned' is set only by
+     * Resign (or the leaver import) and is left only through Rehire: a resigned person keeps
+     * it whatever is posted, and a current person cannot be made resigned without one.
+     */
+    public static function editableStatus(string $current, string $posted): string
+    {
+        if ($current === 'resigned') {
+            return 'resigned';
+        }
+
+        return $posted === 'resigned' ? $current : $posted;
+    }
+
     /** Earliest joined date accepted anywhere; older is a typo (year 0001, 1019 for 2019). */
     public const EARLIEST_JOINED_ON = '1950-01-01';
 
     /**
      * Why $joinedOn (Y-m-d) cannot be this person's joined date, or null when it can. The
-     * one rule for the profile edit and the bulk Excel update.
+     * one rule for the profile edit and the bulk Excel update. $confirmedOn is the new
+     * confirmation date when that changes in the same save; its Confirmed row moves with it,
+     * so that row is not counted as a later Timeline record.
      */
-    public function joinedDateProblem(Employee $e, string $joinedOn): ?string
+    public function joinedDateProblem(Employee $e, string $joinedOn, ?string $confirmedOn = null): ?string
     {
         $show = fn (string $date) => CarbonImmutable::parse($date)->format('d M Y');
         $hire = $this->hireRow($e);
-        $nextRecord = $hire ? EmployeeProgression::where('employee_id', $e->id)->where('id', '>', $hire->id)->min('effective_on') : null;
+        $nextRecord = $hire ? EmployeeProgression::where('employee_id', $e->id)->where('id', '>', $hire->id)
+            ->when($confirmedOn !== null, fn ($q) => $q->where('type', '!=', 'confirmed'))->min('effective_on') : null;
+        $confirmedOn ??= $e->confirmed_at?->toDateString();
         $nextRecord = $nextRecord === null ? null : CarbonImmutable::parse($nextRecord)->toDateString();
 
         $ms = app()->isLocale('ms');
@@ -215,6 +233,8 @@ final class EmploymentRecordService
             $e->resigned_at && $joinedOn > $e->resigned_at->toDateString() => ($ms ? 'Tarikh mula kerja tidak boleh selepas tarikh letak jawatan (' : 'Joined date cannot be after the resignation date (').$show($e->resigned_at->toDateString()).').',
             $e->last_working_day && $joinedOn > $e->last_working_day->toDateString() => ($ms ? 'Tarikh mula kerja tidak boleh selepas hari terakhir bekerja (' : 'Joined date cannot be after the last working day (').$show($e->last_working_day->toDateString()).').',
             $nextRecord !== null && $joinedOn > $nextRecord => ($ms ? 'Tarikh mula kerja tidak boleh selepas rekod Garis Masa yang kemudian (' : 'Joined date cannot be after a later Timeline record (').$show($nextRecord).').',
+            // Checked without a Confirmed row too: a confirmation entered before the Timeline existed has none.
+            $confirmedOn !== null && $joinedOn > $confirmedOn => ($ms ? 'Tarikh mula kerja tidak boleh selepas tarikh pengesahan (' : 'Joined date cannot be after the confirmation date (').$show($confirmedOn).').',
             default => null,
         };
     }
@@ -224,11 +244,12 @@ final class EmploymentRecordService
      * imported as active, with no Confirmed row). Only confirmed_at and the Timeline move:
      * status, salary and every other field stay as they are. The latest Confirmed row of the
      * current employment moves with it; without one, a Confirmed row is added. Throws before
-     * writing anything.
+     * writing anything. $joinedOn is the joined date it is checked against when that changes
+     * in the same save: the caller writes the confirmation first, then the joined date.
      */
-    public function correctConfirmationDate(Employee $e, string $confirmedOn, ?Employee $by = null): void
+    public function correctConfirmationDate(Employee $e, string $confirmedOn, ?Employee $by = null, ?string $joinedOn = null): void
     {
-        $problem = $this->confirmationDateProblem($e, $confirmedOn);
+        $problem = $this->confirmationDateProblem($e, $confirmedOn, $joinedOn);
         if ($problem !== null) {
             throw new EmploymentTransitionException($problem);
         }

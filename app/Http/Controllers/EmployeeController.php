@@ -164,25 +164,35 @@ class EmployeeController extends Controller
                 return ['confirmed_at', app()->isLocale('ms') ? 'Tarikh pengesahan tidak boleh dikosongkan. Betulkan kepada tarikh lain.' : 'The confirmation date cannot be cleared. Correct it to another date instead.'];
             }
             $confirmedOn = $confirmedOn === $employee->confirmed_at?->toDateString() ? null : $confirmedOn;
-            if ($confirmedOn !== null && ($problem = app(EmploymentRecordService::class)->confirmationDateProblem($employee, $confirmedOn, Carbon::parse($joinedOn)->toDateString())) !== null) {
+            $records = app(EmploymentRecordService::class);
+            $joinedOn = Carbon::parse($joinedOn)->toDateString();
+            $joinedChanges = $joinedOn !== $employee->joined_at?->toDateString();
+            // Both dates are checked against each other's new value before anything is written.
+            // An unchanged joined date is never re-checked, so staff whose dates already disagree
+            // can still save their other fields.
+            if ($confirmedOn !== null && ($problem = $records->confirmationDateProblem($employee, $confirmedOn, $joinedOn)) !== null) {
                 return ['confirmed_at', $problem];
             }
-            if ($joinedOn !== $employee->joined_at?->toDateString()) {
+            if ($joinedChanges && ($problem = $records->joinedDateProblem($employee, $joinedOn, $confirmedOn)) !== null) {
+                return ['joined_at', $problem];
+            }
+            // Confirmation first: the joined date's own check then sees the moved date and row.
+            if ($confirmedOn !== null) {
+                $records->correctConfirmationDate($employee, $confirmedOn, $request->attributes->get('employee'), $joinedOn);
+            }
+            if ($joinedChanges) {
                 try {
-                    app(EmploymentRecordService::class)->correctJoinedDate($employee, Carbon::parse($joinedOn)->toDateString());
+                    $records->correctJoinedDate($employee, $joinedOn);
                 } catch (EmploymentTransitionException $ex) {
                     return ['joined_at', $ex->getMessage()];
                 }
-            }
-            if ($confirmedOn !== null) {
-                app(EmploymentRecordService::class)->correctConfirmationDate($employee, $confirmedOn, $request->attributes->get('employee'));
             }
 
             $employee->update([
                 'name' => $data['name'],
                 // Blank keeps the current number: every employee has one (Employee::nextStaffId).
                 'staff_id' => $data['staff_id'] ?? $employee->staff_id,
-                'status' => $data['status'],
+                'status' => EmploymentRecordService::editableStatus($employee->status, $data['status']),
                 'initials' => $this->initials($data['name']),
             ] + $sent([
                 'nickname' => $data['nickname'] ?? null,
@@ -682,8 +692,16 @@ class EmployeeController extends Controller
                     if ($etId !== null) {
                         $fields['employment_type_id'] = $etId;
                     }
+                    $statusNote = null;
                     if ($statusGiven) {
-                        $fields['status'] = $statusRaw;
+                        $kept = EmploymentRecordService::editableStatus($match->status, $statusRaw);
+                        if ($kept !== $match->status) {
+                            $fields['status'] = $kept;
+                        } elseif ($statusRaw !== $match->status) {
+                            $statusNote = $match->status === 'resigned'
+                                ? 'Status not changed: a resigned person returns only through Progression > Rehire.'
+                                : 'Status not changed to resigned: record the resignation on their profile.';
+                        }
                     }
                     if ($positionId) {
                         $fields += $this->bandFields($positionId);
@@ -696,7 +714,7 @@ class EmployeeController extends Controller
                     }
 
                     [$paySaved, $payNotes] = $this->importPayDetails($match, $pay, $canSetPay);
-                    $report[] = ['row' => $row, 'name' => $match->name, 'outcome' => $fields !== [] || $paySaved ? 'updated' : 'unchanged', 'notes' => $payNotes];
+                    $report[] = ['row' => $row, 'name' => $match->name, 'outcome' => $fields !== [] || $paySaved ? 'updated' : 'unchanged', 'notes' => $statusNote === null ? $payNotes : [$statusNote, ...$payNotes]];
                     if ($fields === [] && $paySaved) {
                         $updated++;
                     }

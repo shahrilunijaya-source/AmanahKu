@@ -124,10 +124,11 @@ final class JoinedDateBulkUpdate
             $joinedChanges = $date !== null && $date !== $row['current'];
             $confirmedChanges = $confirmed !== null && $confirmed !== $row['current_confirmed'];
             $ms = app()->isLocale('ms');
-            // Both dates in one row: the confirmation is checked against the new joined date.
+            // Both dates in one row: each is checked against the other's new value, the
+            // confirmation first, as on the profile.
             $problem = $error ?? $confirmedError
-                ?? ($joinedChanges ? $this->records->joinedDateProblem($employee, (string) $date) : null)
-                ?? ($confirmedChanges ? $this->records->confirmationDateProblem($employee, (string) $confirmed, $joinedChanges ? $date : null) : null);
+                ?? ($confirmedChanges ? $this->records->confirmationDateProblem($employee, (string) $confirmed, $joinedChanges ? $date : null) : null)
+                ?? ($joinedChanges ? $this->records->joinedDateProblem($employee, (string) $date, $confirmedChanges ? $confirmed : null) : null);
             $row = match (true) {
                 $problem !== null => ['reason' => $problem] + $row,
                 $joinedChanges || $confirmedChanges => ['outcome' => 'change'] + $row,
@@ -190,11 +191,13 @@ final class JoinedDateBulkUpdate
                 }
                 try {
                     DB::transaction(function () use ($employee, $change) {
+                        // Confirmation first, checked against the new joined date; the joined
+                        // date's own check then sees the moved confirmation.
+                        if (($change['confirmed_to'] ?? null) !== null) {
+                            $this->records->correctConfirmationDate($employee, $change['confirmed_to'], request()->attributes->get('employee'), $change['to']);
+                        }
                         if ($change['to'] !== null) {
                             $this->records->correctJoinedDate($employee, $change['to']);
-                        }
-                        if (($change['confirmed_to'] ?? null) !== null) {
-                            $this->records->correctConfirmationDate($employee, $change['confirmed_to'], request()->attributes->get('employee'));
                         }
                     });
                     $applied++;

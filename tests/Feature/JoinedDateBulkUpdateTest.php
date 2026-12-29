@@ -426,4 +426,26 @@ class JoinedDateBulkUpdateTest extends TestCase
 
         $this->assertSame('2019-08-01', $ali->refresh()->confirmed_at->toDateString());
     }
+
+    public function test_a_joined_date_after_the_confirmation_date_is_refused_in_both_templates(): void
+    {
+        $this->login('hr');
+        $ali = $this->staff('Ali Ahmad', 'AC00002', '2019-04-01', ['confirmed_at' => '2019-07-01']);
+        $both = $this->staff('Both Later', 'AC00003', '2019-04-01', ['confirmed_at' => '2019-07-01']);
+
+        $old = collect($this->preview($this->upload([[(string) $ali->id, 'AC00002', 'Ali Ahmad', '01/04/2019', '01/09/2019']]))['rows'])->keyBy('staff_id');
+        $this->assertSame(['error', 'Joined date cannot be after the confirmation date (01 Jul 2019).'], [$old['AC00002']['outcome'], $old['AC00002']['reason']]);
+
+        $preview = $this->preview($this->uploadWithConfirmation([
+            [(string) $ali->id, 'AC00002', 'Ali Ahmad', '01/04/2019', '01/09/2019', '01/07/2019', null],
+            [(string) $both->id, 'AC00003', 'Both Later', '01/04/2019', '01/09/2019', '01/07/2019', '01/12/2019'],
+        ]));
+        $byStaff = collect($preview['rows'])->keyBy('staff_id');
+        $this->assertSame('error', $byStaff['AC00002']['outcome']);
+        $this->assertSame('change', $byStaff['AC00003']['outcome'], (string) $byStaff['AC00003']['reason']);
+
+        $this->confirm($preview['token']);
+        $this->assertSame('2019-04-01', $ali->refresh()->joined_at->toDateString());
+        $this->assertSame(['2019-09-01', '2019-12-01'], [$both->refresh()->joined_at->toDateString(), $both->confirmed_at->toDateString()]);
+    }
 }
