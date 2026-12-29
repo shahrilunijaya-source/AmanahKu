@@ -1,55 +1,37 @@
-{{-- Wizard step 2, Condition. Nothing in here is posted: it only decides who lands in step 3. --}}
-<div x-show="step === 2">
-    <div style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:18px;display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;">
-        <button type="button" class="pw-pillbtn" style="padding:0 26px;" @click="step = 1" x-text="t('Back', 'Kembali')">Back</button>
-        <div style="text-align:center;">
-            <div style="font-size:14px;font-weight:600;color:var(--ink);margin-bottom:12px;" x-text="t('Choose one of the selection method below:', 'Pilih satu kaedah pemilihan di bawah:')">Choose one of the selection method below:</div>
-            <div class="pw-row" style="justify-content:center;">
-                <button type="button" class="pw-tile" :aria-pressed="method === 'all'" @click="method = 'all'">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 6 5.5"/></svg>
-                    <span x-text="t('All Available Users', 'Semua Pengguna Tersedia')">All Available Users</span>
-                </button>
-                <button type="button" class="pw-tile" disabled title="Not available yet / Belum tersedia">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0"/></svg>
-                    <span x-text="t('Teams', 'Pasukan')">Teams</span>
-                    <span class="pw-soon" style="margin:0;" x-text="t('Not available yet', 'Belum tersedia')">Not available yet</span>
-                </button>
-                <button type="button" class="pw-tile" :aria-pressed="method === 'manual'" @click="select('manual')">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18.5a6 6 0 0 1 11 0"/></svg>
-                    <span x-text="t('Manual Selections', 'Pilihan Manual')">Manual Selections</span>
-                </button>
-                <button type="button" class="pw-tile" disabled title="Not available yet / Belum tersedia">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg>
-                    <span x-text="t('Import Selections', 'Import Pilihan')">Import Selections</span>
-                    <span class="pw-soon" style="margin:0;" x-text="t('Not available yet', 'Belum tersedia')">Not available yet</span>
-                </button>
-            </div>
+{{-- Review step, "Only some staff": filters and manual selection, folded. Nothing in here is posted; a filter change updates the list below at once (payrollWizard refilter). --}}
+<div x-show="kind !== 'final'" style="border:1px solid var(--hairline);border-radius:12px;padding:14px 20px;margin-bottom:16px;">
+    <button type="button" @click="someOpen = ! someOpen" :aria-expanded="someOpen" aria-controls="pw-some"
+            style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;background:none;border:0;padding:0;font-size:14px;font-weight:600;color:var(--ink);cursor:pointer;text-align:left;">
+        <span x-text="t('Only some staff', 'Pilih sebahagian staf saja')">Only some staff</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" :style="{ transform: someOpen ? 'rotate(180deg)' : 'none' }" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <p style="font-size:12.5px;color:var(--muted);margin:4px 0 0;" x-text="t('Everyone available is in the list below. Add a filter to keep only the staff who match, or start from an empty list and add people one by one.', 'Semua staf tersedia ada dalam senarai di bawah. Tambah penapis untuk kekalkan staf yang sepadan sahaja, atau mula dengan senarai kosong dan tambah seorang demi seorang.')"></p>
+    <div id="pw-some" x-show="someOpen" style="margin-top:14px;">
+        <div class="pw-row" style="margin-bottom:14px;">
+            <button type="button" class="pw-pillbtn" :aria-pressed="method === 'all'" :style="method === 'all' ? { borderColor: 'var(--red)', color: 'var(--red)' } : {}" @click="select('all')" x-text="t('All available staff', 'Semua staf tersedia')">All available staff</button>
+            <button type="button" class="pw-pillbtn" :aria-pressed="method === 'manual'" :style="method === 'manual' ? { borderColor: 'var(--red)', color: 'var(--red)' } : {}" @click="filters = []; select('manual')" x-text="t('Empty list, I add people myself', 'Senarai kosong, saya tambah sendiri')">Empty list, I add people myself</button>
         </div>
-        <button type="button" class="uj-btn-primary" style="height:34px;padding:0 28px;font-size:13px;border-radius:9999px;" @click="select('all')" x-text="t('Next', 'Seterusnya')">Next</button>
-    </div>
-
-    <div style="display:grid;grid-template-columns:230px 1fr;gap:18px;align-items:start;">
-        {{-- Filter Options: Worksy's buttons in Worksy's order. --}}
-        <div style="border:1px solid var(--hairline);border-radius:12px;padding:14px;">
+    <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;">
+        {{-- Filter Options: Worksy's buttons in Worksy's order, the working ones only. --}}
+        <div style="flex:0 1 230px;min-width:0;border:1px solid var(--hairline);border-radius:12px;padding:14px;">
             <div style="font-size:14px;font-weight:600;color:var(--ink);margin-bottom:10px;" x-text="t('Filter Options', 'Pilihan Penapis')">Filter Options</div>
             <input type="search" x-model="filterQ" :placeholder="t('Search', 'Cari')" class="pw-input uj-field" style="height:36px;font-size:13px;margin-bottom:10px;" />
             <div style="max-height:620px;overflow-y:auto;padding-right:2px;">
-                <template x-for="d in filterDefs.filter(d => (d.en + ' ' + d.ms).toLowerCase().includes(filterQ.toLowerCase()))" :key="d.key">
-                    <button type="button" class="pw-fbtn" :disabled="d.type === 'off'" :aria-pressed="hasFilter(d.key)" @click="addFilter(d)"
-                            :title="d.type === 'off' ? 'Not available yet / Belum tersedia' : ''">
-                        <span x-text="t(d.en, d.ms)"></span><span class="pw-soon" x-show="d.type === 'off'" x-text="t('Not available yet', 'Belum tersedia')"></span>
+                <template x-for="d in filterDefs.filter(d => d.type !== 'off' && (d.en + ' ' + d.ms).toLowerCase().includes(filterQ.toLowerCase()))" :key="d.key">
+                    <button type="button" class="pw-fbtn" :aria-pressed="hasFilter(d.key)" @click="addFilter(d)" :disabled="method === 'manual'">
+                        <span x-text="t(d.en, d.ms)"></span>
                     </button>
                 </template>
             </div>
         </div>
 
         {{-- Filter Added --}}
-        <div>
+        <div style="flex:1 1 320px;min-width:0;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;min-height:32px;">
                 <div style="font-size:14px;font-weight:600;color:var(--ink);" x-text="t('Filter Added', 'Penapis Ditambah')">Filter Added</div>
                 <button type="button" class="uj-btn-primary" style="height:30px;padding:0 16px;font-size:12px;border-radius:9999px;" x-show="filters.length" @click="filters = []" x-text="t('Clear All', 'Kosongkan Semua')">Clear All</button>
             </div>
-            <p x-show="! filters.length" style="font-size:12.5px;color:var(--muted);margin:0;" x-text="t('No filter added. Next takes every available employee for this cycle.', 'Tiada penapis ditambah. Seterusnya mengambil semua pekerja tersedia untuk kitaran ini.')"></p>
+            <p x-show="! filters.length" style="font-size:12.5px;color:var(--muted);margin:0;" x-text="t('No filter added: every available employee for this cycle is in the list.', 'Tiada penapis ditambah: semua pekerja tersedia untuk kitaran ini ada dalam senarai.')"></p>
             <template x-for="f in filters" :key="f.key">
                 <div style="border:1px solid var(--hairline);border-radius:10px;margin-bottom:12px;overflow:hidden;">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 14px;background:var(--red);color:#fff;">
@@ -106,4 +88,5 @@
             </template>
         </div>
     </div>
+</div>
 </div>

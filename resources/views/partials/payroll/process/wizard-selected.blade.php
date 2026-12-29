@@ -1,4 +1,4 @@
-{{-- Wizard step 3, Selected Employees. Posts include_employee_ids[] (switched-on rows plus
+{{-- Wizard Review step (step 3 internally), Selected Employees. Posts include_employee_ids[] (switched-on rows plus
      Additional Selections) and carries the readiness gate that used to be its own panel.
      A Final Pay run is that one leaver, so it posts employee_id and no include list. --}}
 @php
@@ -13,7 +13,7 @@
     </template>
 
     <div style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;">
-        <button type="button" class="pw-pillbtn" style="padding:0 26px;" @click="step = kind === 'final' ? 1 : 2" x-text="t('Back', 'Kembali')">Back</button>
+        <button type="button" class="pw-pillbtn" style="padding:0 26px;" @click="step = 1" x-text="t('Back', 'Kembali')">Back</button>
         <div style="text-align:center;">
             <div style="font-size:14px;font-weight:600;color:var(--ink);margin-bottom:12px;" x-text="t('Your Selection Summary', 'Ringkasan Pilihan Anda')">Your Selection Summary</div>
             <div class="pw-row" style="justify-content:center;">
@@ -26,6 +26,8 @@
                 :title="canProcess() ? '' : t('Switch someone on, and fix or switch off everyone with a red gap below.', 'Hidupkan sekurang-kurangnya seorang, dan betulkan atau matikan setiap orang yang ada jurang merah di bawah.')"
                 x-text="t('Process Payroll', 'Proses Gaji')">Process Payroll</button>
     </div>
+
+    @include('partials.payroll.process.wizard-condition')
 
     {{-- Readiness (spec F2): what still blocks a run. The server gate still decides. --}}
     @error('readiness')<div role="alert" style="margin-bottom:12px;background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12.5px;border-radius:8px;padding:9px 12px;">{{ $message }}</div>@enderror
@@ -97,6 +99,8 @@
             <div class="pw-summary" style="padding:8px 14px;"><div style="font-size:15px;font-weight:600;color:var(--red);font-family:var(--font-mono);" x-text="absentTotal()"></div><div style="font-size:12px;color:var(--muted);" x-text="t('days to cut', 'hari dipotong')">days to cut</div></div>
         </div>
         <div class="pw-out" style="font-size:13px;font-weight:600;padding:10px 14px;" x-text="t('Only the days you tick are cut from pay.', 'Hanya hari yang ditanda akan dipotong daripada gaji.')"></div>
+        <div x-show="! absent.loading && ! absent.error && absent.people.length && ! absentTotal()" role="status" style="margin:-4px 0 12px;background:var(--red-tint);border:1px solid var(--red);color:var(--error);font-size:12.5px;font-weight:600;border-radius:8px;padding:9px 12px;"
+             x-text="t('No day is ticked, so nothing will be cut for days without clock in.', 'Tiada hari ditanda, jadi tiada potongan untuk hari tanpa clock in.')"></div>
         <div x-show="absent.until" style="font-size:12.5px;color:var(--muted);margin-bottom:10px;" x-text="t('Days after ' + absentUntil() + ' are not included yet.', 'Hari selepas ' + absentUntil() + ' belum termasuk.')"></div>
         <div x-show="absent.loading" style="font-size:12.5px;color:var(--muted);" x-text="t('Checking attendance...', 'Menyemak kehadiran...')"></div>
         <div x-show="absent.error" style="font-size:12.5px;color:var(--error);" x-text="t('Could not check attendance. Nothing will be cut; go back and try again.', 'Kehadiran tidak dapat disemak. Tiada apa akan dipotong; kembali dan cuba lagi.')"></div>

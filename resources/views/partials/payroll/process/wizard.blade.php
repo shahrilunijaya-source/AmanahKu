@@ -10,7 +10,6 @@
         'employerGaps' => $readinessEmployer,
         'absentUrl' => route('payroll.absent-days'),
         'results' => $wizardResultRun !== null,
-        'hasOld' => $errors->any() || old('kind') !== null,
         'old' => [
             'period' => old('period', $payrollWizard['defaultPeriod']),
             'kind' => old('kind', ''),
@@ -19,10 +18,12 @@
             'remarks' => old('remarks', ''),
             'mid_month_basis' => old('mid_month_basis', 'cutoff'),
             'mid_month_value' => (string) old('mid_month_value', old('mid_month_basis') === 'percentage' ? 50 : 15),
-            'pull_absent' => old('pull_absent') === '1',
+            // A fresh form starts with every pull unticked, as before.
+            'pulls' => collect(['fixed', 'overtime', 'claims', 'unpaid', 'absent'])->mapWithKeys(fn (string $s) => [$s => old('pull_'.$s) === '1'])->all(),
         ],
     ];
-    $wizardSteps = [['Period', 'Tempoh'], ['Condition', 'Syarat'], ['Selected Employees', 'Pekerja Dipilih'], ['Results', 'Keputusan']];
+    // [step value, en, ms]: the old Condition step (2) is folded into Review; 4 was never used.
+    $wizardSteps = [[1, 'Month', 'Bulan'], [3, 'Review', 'Semak'], [5, 'Results', 'Selesai']];
 @endphp
 <style>
     .pw-label { display:block;font-size:13px;font-weight:500;color:var(--ink);margin:0 0 6px; }
@@ -45,6 +46,9 @@
     .pw-arrow:hover { border-color:var(--red);color:var(--red); }
     .pw-pillbtn { height:32px;padding:0 16px;border-radius:9999px;border:1px solid var(--hairline);background:#fff;color:var(--ink);font-size:12.5px;font-weight:500;cursor:pointer; }
     .pw-pillbtn:hover { border-color:var(--red);color:var(--red); }
+    .pw-card { border:1px solid var(--hairline);border-radius:10px;padding:10px 14px; }
+    .pw-pull { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-height:32px; }
+    .pw-pull-name { display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--ink);cursor:pointer; }
     .pw-out { margin-bottom:12px;background:color-mix(in srgb, var(--amber) 8%, #fff);border:1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));border-radius:10px;padding:14px 16px;color:var(--amber-ink); }
     .pw-out ul { list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:6px; }
     .pw-out li { display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#fff;border:1px solid color-mix(in srgb, var(--amber) 22%, var(--hairline));border-radius:8px; }
@@ -126,17 +130,8 @@ function payrollWizard(seed) {
         remarks: seed.old.remarks,
         mmBasis: seed.old.mid_month_basis,
         mmValue: seed.old.mid_month_value,
-        policies: [
-            { key: 'daily', en: 'Daily Rated Policy (Daily)', ms: 'Polisi Kadar Harian (Harian)', off: true },
-            { key: 'hourly', en: 'Hourly Rated Policy (Hourly)', ms: 'Polisi Kadar Sejam (Sejam)', off: true },
-            { key: 'monthly', en: 'Monthly Rated Policy (Monthly)', ms: 'Polisi Kadar Bulanan (Bulanan)', off: false },
-        ],
-        // Coming back with old input means Monthly was already included on the way out.
-        policyIn: seed.hasOld ? ['monthly'] : [],
-        policyPick: { out: [], in: [] },
-        policyQ: { out: '', in: '' },
-        policiesOpen: true,
         errs: {},
+        someOpen: false,
         method: 'all',
         filterQ: '',
         filters: [],
@@ -146,8 +141,9 @@ function payrollWizard(seed) {
         addPick: '',
         q: '',
         page: 1,
-        // Pull Absent As Unpaid: candidate days come from the server for the chosen period; every day starts unticked.
-        pullAbsent: seed.old.pull_absent,
+        // The posted pull_* ticks. Pull Attendance Data is only a screen control over overtime, unpaid and absent.
+        pulls: seed.old.pulls,
+        // Days without clock in: candidate days come from the server for the chosen period; every day starts unticked.
         absent: { people: [], until: null, loading: false, error: false },
         absentOn: {},
         absentQ: '',
@@ -156,19 +152,15 @@ function payrollWizard(seed) {
         initials(name) { return (name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase(); },
         person(id) { return byId[id]; },
 
-        // ── Step 1 ──
-        policyList(side) {
-            const q = this.policyQ[side].toLowerCase();
-            return this.policies.filter(p => (side === 'in') === this.policyIn.includes(p.key)
-                && (p.en + p.ms).toLowerCase().includes(q));
+        init() {
+            // "Only some staff": a filter change updates the Review list at once.
+            this.$watch('filters', () => { if (this.step === 3 && this.method === 'all') this.refilter(); });
         },
-        movePolicies(to, all) {
-            const from = to === 'in' ? 'out' : 'in';
-            const keys = (all ? this.policyList(from).map(p => p.key) : this.policyPick[from])
-                .filter(k => ! this.policies.find(p => p.key === k).off);
-            this.policyIn = to === 'in' ? [...new Set([...this.policyIn, ...keys])] : this.policyIn.filter(k => ! keys.includes(k));
-            this.policyPick[from] = [];
-        },
+
+        // ── Step 1, Month ──
+        attendanceAll() { return this.pulls.overtime && this.pulls.unpaid && this.pulls.absent; },
+        attendanceSome() { return ! this.attendanceAll() && (this.pulls.overtime || this.pulls.unpaid || this.pulls.absent); },
+        setAttendance(on) { this.pulls.overtime = on; this.pulls.unpaid = on; this.pulls.absent = on; },
         pickLeaver() {
             const l = this.leavers.find(x => String(x.id) === String(this.employeeId));
             if (l && l.last_working_day) {
@@ -182,15 +174,14 @@ function payrollWizard(seed) {
             if (! this.period) e.period = ['Choose the payroll period.', 'Pilih tempoh gaji.'];
             if (! this.kind) e.kind = ['Choose the payroll cycle.', 'Pilih kitaran gaji.'];
             if (this.kind === 'final' && ! this.employeeId) e.employee_id = ['Choose the leaver.', 'Pilih pekerja yang berhenti.'];
-            if (! this.policyIn.includes('monthly')) e.policies = ['Include the Monthly Rated Policy to continue.', 'Masukkan Polisi Kadar Bulanan untuk teruskan.'];
             this.errs = e;
             if (Object.keys(e).length) return;
-            // Final Pay is one named leaver: no condition to choose.
+            // Straight to Review with everyone available selected; Final Pay is one named leaver.
             if (this.absentWanted()) this.loadAbsent();
-            if (this.kind === 'final') this.select('final'); else this.step = 2;
+            this.select(this.kind === 'final' ? 'final' : 'all');
         },
 
-        // ── Step 2 ──
+        // ── Who is in the run ──
         eligible() {
             if (this.kind === 'final') return this.leavers.filter(l => String(l.id) === String(this.employeeId));
             if (this.kind === 'bonus') {
@@ -241,7 +232,14 @@ function payrollWizard(seed) {
             this.step = 3;
         },
 
-        // ── Step 3 ──
+        refilter() {
+            const ids = this.eligible().filter(p => this.matches(p)).map(p => p.id);
+            this.on = Object.fromEntries(ids.map(id => [id, this.on[id] ?? true]));
+            this.selection = ids;
+            this.page = 1;
+        },
+
+        // ── Step 3, Review ──
         methodLabel() {
             return { all: ['All Available Users', 'Semua Pengguna Tersedia'], manual: ['Manual Selections', 'Pilihan Manual'], final: ['Final Pay', 'Gaji Akhir'] }[this.method];
         },
@@ -261,7 +259,7 @@ function payrollWizard(seed) {
         },
         includedIds() { return [...this.selection.filter(id => this.on[id]), ...this.additional]; },
         blockers() { return this.includedIds().map(id => byId[id]).filter(p => p && p.blocking.length); },
-        absentWanted() { return this.pullAbsent && (this.kind === 'monthly' || this.kind === 'final'); },
+        absentWanted() { return this.pulls.absent && (this.kind === 'monthly' || this.kind === 'final'); },
         loadAbsent() {
             this.absentOn = {};
             this.absent = { people: [], until: null, loading: true, error: false };
@@ -293,16 +291,15 @@ function payrollWizard(seed) {
 <div class="uj-card" style="padding:24px 24px 28px;margin-bottom:16px;" x-data="payrollWizard(@js($wizardSeed))">
     {{-- Stepper --}}
     <ol style="display:flex;justify-content:center;list-style:none;margin:0 auto 26px;padding:0;max-width:720px;">
-        @foreach ($wizardSteps as $i => [$en, $ms])
-            @php $n = $i + 1; @endphp
+        @foreach ($wizardSteps as $i => [$n, $en, $ms])
             <li style="flex:1;position:relative;text-align:center;">
-                @if ($n > 1)
+                @if ($i > 0)
                     <span aria-hidden="true" style="position:absolute;top:15px;right:50%;width:100%;height:2px;" :style="{ background: step >= {{ $n }} ? 'var(--red)' : 'var(--hairline)' }"></span>
                 @endif
                 <span style="position:relative;z-index:1;width:32px;height:32px;border-radius:50%;margin:0 auto 7px;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;"
                       :style="step > {{ $n }} ? { background: 'var(--red)', color: '#fff' } : (step === {{ $n }} ? { background: 'var(--red)', color: '#fff', boxShadow: '0 0 0 4px var(--red-tint)' } : { background: 'var(--canvas)', color: 'var(--muted)' })">
                     <template x-if="step > {{ $n }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></template>
-                    <template x-if="step <= {{ $n }}"><span>{{ $n }}</span></template>
+                    <template x-if="step <= {{ $n }}"><span>{{ $i + 1 }}</span></template>
                 </span>
                 <span style="font-size:12.5px;" :style="{ color: step === {{ $n }} ? 'var(--ink)' : 'var(--muted)', fontWeight: step === {{ $n }} ? 600 : 400 }" x-text="t(@js($en), @js($ms))">{{ $en }}</span>
             </li>
@@ -322,7 +319,6 @@ function payrollWizard(seed) {
               @keydown.enter="if ($event.target.tagName !== 'TEXTAREA') $event.preventDefault()">
             @csrf
             @include('partials.payroll.process.wizard-period')
-            @include('partials.payroll.process.wizard-condition')
             @include('partials.payroll.process.wizard-selected')
         </form>
     @endif
