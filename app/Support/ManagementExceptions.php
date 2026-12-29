@@ -18,30 +18,30 @@ use Illuminate\Support\Carbon;
  * dashboard band and on the dedicated /app/management/exceptions page. Both callers
  * read this one service so the two views can never disagree.
  *
- * @phpstan-type LatenessRow array{employee_id:int,name:string,minutes:int|null,status_en:string,status_ms:string}
+ * @phpstan-type PersonRow array{employee_id:int,name:string,initials:string,color:string|null,dept:string|null}
+ * @phpstan-type LateRow array{employee_id:int,name:string,initials:string,color:string|null,dept:string|null,in:string,minutes:int|null,unverified:string|null}
  */
 class ManagementExceptions
 {
     /**
-     * Today's lateness, read from the attendance report's own rows (ReportLedger, lens
-     * "late") for the same people, so the panel and the report never disagree: the
-     * stored late status carries the company grace, WFH and client-site staff count when
-     * late, and the minutes are the report's lateMinutes. One rule the report does not
-     * have: a late clock-in inside an HR incident window shows "Unverified", uncounted.
+     * Today's lateness, read from the attendance report's own rows (ReportLedger) for the
+     * same people the report shows this viewer, so the two always tally: the late people,
+     * their count and their minutes are the report's (lens "late"). A late clock-in inside
+     * an HR incident window is still counted, as the report counts it, and carries the
+     * window's note so the row can say "Unverified" and why.
      *
-     * - late: counted, most minutes first;
-     * - unverified: late per the report but inside an incident window, not counted;
-     * - not_in: no punch yet today (report status "pending"; leave, public holidays,
-     *   days off and clock-exempt staff are already left out by the ledger).
+     * counts add up to total (every active, attendance-tracked person in scope):
+     * late + not_in (no punch yet) + on_time (punched, not late) + off (leave, public
+     * holiday, day off, clock-exempt without a punch).
      *
-     * @param  list<int>|null  $employeeIds  null = every active employee (company-wide)
-     * @return array{late: list<LatenessRow>, unverified: list<LatenessRow>, not_in: list<LatenessRow>}
+     * @param  list<int>|null  $employeeIds  DataScope::visibleEmployeeIds(); null = company-wide
+     * @return array{date: string, late: list<LateRow>, not_in: list<PersonRow>, counts: array{late:int,not_in:int,on_time:int,off:int,total:int}}
      */
     public function lateness(?array $employeeIds): array
     {
         $today = CarbonImmutable::now()->startOfDay();
-        $rows = app(ReportLedger::class)
-            ->build(ReportPeriod::fromRequest(['gran' => 'day'], $today), $today, $employeeIds)['rows'];
+        ['rows' => $rows, 'employees' => $employees] = app(ReportLedger::class)
+            ->build(ReportPeriod::fromRequest(['gran' => 'day'], $today), $today, $employeeIds);
 
         $incidents = AttendanceIncident::where('starts_at', '<=', $today->toDateString().' 23:59:59')
             ->where('ends_at', '>=', $today->toDateString().' 00:00:00')
@@ -49,38 +49,52 @@ class ManagementExceptions
 
         $late = $rows->where('status', 'late')->sortByDesc(fn (array $r) => $r['lateMinutes'] ?? -1);
         // The ledger row trims the clock-in to HH:MM; the incident boundary needs the seconds.
-        $clockIns = AttendanceRecord::whereIn('id', $late->pluck('recordId')->all())->pluck('clock_in', 'id');
-        $out = ['late' => [], 'unverified' => [], 'not_in' => []];
+        $clockIns = $incidents->isEmpty() ? collect() : AttendanceRecord::whereIn('id', $late->pluck('recordId')->all())->pluck('clock_in', 'id');
+
+        $out = ['date' => $today->toDateString(), 'late' => [], 'not_in' => []];
 
         foreach ($late as $r) {
-            $clockInAt = Carbon::parse($r['date'].' '.$clockIns[$r['recordId']]);
-            if ($incidents->contains(fn (AttendanceIncident $w) => $clockInAt->betweenIncluded($w->starts_at, $w->ends_at))) {
-                $out['unverified'][] = $this->row($r, null, 'Unverified', 'Tidak disahkan');
-
-                continue;
-            }
-
-            $minutes = $r['lateMinutes'];
-            [$en, $ms] = $minutes === null
-                ? ['Late', 'Lewat']
-                : [sprintf('Late %dh%02dm', intdiv($minutes, 60), $minutes % 60), sprintf('Lewat %dj%02dm', intdiv($minutes, 60), $minutes % 60)];
-            $out['late'][] = $this->row($r, $minutes, $en, $ms);
+            $window = $incidents->isEmpty() ? null : $incidents->first(
+                fn (AttendanceIncident $w) => Carbon::parse($r['date'].' '.$clockIns[$r['recordId']])->betweenIncluded($w->starts_at, $w->ends_at)
+            );
+            $out['late'][] = $this->person($r) + [
+                'in' => $r['in'],
+                'minutes' => $r['lateMinutes'],
+                'unverified' => $window?->note,
+            ];
         }
 
         foreach ($rows->where('status', 'pending')->sortBy('name') as $r) {
-            $out['not_in'][] = $this->row($r, null, 'Not clocked in', 'Belum clock-in');
+            $out['not_in'][] = $this->person($r);
         }
+
+        $onTime = $rows->whereNotIn('status', ['late', 'pending', 'leave', 'holiday', 'absent'])->count();
+        $total = $employees->count();
+        $out['counts'] = [
+            'late' => count($out['late']),
+            'not_in' => count($out['not_in']),
+            'on_time' => $onTime,
+            'off' => $total - count($out['late']) - count($out['not_in']) - $onTime,
+            'total' => $total,
+        ];
 
         return $out;
     }
 
     /**
      * @param  array<string, mixed>  $ledgerRow
-     * @return LatenessRow
+     * @return PersonRow
      */
-    private function row(array $ledgerRow, ?int $minutes, string $en, string $ms): array
+    private function person(array $ledgerRow): array
     {
-        return ['employee_id' => $ledgerRow['employeeId'], 'name' => $ledgerRow['name'], 'minutes' => $minutes, 'status_en' => $en, 'status_ms' => $ms];
+        return [
+            'employee_id' => $ledgerRow['employeeId'],
+            'name' => $ledgerRow['name'],
+            // The column is optional; fall back to the first letters of the first two words.
+            'initials' => $ledgerRow['initials'] ?: mb_strtoupper(implode('', array_map(fn (string $w) => mb_substr($w, 0, 1), array_slice(preg_split('/\s+/', trim($ledgerRow['name'])) ?: [], 0, 2)))),
+            'color' => $ledgerRow['color'],
+            'dept' => $ledgerRow['dept'],
+        ];
     }
 
     /**

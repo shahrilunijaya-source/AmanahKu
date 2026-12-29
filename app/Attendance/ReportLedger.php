@@ -22,7 +22,7 @@ final class ReportLedger
 
     /**
      * @param  list<int>|null  $visibleIds  null = no limit (company scope)
-     * @return array{rows: Collection<int, array<string, mixed>>, workingDays: list<string>}
+     * @return array{rows: Collection<int, array<string, mixed>>, workingDays: list<string>, employees: Collection<int, Employee>}
      */
     public function build(ReportPeriod $period, CarbonImmutable $today, ?array $visibleIds, ?string $dept = null, string $q = ''): array
     {
@@ -34,7 +34,8 @@ final class ReportLedger
             ->when($q !== '', fn ($b) => $b->where('name', 'like', '%'.$q.'%'))
             ->where(fn ($b) => $b->whereDate('last_working_day', '>=', $period->from->toDateString())
                 ->orWhere(fn ($b) => $b->whereNull('last_working_day')->where('status', '!=', 'resigned')))
-            ->with(['department:id,name', 'employmentType'])
+            // branch, workSite and tenant feed ScheduleResolver per person (late minutes); loaded once here.
+            ->with(['department:id,name', 'employmentType', 'branch', 'workSite', 'tenant'])
             ->get();
 
         $employeeIds = $employees->pluck('id')->all();
@@ -69,6 +70,7 @@ final class ReportLedger
         return [
             'rows' => $this->builder->build($employees, $records, $leaveRequests, $workingDays, $today, self::holidays($from, $dayAfter)),
             'workingDays' => $workingDays,
+            'employees' => $employees,
         ];
     }
 

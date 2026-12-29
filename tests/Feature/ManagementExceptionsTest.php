@@ -130,14 +130,14 @@ class ManagementExceptionsTest extends TestCase
             $start = strpos($html, 'data-late-row="'.$person->id.'"');
             $this->assertNotFalse($start);
             $end = strpos($html, 'data-late-row=', $start + 10);
-            $this->assertStringContainsString('Unverified', substr($html, $start, $end === false ? 600 : $end - $start));
+            $this->assertStringContainsString('Unverified', substr($html, $start, $end === false ? 1200 : $end - $start));
         }
 
         $start = strpos($html, 'data-late-row="'.$justAfter->id.'"');
         $end = strpos($html, 'data-late-row=', $start + 10);
-        $this->assertStringNotContainsString('Unverified', substr($html, $start, $end === false ? 600 : $end - $start));
-        // Unverified rows are listed but not counted: only Just After is late.
-        $this->assertMatchesRegularExpression('/data-late-count[^>]*>1</', $html);
+        $this->assertStringNotContainsString('Unverified', substr($html, $start, $end === false ? 1200 : $end - $start));
+        // Unverified rows are counted, as the attendance report counts them: all three are late.
+        $this->assertStringContainsString('data-count-late="3"', $html);
     }
 
     #[Test]
@@ -199,9 +199,10 @@ class ManagementExceptionsTest extends TestCase
 
         $reassign = fn (WorkItem $c) => 'data-reassign-url="'.url('/app/management/overdue/'.$c->id.'/reassign').'"';
 
-        $this->actingIn($this->tenant, $hr)->get('/app/dash')->assertOk()
+        // Overdue cards live on the exceptions page (not on the dashboard band since 2026-12-29).
+        $this->actingIn($this->tenant, $hr)->get('/app/management/exceptions')->assertOk()
             ->assertSee('data-nudge-url', false)->assertDontSee('data-reassign-url', false);
-        $this->actingIn($this->tenant, $director)->get('/app/dash')->assertOk()
+        $this->actingIn($this->tenant, $director)->get('/app/management/exceptions')->assertOk()
             ->assertSee($reassign($direct), false)->assertSee($reassign($indirect), false);
         $this->actingIn($this->tenant, $senior)->get('/app/management/exceptions')->assertOk()
             ->assertSee($reassign($direct), false)->assertDontSee($reassign($indirect), false);

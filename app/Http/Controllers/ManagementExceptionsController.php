@@ -62,8 +62,11 @@ class ManagementExceptionsController extends Controller
             $overdue = $this->exceptions->withReassignFlags($overdue, $employee, $role);
         }
 
+        // Lateness covers the people the attendance report shows this viewer, so the two tally;
+        // overdue keeps the page's own reporting-line scope.
+        $visibleIds = $this->dataScope->visibleEmployeeIds($request->attributes->get('tenantScope', 'company'), $employee);
         $mgmt = DashboardBands::managementSlot(
-            $this->exceptions->lateness($employeeIds),
+            $this->exceptions->lateness($visibleIds),
             $overdue,
             $employeeIds === null ? 'company' : 'staff',
         );

@@ -348,28 +348,31 @@ final class DashboardBands
      * @return array{kicker: array{en: string, ms: string}, title: array{en: string, ms: string}, sub: array{en: string, ms: string}}
      */
     /**
-     * CR-17: lateness today and overdue-by-Primary-Owner, always rendered for
-     * FINAL_APPROVAL_ROLES (CR32Test pins exactly one band, quiet day or not) — an
-     * empty panel just shows its own "nothing to show" line.
+     * CR-17: lateness today, always rendered for FINAL_APPROVAL_ROLES (CR32Test pins
+     * exactly one band, quiet day or not). The dashboard band passes no overdue list and
+     * shows lateness only; the exceptions page passes one and shows both.
      *
-     * The sub line states the report's own rule, with the grace read from the company setting.
+     * The rule line states the report's own rule, with the grace read from the company setting.
      *
-     * @param  array{late: list<array<string, mixed>>, unverified: list<array<string, mixed>>, not_in: list<array<string, mixed>>}  $lateness  ManagementExceptions::lateness()
-     * @param  list<array{owner_id:int,owner_name:string,cards:list<array{id:int,title:string,days_overdue:int}>}>  $overdue
+     * @param  array<string, mixed>  $lateness  ManagementExceptions::lateness()
+     * @param  list<array{owner_id:int,owner_name:string,cards:list<array<string, mixed>>}>|null  $overdue
+     * @return array<string, mixed>
      */
-    public static function managementSlot(array $lateness, array $overdue, string $scope = 'company'): array
+    public static function managementSlot(array $lateness, ?array $overdue = null, string $scope = 'company'): array
     {
         $grace = (int) (app(CurrentTenant::class)->get()->late_grace_minutes ?? 0);
         [$afterEn, $afterMs] = $grace > 0
-            ? ["more than {$grace} minutes after", "lebih {$grace} minit selepas"]
+            ? ["more than {$grace} min after", "lebih {$grace} minit selepas"]
             : ['after', 'selepas'];
+        $day = CarbonImmutable::parse($lateness['date'] ?? 'today');
 
         return [
             'kicker' => ['en' => 'Management', 'ms' => 'Pengurusan'],
-            'title' => ['en' => 'Lateness today and overdue tasks', 'ms' => 'Lewat hari ini dan tugasan tertunggak'],
+            'title' => ['en' => 'Late today', 'ms' => 'Lewat hari ini'],
+            'date' => ['en' => $day->locale('en')->translatedFormat('D, j M'), 'ms' => $day->locale('ms')->translatedFormat('D, j M')],
             'sub' => [
-                'en' => "Late means clocking in {$afterEn} the start time, as in the attendance report. Minutes count from the start time. Staff on leave, a public holiday or a day off are not listed.",
-                'ms' => "Lewat bermaksud clock-in {$afterMs} waktu mula, sama seperti laporan kehadiran. Minit dikira dari waktu mula. Staf yang bercuti, cuti umum atau hari rehat tidak disenaraikan.",
+                'en' => "Late means clocking in {$afterEn} the start time, the same rule as the attendance report.",
+                'ms' => "Lewat bermaksud clock-in {$afterMs} waktu mula, peraturan yang sama dengan laporan kehadiran.",
             ],
             'reportUrl' => route('app.screen', 'attendance-report').'?gran=day&lens=late',
             'lateness' => $lateness,
