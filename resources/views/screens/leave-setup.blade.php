@@ -455,7 +455,7 @@
                                             <div x-show="cells['{{ $k }}'].on" @if ($cell === null) style="display:none;" @endif>
                                                 <div style="font-family:var(--font-mono);white-space:nowrap;display:flex;align-items:center;gap:4px;">
                                                     <span style="font-weight:600;color:var(--ink);" x-text="fmt(cells['{{ $k }}'].bal)">{{ $days($cell) }}</span>
-                                                    <span style="font-size:11.5px;color:var(--muted);">/ <span x-text="fmt(tot('{{ $k }}'))">{{ $days(($entitlementMatrix->get($e->id)?->get($type->id) ?? ($gridCells[$k]['def'] ?? $type->entitlement)) + ($gridCells[$k]['cf'] ?? 0)) }}</span></span>
+                                                    <span style="font-size:11.5px;color:var(--muted);">/ <span x-text="fmt(own('{{ $k }}'))">{{ $days($entitlementMatrix->get($e->id)?->get($type->id) ?? ($gridCells[$k]['def'] ?? $type->entitlement)) }}</span></span>
                                                     @if (($gridCells[$k]['cf'] ?? 0) > 0)
                                                         <span style="font-size:11px;color:var(--info);" :title="$store.ui.lang==='en' ? '{{ $days($gridCells[$k]['cf']) }} carried from {{ now()->year - 1 }}' : '{{ $days($gridCells[$k]['cf']) }} dibawa dari {{ now()->year - 1 }}'">+{{ $days($gridCells[$k]['cf']) }}<span class="sr-only" x-text="$store.ui.lang==='en' ? ' carried from {{ now()->year - 1 }}' : ' dibawa dari {{ now()->year - 1 }}'"> carried from {{ now()->year - 1 }}</span></span>
                                                     @endif

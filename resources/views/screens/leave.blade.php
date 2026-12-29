@@ -201,18 +201,18 @@
                                            x-text="$store.ui.lang==='en' ? '{{ $b->year + 1 }}: {{ $num($ledNext['left']) }} of {{ $num($ledNext['quota']) }}' : '{{ $b->year + 1 }}: {{ $num($ledNext['left']) }} dari {{ $num($ledNext['quota']) }}'"></small>
                                 @endif
                             </span>
-                            <span class="uj-lv-led-bars">
-                                @if ($carried > 0)
-                                    {{-- Where the total came from, drawn apart from what is spent: the
-                                         balance is one pool, so no day is shown leaving either part. --}}
-                                    <span class="uj-lv-led-bar" data-k="from" aria-hidden="true">
-                                        <i data-k="own" style="width:{{ $w($own) }}%;"></i><i data-k="carry" style="width:{{ $w($carried) }}%;"></i>
-                                    </span>
-                                @endif
-                                <span class="uj-lv-led-bar" aria-hidden="true">
-                                    <i data-k="used" style="width:{{ $w($usedDays) }}%;"></i>
-                                    @if ($pendDays > 0)<i data-k="pend" style="width:{{ $w($pendDays) }}%;"></i>@endif
-                                </span>
+                            @php
+                                // One bar, full width = the year's days + carried. Taken, pending, then what is
+                                // left in the type colour with the carried part hatched at the right end; that
+                                // part shrinks only when fewer days are left than were carried.
+                                $leftDays = max(0, (float) $b->balance - $pendDays);
+                                $carryLeft = min($carried, $leftDays);
+                            @endphp
+                            <span class="uj-lv-led-bar" aria-hidden="true">
+                                @if ($usedDays > 0)<i data-k="used" style="width:{{ $w($usedDays) }}%;"></i>@endif
+                                @if ($pendDays > 0)<i data-k="pend" style="width:{{ $w($pendDays) }}%;"></i>@endif
+                                @if ($leftDays - $carryLeft > 0)<i data-k="own" style="width:{{ $w($leftDays - $carryLeft) }}%;"></i>@endif
+                                @if ($carryLeft > 0)<i data-k="carry" style="width:{{ $w($carryLeft) }}%;"></i>@endif
                             </span>
                             <span class="uj-lv-led-v" @if ($over > 0) data-over @endif>
                                 <b>{{ $num($b->balance) }}</b>
@@ -228,7 +228,7 @@
                                     <span><i data-k="carry"></i><span x-text="$store.ui.lang==='en' ? '+ {{ $num($carried) }} days carried from {{ $b->year - 1 }}' : '+ {{ $num($carried) }} hari dibawa dari {{ $b->year - 1 }}'">+ {{ $num($carried) }} days carried from {{ $b->year - 1 }}</span></span>
                                 @endif
                                 @if ($usedDays > 0)
-                                    <span><i data-k="used"></i><span x-text="$store.ui.lang==='en' ? '{{ $num($usedDays) }} taken' : '{{ $num($usedDays) }} diambil'">{{ $num($usedDays) }} taken</span></span>
+                                    <span><i data-k="used"></i><span x-text="$store.ui.lang==='en' ? '{{ $num($usedDays) }} days taken' : '{{ $num($usedDays) }} hari dah diambil'">{{ $num($usedDays) }} days taken</span></span>
                                 @endif
                                 @if ($pendDays > 0)
                                     <span><i data-k="pend"></i><span x-text="$store.ui.lang==='en' ? '{{ $num($pendDays) }} pending' : '{{ $num($pendDays) }} menunggu'">{{ $num($pendDays) }} pending</span></span>

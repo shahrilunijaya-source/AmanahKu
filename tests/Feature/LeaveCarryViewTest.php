@@ -119,8 +119,27 @@ class LeaveCarryViewTest extends TestCase
             ->assertSee('<b>19</b>', false)
             ->assertSee('15 days for 2027', false)
             ->assertSee('+ 7 days carried from 2026', false)
-            ->assertSee('3 taken', false)
-            ->assertSee('3 diambil', false);
+            ->assertSee('3 days taken', false)
+            ->assertSee('3 hari dah diambil', false)
+            // One bar: taken, then the year's days, then the carried 7 still whole at the right end.
+            ->assertSeeInOrder(['data-k="used" style="width:13.636', 'data-k="own" style="width:54.545', 'data-k="carry" style="width:31.818'], false);
+    }
+
+    public function test_a_full_balance_fills_the_bar_and_the_carried_part_shrinks_last(): void
+    {
+        $staff = $this->rolledOver(10);
+
+        // Untouched: 15 own + 7 carried fill the whole bar.
+        $this->as($staff)->get('/app/leave?tab=mine')->assertOk()
+            ->assertSeeInOrder(['data-k="own" style="width:68.181', 'data-k="carry" style="width:31.818'], false)
+            ->assertDontSee('data-k="used" style', false);
+
+        // 5 left of 22 with 7 carried: the hatched part shows only the 5, no own days.
+        $this->row($staff, 2027)->update(['balance' => 5]);
+        $this->as($staff)->get('/app/leave?tab=mine')->assertOk()
+            ->assertSee('data-k="carry" style="width:22.727', false)
+            ->assertDontSee('data-k="own" style', false)
+            ->assertSee('+ 7 days carried from 2026', false);
     }
 
     public function test_in_december_nothing_is_carried_or_promised(): void
@@ -130,7 +149,7 @@ class LeaveCarryViewTest extends TestCase
 
         $this->as($staff)->get('/app/leave?tab=mine')->assertOk()
             ->assertSee('15 days for 2026', false)
-            ->assertSee('3 taken', false)
+            ->assertSee('3 days taken', false)
             // Next year shows only its own entitlement, with no carry in it yet.
             ->assertSee('2027: 15 of 15', false)
             ->assertSee('15 of 15 · 2027', false)
@@ -170,7 +189,7 @@ class LeaveCarryViewTest extends TestCase
             ->assertSee('<b>-1.5</b>', false)
             ->assertSee('1.5 over the balance', false)
             ->assertSee('Terlebih 1.5 hari', false)
-            ->assertSee('23.5 taken', false);
+            ->assertSee('23.5 days taken', false);
     }
 
     public function test_an_opted_out_type_is_not_shown(): void
@@ -207,8 +226,10 @@ class LeaveCarryViewTest extends TestCase
             ->assertSee(' carried from 2026', false)
             ->getContent();
 
-        // The cell's total is 15 + 7, not the 15 it used to show against a 22-day balance.
-        $this->assertStringContainsString("fmt(tot('{$staff->id}_{$this->annual->id}'))\">22</span>", $html);
+        // "19 / 15 +7": the year's own total with the carry beside it, matching the heading;
+        // the bar and "Used so far" count 15 + 7 (tot), which the cell used to leave out.
+        $this->assertStringContainsString("fmt(own('{$staff->id}_{$this->annual->id}'))\">15</span>", $html);
+        $this->assertStringContainsString('tot(k) { return this.own(k) + (this.cells[k].cf || 0); }', $html);
         // @js() hex-encodes the quotes of the cells the panel reads.
         $this->assertStringContainsString('\\u0022cf\\u0022:7', $html);
     }
