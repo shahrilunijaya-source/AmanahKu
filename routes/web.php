@@ -769,6 +769,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/wellness/resources', [WellnessController::class, 'storeResource'])->name('wellness.resources');
         Route::get('/app/payroll/absent-days', [PayrollAbsentController::class, 'candidates'])->name('payroll.absent-days');
         Route::get('/app/payroll/absent-days/{employee}/leave', [PayrollAbsentController::class, 'leave'])->name('payroll.absent-days.leave');
+        Route::post('/app/payroll/absent-days/decide', [PayrollAbsentController::class, 'decide'])->middleware('throttle:60,1')->name('payroll.absent-days.decide');
         Route::middleware('throttle:30,1,payroll')->group(function () {
             Route::post('/app/payroll/salary', [PayrollController::class, 'storeSalary'])->name('payroll.salary');
             Route::post('/app/payroll/opening', [PayrollController::class, 'storeOpening'])->name('payroll.opening');

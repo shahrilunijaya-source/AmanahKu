@@ -22,7 +22,7 @@
                 <div class="pw-summary"><div style="font-size:15px;font-weight:600;color:var(--red);font-family:var(--font-mono);" x-text="additional.length"></div><div style="font-size:12px;color:var(--muted);" x-text="t('Additional Selection', 'Pilihan Tambahan')">Additional Selection</div></div>
             </div>
         </div>
-        <button type="submit" class="uj-btn-primary" style="height:34px;padding:0 22px;font-size:13px;border-radius:9999px;" :disabled="! canProcess()" :style="canProcess() ? {} : { opacity: .5, cursor: 'not-allowed' }"
+        <button type="submit" class="uj-btn-primary" style="height:34px;padding:0 22px;font-size:13px;border-radius:9999px;" :disabled="! canProcess() || $store.absentGate?.left > 0" :style="canProcess() && ! ($store.absentGate?.left > 0) ? {} : { opacity: .5, cursor: 'not-allowed' }"
                 :title="canProcess() ? '' : t('Switch someone on, and fix or switch off everyone with a red gap below.', 'Hidupkan sekurang-kurangnya seorang, dan betulkan atau matikan setiap orang yang ada jurang merah di bawah.')"
                 x-text="t('Process Payroll', 'Proses Gaji')">Process Payroll</button>
     </div>
@@ -85,10 +85,10 @@
          x-text="blockers().length + ' ' + t('switched-on employees have a red gap. Fix their profile, or switch them off to leave them out of this run.', 'pekerja yang dihidupkan ada jurang merah. Betulkan profil mereka, atau matikan untuk mengecualikan daripada run ini.')"></div>
 
     {{-- Pull Absent As Unpaid: days with no clock in, minus leave and holidays. Only ticked days are cut; the server checks each again on submit. --}}
-    <section x-show="absentWanted()" x-data="absentLeave(@js(route('payroll.absent-days.leave', ['employee' => '__ID__'])))" style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;" aria-labelledby="pw-absent-title">
+    <section x-show="absentWanted()" x-data="absentLeave(@js(route('payroll.absent-days.leave', ['employee' => '__ID__'])), @js(route('payroll.absent-days.decide')))" style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;" aria-labelledby="pw-absent-title">
         @include('partials.payroll.process.absent-leave-popup')
         <template x-for="p in absent.people" :key="'a' + p.id">
-            <div><template x-for="d in p.days" :key="d.date"><template x-if="absentOn[absentKey(p, d)] && ! d.pending && includedIds().includes(p.id)"><input type="hidden" :name="'absent_days[' + p.id + '][]'" :value="d.date"></template></template></div>
+            <div><template x-for="d in p.days" :key="d.date"><template x-if="absentDecision(p, d)?.decision === 'unpaid' && ! d.pending && includedIds().includes(p.id)"><input type="hidden" :name="'absent_days[' + p.id + '][]'" :value="d.date"></template></template></div>
         </template>
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
             <div>
@@ -97,7 +97,14 @@
             </div>
             <div class="pw-summary" style="padding:8px 14px;"><div style="font-size:15px;font-weight:600;color:var(--red);font-family:var(--font-mono);" x-text="absentTotal()"></div><div style="font-size:12px;color:var(--muted);" x-text="t('days to cut', 'hari dipotong')">days to cut</div></div>
         </div>
-        <div class="pw-out" style="font-size:13px;font-weight:600;padding:10px 14px;" x-text="t('Only the days you tick are cut from pay.', 'Hanya hari yang ditanda akan dipotong daripada gaji.')"></div>
+        <div class="pw-out" style="font-size:13px;font-weight:600;padding:10px 14px;" x-text="t('Tick days, then choose Unpaid or Paid. Only Unpaid days are cut from pay. Every day needs a decision before Process Payroll.', 'Tanda hari, kemudian pilih Tanpa gaji atau Bergaji. Hanya hari Tanpa gaji dipotong daripada gaji. Setiap hari perlu keputusan sebelum Proses Gaji.')"></div>
+        <div x-show="! absent.loading && absent.people.length" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:12.5px;">
+            <span class="uj-stamp" x-text="'○ ' + absentByDecision(absentPeople(), 'none') + ' ' + t('not decided', 'belum diputuskan')"></span>
+            <span class="uj-stamp" data-tone="red" x-text="'✕ ' + absentByDecision(absentPeople(), 'unpaid') + ' ' + t('unpaid', 'tanpa gaji')"></span>
+            <span class="uj-stamp" data-tone="success" x-text="'✓ ' + absentByDecision(absentPeople(), 'paid') + ' ' + t('paid', 'bergaji')"></span>
+            <button type="button" x-show="absentLeft() > 0" @click="absentJumpFirst()" style="background:none;padding:0;font-weight:600;color:var(--red);text-decoration:underline;font-size:12.5px;"
+                    x-text="t(absentLeft() + ' days still to decide', 'Tinggal ' + absentLeft() + ' hari belum diputuskan')"></button>
+        </div>
         <div x-show="absent.until" style="font-size:12.5px;color:var(--muted);margin-bottom:10px;" x-text="t('Days after ' + absentUntil() + ' are not included yet.', 'Hari selepas ' + absentUntil() + ' belum termasuk.')"></div>
         <div x-show="absent.loading" style="font-size:12.5px;color:var(--muted);" x-text="t('Checking attendance...', 'Menyemak kehadiran...')"></div>
         <div x-show="absent.error" style="font-size:12.5px;color:var(--error);" x-text="t('Could not check attendance. Nothing will be cut; go back and try again.', 'Kehadiran tidak dapat disemak. Tiada apa akan dipotong; kembali dan cuba lagi.')"></div>
@@ -110,7 +117,7 @@
                 </label>
             </div>
             <div role="group" :aria-label="t('Filter by leave request', 'Tapis ikut permohonan cuti')" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
-                <template x-for="f in [['all', 'All', 'Semua'], ['none', 'No request', 'Tiada permohonan'], ['decided', 'Rejected or cancelled', 'Ditolak atau dibatalkan'], ['waiting', 'Waiting', 'Menunggu']]" :key="f[0]">
+                <template x-for="f in [['all', 'All', 'Semua'], ['undecided', 'Not decided', 'Belum diputuskan'], ['none', 'No request', 'Tiada permohonan'], ['decided', 'Rejected or cancelled', 'Ditolak atau dibatalkan'], ['waiting', 'Waiting', 'Menunggu']]" :key="f[0]">
                     <button type="button" class="pw-fbtn" style="width:auto;height:32px;margin:0;padding:0 12px;font-size:12.5px;" :aria-pressed="absentFilter === f[0]" @click="absentFilter = f[0]"
                             x-text="t(f[1], f[2]) + ' (' + absentFilterCount(f[0]) + ')'"></button>
                 </template>
@@ -127,6 +134,7 @@
                             <div style="font-size:11.5px;color:var(--muted);" x-text="[p.staff_id, p.department].filter(Boolean).join(' · ')"></div>
                             <span x-show="p.no_clock" class="uj-stamp" data-tone="amber" style="margin-top:4px;" x-text="t('No clock in at all this month', 'Tiada clock in langsung bulan ini')"></span>
                             <span x-show="p.has_roster" class="uj-stamp" data-tone="amber" style="margin-top:4px;" :title="t('Days are listed by the company work week, not the roster: check the roster before ticking.', 'Hari disenaraikan mengikut minggu kerja syarikat, bukan jadual syif: semak jadual sebelum menanda.')" x-text="t('Has a shift roster', 'Ada jadual syif')"></span>
+                            <div style="font-size:11.5px;color:var(--muted);margin-top:4px;" x-text="absentByDecision([p], 'none') + ' ' + t('not decided', 'belum') + ' · ' + absentByDecision([p], 'unpaid') + ' ' + t('unpaid', 'tanpa gaji') + ' · ' + absentByDecision([p], 'paid') + ' ' + t('paid', 'bergaji')"></div>
                             <div style="display:flex;align-items:center;gap:10px;margin-top:6px;font-size:12px;color:var(--muted);">
                                 <span style="font-family:var(--font-mono);font-weight:600;color:var(--ink);" x-text="absentCount(p) + ' / ' + absentTickable(p).length + ' ' + t('days', 'hari')"></span>
                                 <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
@@ -137,10 +145,11 @@
                         </div>
                         <div style="flex:1 1 280px;display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start;">
                             <template x-for="d in absentShownDays(p)" :key="d.date">
-                                <label class="pw-fbtn" style="width:auto;height:auto;min-height:32px;margin:0;padding:4px 10px;display:inline-flex;align-items:center;gap:6px;"
-                                       :aria-pressed="!! absentOn[absentKey(p, d)]" :style="d.pending ? { cursor: 'not-allowed', background: 'var(--canvas)', color: 'var(--muted)' } : { cursor: 'pointer' }">
-                                    <input type="checkbox" x-model="absentOn[absentKey(p, d)]" :disabled="d.pending" style="accent-color:var(--red);">
+                                <label class="pw-fbtn" style="width:auto;height:auto;min-height:32px;margin:0;padding:4px 10px;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;cursor:pointer;"
+                                       :aria-pressed="!! absentOn[absentKey(p, d)]" :data-undecided="absentDecision(p, d) ? null : ''">
+                                    <input type="checkbox" x-model="absentOn[absentKey(p, d)]" style="accent-color:var(--red);">
                                     <span x-text="absentDay(d.date)"></span>
+                                    <span class="uj-stamp" :data-tone="absentDecisionTone(p, d)" style="font-size:10.5px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" :title="absentDecisionLabel(p, d)" x-text="absentDecisionIcon(p, d) + ' ' + absentDecisionLabel(p, d)"></span>
                                     <span class="uj-stamp" :data-tone="absentLeaveTone(p, d)" style="font-size:10.5px;" x-text="absentLeaveLabel(p, d)"></span>
                                 </label>
                             </template>
@@ -151,6 +160,7 @@
             </div>
         </div>
         <div x-show="! absent.loading && ! absent.error && ! absent.people.length" style="font-size:12.5px;color:var(--muted);" x-text="t('No days without clock in for the people in this run.', 'Tiada hari tanpa clock in bagi orang dalam run ini.')"></div>
+        @include('partials.payroll.process.absent-decision-bar')
     </section>
 
     {{-- Your Selections --}}
