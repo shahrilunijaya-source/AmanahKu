@@ -109,6 +109,7 @@
             <button type="button" x-show="absentLeft() > 0" @click="absentJumpFirst()" style="background:none;padding:0;font-weight:600;color:var(--red);text-decoration:underline;font-size:12.5px;"
                     x-text="t(absentLeft() + ' days still to decide', 'Tinggal ' + absentLeft() + ' hari belum diputuskan')"></button>
         </div>
+        @include('partials.payroll.process.absent-skipped')
         <div x-show="absent.until" style="font-size:12.5px;color:var(--muted);margin-bottom:10px;" x-text="t('Days after ' + absentUntil() + ' are not included yet.', 'Hari selepas ' + absentUntil() + ' belum termasuk.')"></div>
         <div x-show="absent.loading" style="font-size:12.5px;color:var(--muted);" x-text="t('Checking attendance...', 'Menyemak kehadiran...')"></div>
         <div x-show="absent.error" style="font-size:12.5px;color:var(--error);" x-text="t('Could not check attendance. Nothing will be cut; go back and try again.', 'Kehadiran tidak dapat disemak. Tiada apa akan dipotong; kembali dan cuba lagi.')"></div>
@@ -117,7 +118,7 @@
                 <input type="search" x-model="absentQ" :placeholder="t('Search...', 'Cari...')" class="pw-input uj-field" style="height:36px;font-size:13px;flex:1;min-width:180px;" />
                 <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;cursor:pointer;">
                     <input type="checkbox" :checked="absentAllOn(absentEveryone())" @change="absentTickAll(absentEveryone(), $event.target.checked)" :disabled="! absentEveryone().length" style="accent-color:var(--red);width:16px;height:16px;">
-                    <span x-text="t('Select all for everyone', 'Pilih semua untuk semua orang')"></span>
+                    <span x-text="t('Select all for everyone', 'Pilih semua untuk semua orang') + ' (' + absentTickCount(absentEveryone()) + ')'"></span>
                 </label>
             </div>
             <div role="group" :aria-label="t('Filter by leave request', 'Tapis ikut permohonan cuti')" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
@@ -140,22 +141,17 @@
                             <span x-show="p.has_roster" class="uj-stamp" data-tone="amber" style="margin-top:4px;" :title="t('Days are listed by the company work week, not the roster: check the roster before ticking.', 'Hari disenaraikan mengikut minggu kerja syarikat, bukan jadual syif: semak jadual sebelum menanda.')" x-text="t('Has a shift roster', 'Ada jadual syif')"></span>
                             <div style="font-size:11.5px;color:var(--muted);margin-top:4px;" x-text="absentByDecision([p], 'none') + ' ' + t('not decided', 'belum') + ' · ' + absentByDecision([p], 'unpaid') + ' ' + t('unpaid', 'tanpa gaji') + ' · ' + absentByDecision([p], 'paid') + ' ' + t('paid', 'bergaji')"></div>
                             <div style="display:flex;align-items:center;gap:10px;margin-top:6px;font-size:12px;color:var(--muted);">
-                                <span style="font-family:var(--font-mono);font-weight:600;color:var(--ink);" x-text="absentCount(p) + ' / ' + absentTickable(p).length + ' ' + t('days', 'hari')"></span>
-                                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                <span x-show="! absentDone(p)" style="font-weight:600;color:var(--ink);" x-text="t(absentDecidedCount(p) + ' of ' + p.days.length + ' decided', absentDecidedCount(p) + ' daripada ' + p.days.length + ' diputuskan')"></span>
+                                <span x-show="absentDone(p)" class="uj-stamp" data-tone="success" x-text="'✓ ' + t('Done', 'Selesai')"></span>
+                                <label x-show="! absentDone(p)" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
                                     <input type="checkbox" :checked="absentAllOn([p])" @change="absentTickAll([p], $event.target.checked)" :disabled="! absentShownTickable(p).length" style="accent-color:var(--red);">
-                                    <span x-text="t('Select all', 'Pilih semua')"></span>
+                                    <span x-text="t('Select all', 'Pilih semua') + ' (' + absentShownTickable(p).length + ')'"></span>
                                 </label>
                             </div>
                         </div>
                         <div style="flex:1 1 280px;display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start;">
                             <template x-for="d in absentShownDays(p)" :key="d.date">
-                                <label class="pw-fbtn" style="width:auto;height:auto;min-height:32px;margin:0;padding:4px 10px;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;cursor:pointer;"
-                                       :aria-pressed="!! absentOn[absentKey(p, d)]" :data-undecided="absentDecision(p, d) ? null : ''">
-                                    <input type="checkbox" x-model="absentOn[absentKey(p, d)]" style="accent-color:var(--red);">
-                                    <span x-text="absentDay(d.date)"></span>
-                                    <span class="uj-stamp" :data-tone="absentDecisionTone(p, d)" style="font-size:10.5px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" :title="absentDecisionLabel(p, d)" x-text="absentDecisionIcon(p, d) + ' ' + absentDecisionLabel(p, d)"></span>
-                                    <span class="uj-stamp" :data-tone="absentLeaveTone(p, d)" style="font-size:10.5px;" x-text="absentLeaveLabel(p, d)"></span>
-                                </label>
+                                @include('partials.payroll.process.absent-day', ['person' => 'p'])
                             </template>
                         </div>
                     </div>

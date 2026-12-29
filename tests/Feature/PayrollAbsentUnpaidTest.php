@@ -948,9 +948,8 @@ class PayrollAbsentUnpaidTest extends TestCase
         $this->assertStringContainsString('absentEveryone() { return this.absentPeople().filter(p => ! p.no_clock); }', $html);
         $this->assertStringContainsString('absentTickAll(absentEveryone(), $event.target.checked)', $html);
         $this->assertStringContainsString('tanda mereka seorang demi seorang.', $html);
-        // "x / y hari" counts only the days that can be ticked (not those waiting for a leave decision).
-        $this->assertStringContainsString('absentTickable(p) { return p.days.filter(d => ! d.pending); }', $html);
-        $this->assertStringContainsString("absentCount(p) + ' / ' + absentTickable(p).length", $html);
+        // The per-person count is now a plain state, "4 daripada 6 diputuskan" (SPEC-20261229-decided-days).
+        $this->assertStringContainsString("absentDecidedCount(p) + ' daripada ' + p.days.length + ' diputuskan'", $html);
         // Pull Attendance Data now works (a master over overtime, unpaid and absent); the dead options are gone.
         $this->assertStringContainsString('setAttendance($event.target.checked)', $html);
         $this->assertStringNotContainsString('Pull None-Shift As Unpaid', $html);
