@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Models\Employee;
+use App\Models\EmployeeDocument;
 use App\Models\ProfileTestQuestion;
 use App\Services\FeatureManager;
 use App\Tenancy\CurrentTenant;
@@ -229,7 +230,8 @@ class ProfileCompletion
         }
 
         $employee->loadExists([
-            'documents as has_certificate' => fn ($q) => $q->where('category', 'Certificate'),
+            // An HR-only file is not the staff member's to count (staff folder rules).
+            'documents as has_certificate' => fn ($q) => $q->where('category', 'Certificate')->where('visibility', EmployeeDocument::STAFF_CAN_SEE),
         ]);
     }
 

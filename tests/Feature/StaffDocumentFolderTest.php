@@ -10,6 +10,7 @@ use App\Models\EmployeeCertificate;
 use App\Models\EmployeeDocument;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Support\ProfileCompletion;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -194,6 +195,12 @@ class StaffDocumentFolderTest extends TestCase
         $this->as($this->staff)->get('/app/welcome')->assertOk()->assertDontSee('Sijil rahsia');
     }
 
+    public function test_profile_completion_does_not_count_an_hr_only_certificate(): void
+    {
+        $this->doc($this->staff, 'Sijil rahsia', $this->emp('HR Three', 'hr'), ['category' => 'Certificate', 'doc_type' => 'certificate', 'visibility' => 'hr']);
+        $this->assertContains('certs', app(ProfileCompletion::class)->missing($this->staff->fresh()));
+    }
+
     public function test_staff_never_deletes_a_file_hr_uploaded(): void
     {
         $hr = $this->emp('Aisyah HR', 'hr');
@@ -252,6 +259,26 @@ class StaffDocumentFolderTest extends TestCase
         $doc = $this->hrOnlyDoc();
         $this->as($hr)->get("/app/documents/{$doc->id}/download")->assertOk();
         $this->assertSame(1, AuditLog::where('action', 'Downloaded HR-only document')->count());
+    }
+
+    public function test_audit_log_never_names_an_hr_only_file(): void
+    {
+        $hr = $this->emp('Aisyah HR', 'hr');
+        $this->as($hr)->post('/app/documents', ['employee_id' => $this->staff->id, 'files' => [UploadedFile::fake()->create('Laporan disiplin.pdf', 16, 'application/pdf')]]);
+        $doc = EmployeeDocument::firstOrFail();
+        $this->as($hr)->get("/app/documents/{$doc->id}/download")->assertOk();
+        $shared = $this->doc($this->staff, 'Kontrak kongsi', $hr);
+        $this->as($hr)->post("/app/documents/{$shared->id}/update", ['visibility' => 'hr']);
+        $this->as($hr)->post("/app/documents/{$doc->id}/delete");
+
+        $targets = AuditLog::pluck('target')->implode("\n");
+        $this->assertStringNotContainsString('Laporan disiplin', $targets);
+        $this->assertStringNotContainsString('Kontrak kongsi', $targets);
+        $this->assertStringContainsString('HR-only file #'.$doc->id, $targets);
+
+        $manager = $this->emp('Faizal Manager', 'manager');
+        $this->staff->update(['reports_to_id' => $manager->id]);
+        $this->as($manager)->get('/app/audit')->assertOk()->assertDontSee('Laporan disiplin')->assertDontSee('Kontrak kongsi');
     }
 
     /** @return array<string, array{string}> */

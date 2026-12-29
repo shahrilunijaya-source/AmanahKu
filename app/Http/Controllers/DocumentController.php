@@ -87,7 +87,8 @@ class DocumentController extends Controller
      */
     public function folderDocuments(Employee $owner, bool $privileged): Collection
     {
-        return $owner->documents()
+        return EmployeeDocument::query()
+            ->where('employee_id', $owner->id)
             ->with('uploader')
             ->when(! $privileged, fn ($q) => $q->where('visibility', EmployeeDocument::STAFF_CAN_SEE))
             ->latest()
@@ -143,7 +144,7 @@ class DocumentController extends Controller
             $path = $file->store('employee-documents', self::DISK);
             abort_unless($path !== false, 500, 'File could not be stored.');
 
-            EmployeeDocument::create([
+            $document = EmployeeDocument::create([
                 'employee_id' => $owner->id,
                 'title' => $title,
                 'category' => EmployeeDocument::TYPES[$type][2],
@@ -156,7 +157,7 @@ class DocumentController extends Controller
                 'uploaded_by_employee_id' => $employee->id,
             ]);
 
-            AuditLog::record('Uploaded document', $owner->name.' · '.$title.' · '.$visibility);
+            AuditLog::record('Uploaded document', $this->auditLabel($document).' · '.$visibility);
         }
 
         if ($request->expectsJson()) {
@@ -182,7 +183,8 @@ class DocumentController extends Controller
             throw ValidationException::withMessages(['visibility' => 'A file the staff member uploaded stays visible to them.']);
         }
 
-        $label = $document->employee->name.' · '.$document->title;
+        // Name the file by its title only if it is visible to staff both before and after.
+        $label = $this->auditLabel($document, ($data['visibility'] ?? null) === EmployeeDocument::HR_ONLY);
         if (isset($data['visibility']) && $data['visibility'] !== $document->visibility) {
             AuditLog::record('Changed document visibility', $label.' · '.$document->visibility.' → '.$data['visibility']);
             $document->visibility = $data['visibility'];
@@ -204,7 +206,7 @@ class DocumentController extends Controller
         abort_unless(Storage::disk(self::DISK)->exists($document->file_path), 404);
 
         if ($privileged && $document->isHrOnly()) {
-            AuditLog::record('Downloaded HR-only document', $document->employee->name.' · '.$document->title);
+            AuditLog::record('Downloaded HR-only document', $this->auditLabel($document));
         }
 
         return Storage::disk(self::DISK)->download($document->file_path, $document->original_name);
@@ -218,11 +220,10 @@ class DocumentController extends Controller
         }
 
         Storage::disk(self::DISK)->delete($document->file_path);
-        $title = $document->title;
-        $ownerName = $document->employee->name;
+        $label = $this->auditLabel($document);
         $document->delete();
 
-        AuditLog::record('Deleted document', $ownerName.' · '.$title);
+        AuditLog::record('Deleted document', $label);
 
         return back()->with('ok', 'Document deleted.');
     }
@@ -244,6 +245,15 @@ class DocumentController extends Controller
         abort_if($document->isHrOnly(), 404);
 
         return false;
+    }
+
+    /**
+     * Audit target for a file. Managers can read the audit log, so an HR-only file is
+     * named by its id, never its title.
+     */
+    private function auditLabel(EmployeeDocument $document, bool $hrOnly = false): string
+    {
+        return $document->employee->name.' · '.($hrOnly || $document->isHrOnly() ? 'HR-only file #'.$document->id : $document->title);
     }
 
     private function assertTenant(EmployeeDocument $document): void
