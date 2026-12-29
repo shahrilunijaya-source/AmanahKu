@@ -7,6 +7,7 @@ use App\Http\Middleware\EnforceTwoFactor;
 use App\Http\Middleware\EnsureCompanyIsActive;
 use App\Http\Middleware\EnsureModuleEnabled;
 use App\Http\Middleware\EnsureNotArchived;
+use App\Http\Middleware\EnsurePayrollFullScope;
 use App\Http\Middleware\EnsureProfileComplete;
 use App\Http\Middleware\EnsureSuperAdmin;
 use App\Http\Middleware\EnsureSystemLaunched;
@@ -176,6 +177,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'module.enabled' => EnsureModuleEnabled::class,
             'system.launched' => EnsureSystemLaunched::class,
             'profile.complete' => EnsureProfileComplete::class,
+            'payroll.full-scope' => EnsurePayrollFullScope::class,
         ]);
         $middleware->web(append: [
             DevClock::class,

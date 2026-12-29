@@ -293,7 +293,8 @@ class LeaveSetupController extends Controller
             return;
         }
 
-        $changes = json_decode((string) $request->input('changes'), true);
+        // changes[]=… arrives as an array, not the JSON string the form sends: refuse it like unreadable JSON.
+        $changes = is_string($request->input('changes')) ? json_decode($request->input('changes'), true) : null;
         if (! is_array($changes) || array_is_list($changes) && $changes !== []) {
             throw ValidationException::withMessages(['changes' => app()->isLocale('ms')
                 ? 'Perubahan tidak dapat dibaca, jadi tiada apa disimpan. Muat semula halaman dan cuba lagi.'
