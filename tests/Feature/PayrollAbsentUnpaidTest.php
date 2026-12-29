@@ -616,7 +616,7 @@ class PayrollAbsentUnpaidTest extends TestCase
         $this->assertSame(['2026-12-03'], $slip->absent_dates);
         $this->assertEqualsWithDelta(100.00, (float) $slip->unpaid_deduction, 0.001);
         $this->assertNotNull($slip->locked_at);
-        $this->assertStringContainsString('net RM', AuditLog::where('action', 'Recalculated payslips for days no longer without clock in')->firstOrFail()->target);
+        $this->assertStringNotContainsString('RM', AuditLog::where('action', 'Recalculated payslips for days no longer without clock in')->firstOrFail()->target);
     }
 
     public function test_recalculate_does_not_pull_overtime_approved_since(): void

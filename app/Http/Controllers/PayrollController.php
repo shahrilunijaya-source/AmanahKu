@@ -1964,10 +1964,10 @@ class PayrollController extends Controller
         $this->assertTenant($run);
         abort_unless($run->isEditable(), 422, 'This payroll run is finalized and locked.');
 
-        $done = $audit = [];
+        // No pay figures in the audit line: line managers can read Audit Logs.
+        $done = [];
         foreach (app(AbsentDays::class)->staleForRun($run, $this->absentCapFor($run)) as $item) {
             $payslip = $run->payslips()->with(['payrollRun', 'employee'])->findOrFail($item['payslip_id']);
-            $netBefore = (float) $payslip->net_pay;
             // Only these four values reach updatePayslip: the query string is cleared too, so nothing else posted
             // (basic, tx_*, overrides) can change a locked or approved payslip. Absent keys keep their stored value.
             $request->query->replace([]);
@@ -1980,10 +1980,9 @@ class PayrollController extends Controller
             $request->attributes->set('absent_recheck', true);
             $this->updatePayslip($request, $payslip);
             $done[] = $item['name'].': '.implode(', ', array_keys($item['dates']));
-            $audit[] = end($done).' · net RM '.number_format($netBefore, 2).' → RM '.number_format((float) $payslip->fresh()->net_pay, 2);
         }
         if ($done !== []) {
-            AuditLog::record('Recalculated payslips for days no longer without clock in', $run->label.' · '.implode('; ', $audit));
+            AuditLog::record('Recalculated payslips for days no longer without clock in', $run->label.' · '.implode('; ', $done));
         }
 
         return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])
