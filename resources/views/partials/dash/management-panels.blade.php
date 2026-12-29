@@ -5,21 +5,22 @@
     same figures. Text only — nothing here needs a "Keep it plain" variant.
 
     $mgmt  DashboardBands::managementSlot() shape:
-           ['lateness' => list<{employee_id,name,status_en,status_ms}>,
-            'overdue' => list<{owner_id,owner_name,cards:list<{id,title,days_overdue}>}>]
+           ['lateness' => ManagementExceptions::lateness(),
+            'overdue' => list<{owner_id,owner_name,cards:list<{id,title,days_overdue}>}>|null (null on the band)]
 --}}
 @php
-    $lateness = $mgmt['lateness'] ?? [];
-    $overdue = $mgmt['overdue'] ?? [];
-    // On the dashboard only the first few rows show; every row is still in the markup
-    // (CR17Test reads them) and "Show all" or the exceptions page reveals the rest.
+    // The dashboard band passes no overdue list (lateness only); the exceptions page passes one.
+    $overdue = $mgmt['overdue'] ?? null;
+    // Long lists fold to a peek; every row is still in the markup (the tests read them).
     $compact = $compact ?? false;
     $peek = 5;
 @endphp
 <div class="uj-mgmt {{ $extraClass ?? '' }}" x-data="{
         lateOpen: true,
         overdueOpen: true,
+        // The page shows every row; the band folds long lists behind Show all N.
         lateAll: {{ $compact ? 'false' : 'true' }},
+        inAll: {{ $compact ? 'false' : 'true' }},
         overdueAll: {{ $compact ? 'false' : 'true' }},
         // Page mode: a search box over names and card titles, owners folded until
         // clicked (a search unfolds whoever matches). The dashboard band has neither.
@@ -64,29 +65,8 @@
             <input type="search" x-model="q" :placeholder="$store.ui.lang==='en' ? 'Filter by name or card' : 'Tapis ikut nama atau kad'" autocomplete="off">
         </label>
     @endif
-    <div class="uj-mgmt-panel" data-panel="lateness">
-        <button type="button" class="uj-mgmt-head" @click="lateOpen = ! lateOpen">
-            <span><span x-text="$store.ui.lang==='en' ? 'Lateness today' : 'Lewat hari ini'">Lateness today</span> <span class="uj-mgmt-n" :data-tip="$store.ui.lang==='en' ? 'People late today' : 'Orang lewat hari ini'">{{ count($lateness) }}</span></span>
-            <span aria-hidden="true" x-text="lateOpen ? '−' : '+'">&minus;</span>
-        </button>
-        <div class="uj-mgmt-body" x-show="lateOpen">
-            @forelse ($lateness as $i => $row)
-                <div class="uj-mgmt-row" data-late-row="{{ $row['employee_id'] }}" x-show="{{ $i >= $peek ? 'lateAll && ' : '' }}hit(@js($row['name']))">
-                    <span class="uj-mgmt-name">{{ $row['name'] }}</span>
-                    <span class="uj-mgmt-status" x-text="$store.ui.lang==='en' ? @js($row['status_en']) : @js($row['status_ms'])">{{ $row['status_en'] }}</span>
-                </div>
-            @empty
-                <div class="uj-mgmt-empty" x-text="$store.ui.lang==='en' ? 'Nobody late today.' : 'Tiada yang lewat hari ini.'">Nobody late today.</div>
-            @endforelse
-            @if ($compact && count($lateness) > $peek)
-                <div class="uj-mgmt-more">
-                    <button type="button" class="uj-mgmt-btn" @click="lateAll = ! lateAll"
-                            x-text="lateAll ? ($store.ui.lang==='en' ? 'Show fewer' : 'Tunjuk kurang') : ($store.ui.lang==='en' ? @js('Show all '.count($lateness)) : @js('Tunjuk semua '.count($lateness)))">Show all {{ count($lateness) }}</button>
-                    <a href="{{ route('management.exceptions') }}" x-text="$store.ui.lang==='en' ? 'Open exceptions page' : 'Buka halaman pengecualian'">Open exceptions page</a>
-                </div>
-            @endif
-        </div>
-    </div>
+    @include('partials.dash.lateness', ['mgmt' => $mgmt, 'compact' => $compact])
+    @if ($overdue !== null)
     <div class="uj-mgmt-panel" data-panel="overdue">
         <button type="button" class="uj-mgmt-head" @click="overdueOpen = ! overdueOpen">
             <span><span x-text="$store.ui.lang==='en' ? 'Overdue tasks' : 'Tugasan tertunggak'">Overdue tasks</span> <span class="uj-mgmt-n" :data-tip="$store.ui.lang==='en' ? 'Cards past their due date' : 'Kad lepas tarikh akhir'">{{ array_sum(array_map(fn ($g) => count($g['cards']), $overdue)) }}</span></span>
@@ -138,4 +118,5 @@
             @endif
         </div>
     </div>
+    @endif
 </div>

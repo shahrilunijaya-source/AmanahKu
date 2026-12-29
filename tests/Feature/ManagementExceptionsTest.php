@@ -116,9 +116,9 @@ class ManagementExceptionsTest extends TestCase
         $atEnd = $this->person($this->tenant, 'At End');
         $justAfter = $this->person($this->tenant, 'Just After');
 
-        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $atStart->id, 'date' => self::TODAY, 'clock_in' => '09:00:00', 'expected_start' => '09:00:00', 'type' => 'standard']);
-        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $atEnd->id, 'date' => self::TODAY, 'clock_in' => '10:00:00', 'expected_start' => '09:00:00', 'type' => 'standard']);
-        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $justAfter->id, 'date' => self::TODAY, 'clock_in' => '10:00:01', 'expected_start' => '09:00:00', 'type' => 'standard']);
+        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $atStart->id, 'date' => self::TODAY, 'clock_in' => '09:00:00', 'expected_start' => '09:00:00', 'type' => 'standard', 'status' => 'late']);
+        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $atEnd->id, 'date' => self::TODAY, 'clock_in' => '10:00:00', 'expected_start' => '09:00:00', 'type' => 'standard', 'status' => 'late']);
+        AttendanceRecord::create(['tenant_id' => $this->tenant->id, 'employee_id' => $justAfter->id, 'date' => self::TODAY, 'clock_in' => '10:00:01', 'expected_start' => '09:00:00', 'type' => 'standard', 'status' => 'late']);
 
         $this->actingIn($this->tenant, $hr)
             ->postJson('/app/attendance/incidents', ['starts_at' => self::TODAY.' 09:00:00', 'ends_at' => self::TODAY.' 10:00:00', 'note' => 'Outage'])
@@ -130,12 +130,14 @@ class ManagementExceptionsTest extends TestCase
             $start = strpos($html, 'data-late-row="'.$person->id.'"');
             $this->assertNotFalse($start);
             $end = strpos($html, 'data-late-row=', $start + 10);
-            $this->assertStringContainsString('Unverified', substr($html, $start, $end === false ? 600 : $end - $start));
+            $this->assertStringContainsString('Unverified', substr($html, $start, $end === false ? 1200 : $end - $start));
         }
 
         $start = strpos($html, 'data-late-row="'.$justAfter->id.'"');
         $end = strpos($html, 'data-late-row=', $start + 10);
-        $this->assertStringNotContainsString('Unverified', substr($html, $start, $end === false ? 600 : $end - $start));
+        $this->assertStringNotContainsString('Unverified', substr($html, $start, $end === false ? 1200 : $end - $start));
+        // Unverified rows are counted, as the attendance report counts them: all three are late.
+        $this->assertStringContainsString('data-count-late="3"', $html);
     }
 
     #[Test]
@@ -197,9 +199,10 @@ class ManagementExceptionsTest extends TestCase
 
         $reassign = fn (WorkItem $c) => 'data-reassign-url="'.url('/app/management/overdue/'.$c->id.'/reassign').'"';
 
-        $this->actingIn($this->tenant, $hr)->get('/app/dash')->assertOk()
+        // Overdue cards live on the exceptions page (not on the dashboard band since 2026-12-29).
+        $this->actingIn($this->tenant, $hr)->get('/app/management/exceptions')->assertOk()
             ->assertSee('data-nudge-url', false)->assertDontSee('data-reassign-url', false);
-        $this->actingIn($this->tenant, $director)->get('/app/dash')->assertOk()
+        $this->actingIn($this->tenant, $director)->get('/app/management/exceptions')->assertOk()
             ->assertSee($reassign($direct), false)->assertSee($reassign($indirect), false);
         $this->actingIn($this->tenant, $senior)->get('/app/management/exceptions')->assertOk()
             ->assertSee($reassign($direct), false)->assertDontSee($reassign($indirect), false);

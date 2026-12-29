@@ -114,7 +114,7 @@ trait BuildsDashboardWidgets
         return [
             'head' => $this->meHead($request, $employee),
             'egg' => $this->dashboardEgg($employee, $now, (bool) ($prefs['plain'] ?? false)),
-            'bands' => $this->dashboardBands($employee, $role),
+            'bands' => $this->dashboardBands($employee, $role, $request->attributes->get('tenantScope', 'company')),
             'widgetCatalog' => DashboardWidgets::catalog($available),
             'widgetLayout' => $layout,
             'widgetPrefs' => $prefs,
@@ -130,7 +130,7 @@ trait BuildsDashboardWidgets
      *
      * @return array{moments: list<array<string, mixed>>, moments_start: int, management: array<string, mixed>|null, awards: array<string, mixed>|null, upcoming: list<array{name: string, date: string}>}
      */
-    private function dashboardBands(?Employee $employee, string $role): array
+    private function dashboardBands(?Employee $employee, string $role, string $tenantScope = 'company'): array
     {
         $today = CarbonImmutable::now();
         $moments = [];
@@ -221,10 +221,10 @@ trait BuildsDashboardWidgets
             // CR-32 slots: management for the final-approval roles every day (CR-17
             // fills it), awards from the first working day to the 7th (CR-14 fills it).
             if (in_array($role, Permissions::FINAL_APPROVAL_ROLES, true)) {
-                $exceptions = app(ManagementExceptions::class);
+                // Same people the attendance report shows this viewer, so the band tallies with it.
+                // Overdue tasks are not on the band; the exceptions page keeps them.
                 $management = DashboardBands::managementSlot(
-                    $exceptions->lateness(null),
-                    $exceptions->withReassignFlags($exceptions->overdue(null), $employee, $role),
+                    app(ManagementExceptions::class)->lateness(app(DataScope::class)->visibleEmployeeIds($tenantScope, $employee)),
                 );
             }
             if (DashboardBands::awardsWindowOpen($today, $isWorkingDay)) {
