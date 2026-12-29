@@ -145,4 +145,39 @@ class PayrollFullScopeTest extends TestCase
             ->assertDontSee(route('payroll.runs.create'));
         $this->member('hr')->get('/app/payroll-process')->assertOk()->assertDontSee('Payroll needs access to all staff')->assertSee(route('payroll.runs.create'));
     }
+
+    public function test_review_and_payment_hide_the_refused_actions_from_a_limited_member_and_keep_them_for_company_scope(): void
+    {
+        $run = $this->draftRun();
+        $slip = Payslip::query()->where('payroll_run_id', $run->id)->firstOrFail();
+        $review = '/app/payroll-review?run='.$run->id;
+        $payment = '/app/payroll-payment?year=2026';
+        $draftActions = [route('payroll.runs.approve', $run), route('payroll.runs.finalize', $run), route('payroll.runs.delete', $run)];
+        $slipActions = [route('payroll.payslips.lock', $slip), route('payroll.payslips.unlock', $slip), route('payroll.payslips.reset', $slip), route('payroll.payslips.remark', $slip)];
+
+        $this->member('hr')->get($payment)->assertOk()->assertSee($draftActions);
+        $this->member('hr')->get($review)->assertOk()->assertSee($slipActions)->assertSee('Save & recalculate', false);
+
+        foreach (['own', 'team', 'department', 'branch'] as $scope) {
+            $page = $this->member('management', $scope)->get($payment)->assertOk()->assertSee('Payroll needs access to all staff')->assertSee($run->label);
+            foreach ($draftActions as $url) {
+                $page->assertDontSee($url);
+            }
+            $page = $this->member('hr', $scope)->get($review)->assertOk()->assertSee('Payroll needs access to all staff')->assertSee($slip->employee->name);
+            foreach ($slipActions as $url) {
+                $page->assertDontSee($url);
+            }
+            $page->assertDontSee('Save & recalculate', false)->assertDontSee('Reset to Default')->assertDontSee('More adjustments');
+        }
+
+        // Finalized: unlock and delete are offered to company scope only; publish and mark paid likewise.
+        $this->member('hr')->post(route('payroll.runs.finalize', $run), ['payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
+        $this->assertSame('finalized', $run->fresh()->status);
+        $finalActions = [route('payroll.runs.unlock', $run), route('payroll.runs.publish', $run), route('payroll.runs.mark-paid', $run), route('payroll.runs.delete', $run)];
+        $this->member('hr')->get($payment)->assertOk()->assertSee($finalActions);
+        $page = $this->member('director', 'branch')->get($payment)->assertOk();
+        foreach ($finalActions as $url) {
+            $page->assertDontSee($url);
+        }
+    }
 }
