@@ -446,6 +446,11 @@
                                     @endphp
                                     <b>{{ $fmtDays($bal->balance) }}</b>
                                     <span x-text="$store.ui.lang==='en' ? 'of {{ $fmtDays($bal->effectiveEntitlement()) }} left{{ $yearLabel }}' : 'dari {{ $fmtDays($bal->effectiveEntitlement()) }} baki{{ $yearLabel }}'"></span>
+                                    @if ($bal->carriedDays() > 0)
+                                        {{-- One pool: the split says where the total came from, not which days go first. --}}
+                                        <span class="uj-lv-type-next uj-lv-type-carry"
+                                              x-text="$store.ui.lang==='en' ? '{{ $fmtDays($bal->yearEntitlement()) }} for {{ $bal->year }} + {{ $fmtDays($bal->carriedDays()) }} carried from {{ $bal->year - 1 }}' : '{{ $fmtDays($bal->yearEntitlement()) }} untuk {{ $bal->year }} + {{ $fmtDays($bal->carriedDays()) }} dibawa dari {{ $bal->year - 1 }}'"></span>
+                                    @endif
                                     @if ($next)
                                         {{-- December: next year's balance sits beside this one, since a request can reach into it. --}}
                                         <span class="uj-lv-type-next" style="display:block;margin-top:2px;"

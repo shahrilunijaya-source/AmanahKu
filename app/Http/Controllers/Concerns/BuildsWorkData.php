@@ -592,6 +592,8 @@ trait BuildsWorkData
             // names the year it shows. Next year's figures ride along in December (myYears).
             'balances' => $employee?->leaveBalancesFor(now()->year) ?? collect(),
             'myYears' => $employee ? LeaveLedger::yearsFor($employee) : [],
+            // Approved Unpaid days this year: a bare count, shown under the balances.
+            'myUnpaidUsed' => $employee ? LeaveLedger::unpaidDaysUsed([$employee->id], now()->year)[$employee->id] : 0.0,
             // Both years matter in December, or once the person has leave booked in the next.
             'showNextYear' => now()->month === 12 || ($employee && $employee->leaveRequests()
                 ->whereIn('status', [...LeaveLedger::PENDING, 'approved'])->whereYear('date_to', now()->year + 1)->exists()),

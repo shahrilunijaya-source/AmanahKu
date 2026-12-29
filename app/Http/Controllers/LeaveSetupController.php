@@ -62,6 +62,8 @@ class LeaveSetupController extends Controller
             'setupStaff' => $staff,
             'balanceMatrix' => $matrix,
             'entitlementMatrix' => $entitlementMatrix,
+            // Read-only: approved Unpaid days this year per person, never part of the save.
+            'unpaidUsed' => LeaveLedger::unpaidDaysUsed($staff->pluck('id')->all(), now()->year),
             // Types with history cannot be deleted (deleteLeaveType); the card says so up front.
             'leaveTypesInUse' => LeaveBalance::distinct()->pluck('leave_type_id')
                 ->merge(LeaveRequest::distinct()->pluck('leave_type_id'))->map(fn ($id) => (int) $id)->unique()->values()->all(),
