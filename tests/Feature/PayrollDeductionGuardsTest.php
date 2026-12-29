@@ -104,4 +104,30 @@ class PayrollDeductionGuardsTest extends TestCase
 
         $this->assertSame([$typed->id], IndividualTransaction::where('period', '2026-07')->pluck('id')->all());
     }
+
+    public function test_deleting_a_draft_keeps_the_carry_forward_once_next_month_has_a_run(): void
+    {
+        $this->loan(2500);
+        $run = $this->makeRun();
+        $this->post(route('payroll.payslips.carry-forward', Payslip::firstOrFail()))->assertSessionHasNoErrors();
+        PayrollRun::forceCreate(['tenant_id' => $this->tenant->id, 'period' => '2026-07', 'kind' => 'monthly', 'label' => 'July 2026', 'status' => 'draft']);
+
+        $this->post(route('payroll.runs.delete', $run))->assertSessionHasNoErrors();
+
+        $this->assertSame(1, IndividualTransaction::where('period', '2026-07')->count());
+    }
+
+    public function test_recalculating_to_a_non_negative_net_removes_the_carry_forward(): void
+    {
+        $this->loan(2500);
+        $this->makeRun();
+        $p = Payslip::firstOrFail();
+        $this->post(route('payroll.payslips.carry-forward', $p))->assertSessionHasNoErrors();
+        $this->assertSame(1, IndividualTransaction::where('period', '2026-07')->count());
+
+        $this->post(route('payroll.payslips.update', $p), ['bonus' => 3000])->assertSessionHasNoErrors();
+
+        $this->assertSame(0.0, (float) $p->fresh()->carried_forward_amount);
+        $this->assertSame(0, IndividualTransaction::where('period', '2026-07')->count());
+    }
 }
