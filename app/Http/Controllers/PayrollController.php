@@ -1916,7 +1916,12 @@ class PayrollController extends Controller
         abort_unless($run->status === 'finalized', 422, 'Only a finalized run can be marked paid.');
         abort_if($run->paid_at !== null, 422, 'Already marked paid.');
 
-        $run->forceFill(['paid_at' => now()])->save();
+        DB::transaction(function () use ($run) {
+            // Checked again on the locked row: an unlock at the same moment must not end as a draft marked paid.
+            $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
+            abort_unless($locked->status === 'finalized' && $locked->paid_at === null, 422, 'This run changed in the meantime. Reload the page.');
+            $locked->forceFill(['paid_at' => now()])->save();
+        });
         AuditLog::record('Marked payroll paid', $run->label);
 
         return back()->with('ok', $run->label.' marked paid.');
@@ -2022,8 +2027,13 @@ class PayrollController extends Controller
         $this->assertTenant($run);
         abort_unless($run->status === 'draft', 422);
 
-        // status is excluded from $fillable (lifecycle column) — set it directly.
-        $run->forceFill(['status' => 'approved', 'approved_by_id' => Auth::id()])->save();
+        DB::transaction(function () use ($run) {
+            // Checked again on the locked row: a finalize at the same moment must not be turned back into approved.
+            $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
+            abort_unless($locked->status === 'draft', 422, 'This run changed in the meantime. Reload the page.');
+            // status is excluded from $fillable (lifecycle column) — set it directly.
+            $locked->forceFill(['status' => 'approved', 'approved_by_id' => Auth::id()])->save();
+        });
         AuditLog::record('Approved payroll run', $run->label);
 
         return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'run' => $run->id])->with('ok', $run->label.' payroll approved. Finalize to issue payslips.');
@@ -2037,9 +2047,11 @@ class PayrollController extends Controller
         // Four-eyes control: when enabled, a run must be approved before it can be
         // finalized. Off (default) keeps the single-operator draft→finalized shortcut.
         if (app(FeatureManager::class)->enabled(app(CurrentTenant::class)->get(), 'payroll.four_eyes')) {
+            $finalizable = ['approved'];
             abort_unless($run->status === 'approved', 422, 'This run must be approved before it can be finalized.');
         } else {
-            abort_unless(in_array($run->status, ['draft', 'approved'], true), 422);
+            $finalizable = ['draft', 'approved'];
+            abort_unless(in_array($run->status, $finalizable, true), 422);
         }
 
         // Spec F5: a pay date is required at finalize and must be within seven days of the
@@ -2064,12 +2076,15 @@ class PayrollController extends Controller
         $negative = $slips->filter(fn (Payslip $p) => $p->net_pay < 0);
         abort_if($negative->isNotEmpty(), 422, 'Net pay is negative for: '.$negative->map(fn (Payslip $p) => $p->employee->name)->implode(', ').'. Carry the shortfall to next month first.');
 
-        DB::transaction(function () use ($run, $payDate, $late, $overrideReason) {
+        DB::transaction(function () use ($run, $finalizable, $payDate, $late, $overrideReason) {
+            // Checked again on the locked row: a second finalize or a delete at the same moment sees the committed status.
+            $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
+            abort_unless(in_array($locked->status, $finalizable, true), 422, 'This run changed in the meantime. Reload the page.');
             // status + finalized_at are excluded from $fillable — set them directly.
-            $run->forceFill([
+            $locked->forceFill([
                 'status' => 'finalized',
                 'finalized_at' => now(),
-                'approved_by_id' => $run->approved_by_id ?? Auth::id(),
+                'approved_by_id' => $locked->approved_by_id ?? Auth::id(),
                 'payment_date' => $payDate->toDateString(),
                 'pay_date_override_reason' => $late ? $overrideReason : null,
             ])->save();
@@ -2260,6 +2275,9 @@ class PayrollController extends Controller
         $period = $run->period;
 
         DB::transaction(function () use ($run, $wasFinalized) {
+            // Checked again on the locked row: a draft finalized at the same moment would be deleted without releasing what it consumed.
+            $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
+            abort_unless(($locked->status === 'finalized') === $wasFinalized, 422, 'This run changed in the meantime. Reload the page.');
             $payslips = $run->payslips()->get();
 
             if ($wasFinalized) {
@@ -2313,6 +2331,10 @@ class PayrollController extends Controller
         abort_if($later !== null, 422, $later?->label.' is already finalized and its PCB used this month\'s figures. Unlock '.$later?->label.' first.');
 
         DB::transaction(function () use ($run) {
+            // Checked again and written on the locked row: a publish or mark-paid at the same moment
+            // is seen here, and published_at is cleared even though the bound model read it as null.
+            $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
+            abort_unless($locked->status === 'finalized' && $locked->paid_at === null, 422, 'This run changed in the meantime. Reload the page.');
             $payslips = $run->payslips()->get();
             $this->releaseConsumedRecords($payslips);
 
@@ -2323,7 +2345,7 @@ class PayrollController extends Controller
 
             // status/finalized_at are lifecycle columns outside $fillable. Unpublished so
             // staff don't see figures that are about to change; publish again after.
-            $run->forceFill(['status' => 'draft', 'finalized_at' => null, 'approved_by_id' => null, 'published_at' => null])->save();
+            $locked->forceFill(['status' => 'draft', 'finalized_at' => null, 'approved_by_id' => null, 'published_at' => null])->save();
         });
 
         AuditLog::record('UNLOCKED FINALIZED PAYROLL RUN', $run->label.' ('.$run->period.') · '.$data['reason']);
