@@ -177,6 +177,7 @@ final class LedgerBuilder
             'out' => $r->clock_out !== null ? $this->hhmm($r->clock_out) : null,
             'hours' => $r->clock_out !== null && $minutes > 0 ? round($minutes / 60, 2) : null,
             'status' => $status,
+            'lateMinutes' => $status === 'late' ? $this->lateMinutes($emp, $date, $r->clock_in) : null,
             'flags' => $this->flags($r),
             // The reason the employee typed when the punch needed one (late, off-site, no
             // location, site visit). Blank is stored as null so "has a remark" stays one check.
@@ -291,6 +292,25 @@ final class LedgerBuilder
         }
 
         return (int) round(Geo::distanceMeters($lat, $lng, (float) $spec->latitude, (float) $spec->longitude));
+    }
+
+    /**
+     * Minutes from the expected start to the clock in, the start ClockService judged late against
+     * (grace not taken off). Null when no start time is set, so a number is never made up.
+     */
+    private function lateMinutes(Employee $emp, string $date, string $clockIn): ?int
+    {
+        $site = $this->resolveSite($emp, $date);
+        if ($site->workStart === null) {
+            return null;
+        }
+        $toMinutes = fn (string $t): int => (int) substr($t, 0, 2) * 60 + (int) substr($t, 3, 2);
+        $late = $toMinutes($clockIn) - $toMinutes($site->workStart);
+        // An overnight shift: a clock in after midnight for a start the evening before.
+        $overnight = $site->workEnd !== null && $toMinutes($site->workEnd) < $toMinutes($site->workStart);
+
+        // Still before the start (the schedule changed since): unknown, not a made-up number.
+        return $late >= 0 ? $late : ($overnight ? $late + 1440 : null);
     }
 
     private function flagged(AttendanceRecord $r, string $flag): bool

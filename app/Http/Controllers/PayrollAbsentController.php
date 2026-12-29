@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Attendance\LedgerTotals;
 use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
@@ -31,11 +32,7 @@ class PayrollAbsentController extends Controller
             'employee_id' => ['nullable', 'integer'],
         ]);
 
-        // Tenant-scoped (BelongsToTenant), the same people createRun() can pay.
-        $employees = $data['kind'] === 'final'
-            // The wizard only offers leavers with a last working day recorded; without one, show nothing.
-            ? Employee::whereKey($data['employee_id'] ?? 0)->whereNotNull('last_working_day')->whereHas('salaryStructure')->get()
-            : Employee::active()->whereHas('salaryStructure')->whereIn('status', ['active', 'probation', 'on_leave'])->whereNull('final_pay_run_id')->get();
+        $employees = $this->runPeople($data);
 
         $candidates = $absentDays->candidates($employees, $data['period']);
         $byId = $employees->keyBy('id');
@@ -60,6 +57,67 @@ class PayrollAbsentController extends Controller
         $until = $monthOver ? null : ($last ?? CarbonImmutable::parse($data['period'].'-01')->subDay())->toDateString();
 
         return response()->json(['people' => $people, 'until' => $until]);
+    }
+
+    /**
+     * The Review step's reading tabs next to the absent list: late, short hours, no clock-out and with
+     * remark, straight from the attendance report's ledger and lenses (AbsentDays::ledgerRows,
+     * LedgerTotals::applyLens). Counts per person for every lens, rows only for the lens asked, so a tab
+     * loads its rows when opened. Nothing here cuts pay or blocks the run. No location data.
+     */
+    public function attendance(Request $request, AbsentDays $absentDays): JsonResponse
+    {
+        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $data = $request->validate([
+            'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'kind' => ['required', Rule::in(['monthly', 'final'])],
+            'employee_id' => ['nullable', 'integer'],
+            'lens' => ['nullable', Rule::in(self::READING_LENSES)],
+        ]);
+
+        $employees = $this->runPeople($data);
+        $rows = $absentDays->ledgerRows($employees, $data['period']);
+        $staffIds = $employees->pluck('staff_id', 'id');
+        $last = $absentDays->lastDayCounted($data['period']);
+
+        return response()->json([
+            // Per lens, per person, so the screen can leave out people switched off in the run.
+            'counts' => collect(self::READING_LENSES)->mapWithKeys(fn (string $lens) => [$lens => (object) LedgerTotals::applyLens($rows, $lens)->countBy('employeeId')->all()]),
+            'rows' => isset($data['lens']) ? LedgerTotals::applyLens($rows, $data['lens'])->sortBy([['name', 'asc'], ['date', 'asc']])->map(fn (array $r) => [
+                'id' => $r['employeeId'],
+                'name' => $r['name'],
+                'staff_id' => $staffIds[$r['employeeId']] ?? null,
+                'department' => $r['dept'],
+                'date' => $r['date'],
+                'in' => $r['in'],
+                'out' => $r['out'],
+                'hours' => $r['hours'],
+                'late_minutes' => $r['lateMinutes'] ?? null,
+                'flags' => array_values(array_intersect($r['flags'], ['short', 'early', 'amended', 'auto', 'visit'])),
+                'note_in' => $r['noteIn'],
+                'note_out' => $r['noteOut'],
+            ])->values() : [],
+            // The same window, for the "Open Attendance Report" link.
+            'from' => $data['period'].'-01',
+            'to' => $last?->toDateString(),
+        ]);
+    }
+
+    /** The attendance report lenses shown as reading tabs beside the absent list. */
+    private const READING_LENSES = ['late', 'short', 'miss', 'remark'];
+
+    /**
+     * Tenant-scoped (BelongsToTenant), the same people createRun() can pay.
+     *
+     * @param  array{kind: string, employee_id?: int|string|null}  $data
+     * @return Collection<int, Employee>
+     */
+    private function runPeople(array $data): Collection
+    {
+        return $data['kind'] === 'final'
+            // The wizard only offers leavers with a last working day recorded; without one, show nothing.
+            ? Employee::whereKey($data['employee_id'] ?? 0)->whereNotNull('last_working_day')->whereHas('salaryStructure')->get()
+            : Employee::active()->whereHas('salaryStructure')->whereIn('status', ['active', 'probation', 'on_leave'])->whereNull('final_pay_run_id')->get();
     }
 
     /**
