@@ -13,6 +13,12 @@ use Illuminate\Support\Facades\Schema;
  * names the type (EmployeeDocument::typeKey() maps it), and visibility defaults to 'staff',
  * so every existing file stays visible to its owner exactly as today. Code from before
  * this change ignores both columns and its inserts also get 'staff'.
+ *
+ * Do not undo this with migrate:rollback. down() drops `visibility`, so the HR-only files
+ * can no longer be told apart, and old code would then show them to staff. To undo on a
+ * live server: back up, count the rows with visibility 'hr', park them if there are any,
+ * roll the code back and leave both columns in place. The steps are in the MR.
+ * down() is there for dev databases only.
  */
 return new class extends Migration
 {

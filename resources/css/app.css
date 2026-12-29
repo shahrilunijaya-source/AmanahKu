@@ -5179,7 +5179,8 @@ textarea.uj-lv-in { height: auto; min-height: 66px; padding: 11px 13px; line-hei
     .uj-fold-row { grid-template-columns:minmax(0,1fr) 16px; }
     .uj-fold-row > .uj-fold-d, .uj-fold-head { display:none; }
     .uj-fold-m { display:block; }
-    .uj-doc-row { flex-wrap:wrap; padding:0 12px 10px 0; }
+    .uj-doc-row { flex-wrap:wrap; row-gap:0; padding:0 12px 12px 0; }
+    .uj-doc-row .uj-lv-rw-head { padding-bottom:6px; }
     .uj-doc-row::after { content:''; order:2; flex-basis:100%; }
     .uj-doc-row .uj-doc-vis { order:3; margin-left:64px; }
     .uj-doc-q { grid-template-columns:minmax(0,1fr) 44px; }
