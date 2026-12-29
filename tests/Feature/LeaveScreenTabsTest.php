@@ -869,4 +869,35 @@ class LeaveScreenTabsTest extends TestCase
         $this->assertMatchesRegularExpression('/@click="pick\('.$others[3]->id.'\)"\s*x-show="showAll"/', $html, 'Compassionate stays behind the button.');
         $this->assertStringContainsString('Show the other 2 types', $html);
     }
+
+    public function test_my_leave_has_no_cancel_button_when_part_of_the_leave_is_in_a_payslip(): void
+    {
+        $staff = $this->member('employee', 'Staff');
+        $make = fn (array $attrs) => $staff->leaveRequests()->create([
+            'tenant_id' => $this->tenant->id, 'leave_type_id' => $this->annual->id, 'status' => 'approved', 'days' => 1,
+            'date_from' => now()->addDays(20)->toDateString(), 'date_to' => now()->addDays(20)->toDateString(), ...$attrs,
+        ]);
+        // An approved request whose unpaid part a finalized payroll run already deducted.
+        $split = $make([]);
+        $make(['part_of_id' => $split->id, 'paid_at' => now()->subDay(),
+            'date_from' => now()->addDays(21)->toDateString(), 'date_to' => now()->addDays(21)->toDateString()]);
+        // Paid itself, and one that can still be cancelled.
+        $paid = $make(['paid_at' => now()->subDay(), 'date_from' => now()->addDays(30)->toDateString(), 'date_to' => now()->addDays(30)->toDateString()]);
+        $free = $make(['date_from' => now()->addDays(40)->toDateString(), 'date_to' => now()->addDays(40)->toDateString()]);
+
+        $html = $this->screenAs($staff, '?tab=mine')->assertOk()->getContent();
+
+        $this->assertStringNotContainsString(route('leave.cancel', $split), $html);
+        $this->assertStringNotContainsString(route('leave.cancel', $paid), $html);
+        $this->assertStringContainsString(route('leave.cancel', $free), $html);
+        $month = now()->subDay()->format('F Y');
+        $this->assertSame(2, substr_count($html, 'data-paid-note'), 'The refusal reason, once per paid request.');
+        $this->assertStringContainsString("Part of this leave is already in the {$month} payslip, so it cannot be cancelled here. Ask HR.", $html);
+        $this->assertStringContainsString('jadi ia tidak boleh dibatalkan di sini. Sila hubungi HR.', $html);
+
+        // The server still refuses.
+        $this->actingAs($staff->user)->withSession(['current_tenant' => $this->tenant->id])
+            ->post(route('leave.cancel', $split))->assertSessionHas('leaveCancelRefused');
+        $this->assertSame('approved', $split->fresh()->status);
+    }
 }

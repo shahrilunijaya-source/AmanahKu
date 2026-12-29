@@ -12,7 +12,6 @@ use App\Models\LeaveBalance;
 use App\Models\LeaveGrant;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
-use App\Models\Payslip;
 use App\Services\LeaveLedger;
 use App\Support\AttachmentName;
 use App\Timesheet\WeekReconciler;
@@ -806,7 +805,7 @@ class LeaveController extends Controller
         });
 
         if ($cancelled instanceof LeaveRequest) {
-            return redirect()->route('app.screen', ['screen' => 'leave', 'tab' => 'mine'])->with('leaveCancelRefused', $this->paidPartMessage($cancelled));
+            return redirect()->route('app.screen', ['screen' => 'leave', 'tab' => 'mine'])->with('leaveCancelRefused', $cancelled->paidPayslipMessage());
         }
 
         abort_unless($cancelled, 422, 'Only an application still awaiting approval, or an approved leave that hasn\'t started yet, can be cancelled.');
@@ -814,27 +813,6 @@ class LeaveController extends Controller
         AuditLog::record('Cancelled leave', $actor->name.' · '.$leaveRequest->days.'d');
 
         return back()->with('ok', 'Leave application cancelled.');
-    }
-
-    /**
-     * Why a request with a part already in a payslip cannot be cancelled, naming the payslip
-     * month (the run that deducted it, else the month it was marked paid).
-     *
-     * @return array{en: string, ms: string}
-     */
-    private function paidPartMessage(LeaveRequest $paid): array
-    {
-        $run = Payslip::with('payrollRun')->where('employee_id', $paid->employee_id)->get()
-            ->first(fn (Payslip $p) => in_array($paid->id, $p->unpaid_leave_request_ids ?? [], true))?->payrollRun;
-        $month = $run && preg_match('/^\d{4}-\d{2}/', (string) $run->period)
-            ? Carbon::createFromFormat('Y-m-d', substr((string) $run->period, 0, 7).'-01')
-            : $paid->paid_at;
-        $months = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
-
-        return [
-            'en' => 'Part of this leave is already in the '.$month->format('F Y').' payslip, so it cannot be cancelled here. Ask HR.',
-            'ms' => 'Sebahagian cuti ini sudah masuk slip gaji '.$months[$month->month - 1].' '.$month->year.', jadi ia tidak boleh dibatalkan di sini. Sila hubungi HR.',
-        ];
     }
 
     public function reject(Request $request, LeaveRequest $leaveRequest): RedirectResponse
