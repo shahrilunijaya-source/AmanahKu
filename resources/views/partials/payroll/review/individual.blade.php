@@ -244,6 +244,20 @@
                             <h4 id="ded-{{ $p->id }}" style="font-size:15px;font-weight:600;color:var(--ink);margin:14px 0 6px;">{!! $t('Deductions', 'Potongan') !!}</h4>
                             <div class="payrow"><span>{!! $t('Unpaid Leave', 'Cuti Tanpa Gaji') !!} <small style="color:var(--muted);">({{ $d($p->unpaid_days) }} D)</small></span><span class="cur">MYR</span>
                                 @include('partials.payroll.review.money-input', ['key' => 'unpaid', 'name' => 'unpaid_deduction_override', 'effective' => $p->unpaid_deduction, 'editable' => $editable, 'en' => 'Unpaid leave amount', 'ms' => 'Jumlah cuti tanpa gaji'])</div>
+                            @php
+                                $absentDates = collect($p->absent_dates ?? [])->sort()->values();
+                                $leaveUnpaidDays = max(0, (float) $p->pulled_unpaid_days - $absentDates->count());
+                            @endphp
+                            @if ($absentDates->isNotEmpty())
+                                @php
+                                    $absentDays = $absentDates->map(fn ($day) => (int) substr($day, 8, 2))->implode(', ');
+                                    $absentMonth = \Illuminate\Support\Carbon::parse($absentDates->first());
+                                @endphp
+                                <div style="font-size:12px;color:var(--muted);margin:-2px 0 4px 12px;">{!! $t('Absent, confirmed by HR', 'Tidak hadir, disahkan HR') !!}: {{ $absentDates->count() }} {!! $t('days', 'hari') !!}: {{ $absentDays }} {!! $t($absentMonth->locale('en')->translatedFormat('M'), $absentMonth->locale('ms')->translatedFormat('M')) !!}</div>
+                                @if ($leaveUnpaidDays > 0)
+                                    <div style="font-size:12px;color:var(--muted);margin:0 0 4px 12px;">{!! $t('Approved unpaid leave', 'Cuti tanpa gaji diluluskan') !!}: {{ $d($leaveUnpaidDays) }} {!! $t('days', 'hari') !!}</div>
+                                @endif
+                            @endif
                             <div class="payrow"><span>{!! $t('EPF Employee Contribution', 'Caruman EPF Pekerja') !!}</span><span class="cur">MYR</span>
                                 @include('partials.payroll.review.money-input', ['key' => 'epfE', 'name' => 'epf_employee_override', 'effective' => $p->epf_employee, 'editable' => $editable, 'en' => 'EPF employee contribution', 'ms' => 'Caruman EPF pekerja'])</div>
                             <div class="payrow"><span>{!! $t('SOCSO Employee Contribution', 'Caruman PERKESO Pekerja') !!}</span><span class="cur">MYR</span>

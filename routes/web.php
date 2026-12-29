@@ -62,6 +62,7 @@ use App\Http\Controllers\OfficeRequestController;
 use App\Http\Controllers\OidcController;
 use App\Http\Controllers\OrgController;
 use App\Http\Controllers\OvertimeController;
+use App\Http\Controllers\PayrollAbsentController;
 use App\Http\Controllers\PayrollController;
 use App\Http\Controllers\PayrollCp38Controller;
 use App\Http\Controllers\PayrollExportController;
@@ -764,6 +765,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/wellness/request', [WellnessController::class, 'requestSession'])->name('wellness.request');
         Route::post('/app/wellness/requests/{req}', [WellnessController::class, 'resolveRequest'])->name('wellness.resolve');
         Route::post('/app/wellness/resources', [WellnessController::class, 'storeResource'])->name('wellness.resources');
+        Route::get('/app/payroll/absent-days', [PayrollAbsentController::class, 'candidates'])->name('payroll.absent-days');
         Route::middleware('throttle:30,1,payroll')->group(function () {
             Route::post('/app/payroll/salary', [PayrollController::class, 'storeSalary'])->name('payroll.salary');
             Route::post('/app/payroll/opening', [PayrollController::class, 'storeOpening'])->name('payroll.opening');

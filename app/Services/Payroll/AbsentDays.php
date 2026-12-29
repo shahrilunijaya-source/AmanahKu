@@ -1,0 +1,120 @@
+<?php
+
+namespace App\Services\Payroll;
+
+use App\Attendance\LedgerBuilder;
+use App\Models\AttendanceRecord;
+use App\Models\Employee;
+use App\Models\LeaveRequest;
+use App\Models\Payslip;
+use App\Models\PublicHoliday;
+use App\Support\WorkWeek;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Collection;
+
+/**
+ * "Pull Absent As Unpaid": the days in a payroll month that HR may confirm as unpaid.
+ *
+ * A candidate is a day LedgerBuilder calls 'absent' (it already skips clock-exempt and
+ * payroll-only staff, days off, holidays, approved leave and days after the last working
+ * day), before today, on or after the joined date, and not already cut on another payslip.
+ * A day under a leave request still waiting for a decision is listed but marked pending:
+ * it can never be cut until that leave is decided. When in doubt, nothing is cut.
+ */
+final class AbsentDays
+{
+    /** Leave request statuses that are still waiting for a decision. */
+    private const UNDECIDED = ['submitted', 'verified'];
+
+    public function __construct(private readonly LedgerBuilder $ledger) {}
+
+    /**
+     * @param  Collection<int, Employee>  $employees
+     * @param  int|null  $exceptRunId  a run whose own confirmed days do not block (recalculating that run)
+     * @param  string|null  $lastWorkingDay  Y-m-d cap for a leaver whose date lives on the offboarding case only
+     * @return array<int, array{days: list<array{date: string, pending: bool}>, no_clock: bool}> keyed by employee id; people without a candidate day are left out
+     */
+    public function candidates(Collection $employees, string $period, ?int $exceptRunId = null, ?CarbonImmutable $today = null, ?string $lastWorkingDay = null): array
+    {
+        $today = ($today ?? CarbonImmutable::today())->startOfDay();
+        $monthStart = CarbonImmutable::parse($period.'-01');
+        $dayAfterMonth = $monthStart->addMonth();
+        $lastDay = $this->lastDayCounted($period, $today);
+        $employees = (new EloquentCollection($employees->all()))->loadMissing(['employmentType', 'department:id,name'])->filter(fn (Employee $e) => $e->mustClock())->values();
+        if ($lastDay === null || $employees->isEmpty()) {
+            return [];
+        }
+        $ids = $employees->pluck('id')->all();
+        $from = $monthStart->toDateString();
+
+        // Half-open upper bound, as AttendanceReportController does (sqlite date sorting).
+        $records = AttendanceRecord::query()->whereIn('employee_id', $ids)
+            ->where('date', '>=', $from)->where('date', '<', $dayAfterMonth->toDateString())->get();
+        $leave = LeaveRequest::query()->whereIn('employee_id', $ids)->whereIn('status', ['approved', ...self::UNDECIDED])
+            ->where('date_from', '<', $dayAfterMonth->toDateString())->where('date_to', '>=', $from)->get();
+        $holidays = PublicHoliday::query()->where('date', '>=', $from)->where('date', '<', $dayAfterMonth->toDateString())
+            ->pluck('date')->map(fn ($d) => $d->toDateString())->all();
+
+        $workWeek = WorkWeek::for();
+        $workingDays = [];
+        for ($d = $monthStart; $d->lte($lastDay); $d = $d->addDay()) {
+            // Full working days only: a half day (TOT Saturday) cut as a whole day would overpay the deduction.
+            if ($workWeek->capacity($d) === 100) {
+                $workingDays[] = $d->toDateString();
+            }
+        }
+
+        $alreadyCut = Payslip::query()->whereIn('employee_id', $ids)->whereNotNull('absent_dates')
+            ->when($exceptRunId !== null, fn ($q) => $q->where('payroll_run_id', '!=', $exceptRunId))
+            ->get(['employee_id', 'absent_dates'])
+            ->groupBy('employee_id')->map(fn ($slips) => $slips->flatMap(fn (Payslip $p) => $p->absent_dates ?? [])->all());
+        $clockedIn = $records->whereNotNull('clock_in')->pluck('employee_id')->unique()->flip();
+        $undecided = $leave->whereIn('status', self::UNDECIDED);
+        $byId = $employees->keyBy('id');
+
+        $out = [];
+        $rows = $this->ledger->build($employees, $records, $leave->where('status', 'approved')->values(), $workingDays, $today, $holidays);
+        foreach ($rows->where('status', 'absent') as $row) {
+            $id = $row['employeeId'];
+            $date = $row['date'];
+            $joined = $byId[$id]->joined_at?->toDateString();
+            if (($joined !== null && $date < $joined) || ($lastWorkingDay !== null && $date > $lastWorkingDay) || in_array($date, $alreadyCut[$id] ?? [], true)) {
+                continue;
+            }
+            $out[$id]['days'][] = [
+                'date' => $date,
+                'pending' => $undecided->contains(fn (LeaveRequest $l) => $l->employee_id === $id
+                    && $date >= $l->date_from->toDateString() && $date <= $l->date_to->toDateString()),
+            ];
+            $out[$id]['no_clock'] = ! isset($clockedIn[$id]);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Of the dates HR ticked, the ones that are still cuttable now, and the ones that are not.
+     *
+     * @param  array{days: list<array{date: string, pending: bool}>, no_clock: bool}|null  $candidate
+     * @param  list<string>  $ticked
+     * @return array{0: list<string>, 1: list<string>} [cut, refused]
+     */
+    public static function confirm(?array $candidate, array $ticked): array
+    {
+        $cuttable = collect($candidate['days'] ?? [])->reject(fn (array $d) => $d['pending'])->pluck('date')->all();
+        $ticked = collect($ticked)->map(fn ($d) => (string) $d)->unique()->sort()->values();
+
+        return [$ticked->intersect($cuttable)->values()->all(), $ticked->diff($cuttable)->values()->all()];
+    }
+
+    /** The last day of $period that can be counted (yesterday at the latest), or null if none can. */
+    public function lastDayCounted(string $period, ?CarbonImmutable $today = null): ?CarbonImmutable
+    {
+        $today = ($today ?? CarbonImmutable::today())->startOfDay();
+        $monthStart = CarbonImmutable::parse($period.'-01');
+        $last = $monthStart->endOfMonth()->startOfDay()->min($today->subDay());
+
+        return $last->lt($monthStart) ? null : $last;
+    }
+}
