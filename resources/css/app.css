@@ -5699,8 +5699,6 @@ form.uj-or-fields { padding: 20px; }
   .uj-lt-count:nth-child(-n+2) { border-top:0; }
   .uj-lt-count:nth-child(even) { border-left:1px solid var(--shelf-line); }
   .uj-lt-count[data-t="total"] { grid-column:1 / -1; flex-direction:row; align-items:baseline; gap:8px; border-left:0; }
-  /* Five tiles (a short day today): the odd one before the total takes the whole row. */
-  .uj-lt-count:nth-last-child(2):nth-child(odd) { grid-column:1 / -1; flex-direction:row; align-items:baseline; gap:8px; }
   .uj-db-management { padding:16px 14px 14px; }
   .uj-lt-row { grid-template-columns:30px minmax(0, 1fr) 40px 92px; gap:10px; }
   .uj-lt-pill { max-width:100%; padding:3px 7px; font-size:11.5px; }
