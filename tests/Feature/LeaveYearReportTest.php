@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\LeaveBalance;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Models\PublicHoliday;
 use App\Models\Tenant;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -74,5 +75,78 @@ class LeaveYearReportTest extends TestCase
         );
 
         $this->assertSame($before, [LeaveBalance::count(), LeaveRequest::count(), AuditLog::count(), LeaveBalance::sum('balance')]);
+    }
+
+    public function test_it_lists_leave_whose_stored_days_differ_from_the_new_calendar_without_writing(): void
+    {
+        Carbon::setTestNow('2026-12-29 10:00:00');
+        $tenant = Tenant::create(['slug' => 'unijaya-resources-sdn-bhd', 'name' => 'Unijaya', 'initials' => 'UR']);
+        $other = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC']);
+        app(CurrentTenant::class)->set($other);
+        $otherType = LeaveType::create(['name' => 'Annual', 'entitlement' => 15]);
+        $otherPerson = Employee::create(['name' => 'Other', 'status' => 'active', 'workload' => 'green']);
+        LeaveRequest::create(['employee_id' => $otherPerson->id, 'leave_type_id' => $otherType->id, 'date_from' => '2027-01-01',
+            'date_to' => '2027-01-01', 'days' => 1, 'status' => 'approved']);
+
+        app(CurrentTenant::class)->set($tenant);
+        $annual = LeaveType::create(['name' => 'Annual', 'entitlement' => 15]);
+        $aina = Employee::create(['name' => 'Aina', 'status' => 'active', 'workload' => 'green']);
+        // Sent before the 2027 calendar: Thu 31 Dec to Mon 4 Jan counted 3 (1 Jan a work day).
+        $before = LeaveRequest::create(['employee_id' => $aina->id, 'leave_type_id' => $annual->id, 'date_from' => '2026-12-31',
+            'date_to' => '2027-01-04', 'days' => 3, 'status' => 'submitted']);
+        // A half day on 1 Jan, approved before it became a holiday.
+        $half = LeaveRequest::create(['employee_id' => $aina->id, 'leave_type_id' => $annual->id, 'date_from' => '2027-01-01',
+            'date_to' => '2027-01-01', 'days' => 0.5, 'half_day_period' => 'am', 'status' => 'approved']);
+        // Already right, cancelled, or not in 2027: not listed.
+        LeaveRequest::create(['employee_id' => $aina->id, 'leave_type_id' => $annual->id, 'date_from' => '2027-01-05',
+            'date_to' => '2027-01-06', 'days' => 2, 'status' => 'approved']);
+        LeaveRequest::create(['employee_id' => $aina->id, 'leave_type_id' => $annual->id, 'date_from' => '2027-01-01',
+            'date_to' => '2027-01-01', 'days' => 1, 'status' => 'cancelled']);
+        LeaveRequest::create(['employee_id' => $aina->id, 'leave_type_id' => $annual->id, 'date_from' => '2026-12-21',
+            'date_to' => '2026-12-21', 'days' => 3, 'status' => 'approved']);
+        // An approval split 1-8 Jan into three parts. The first and last now fall on holidays, and
+        // each listed part names the others so HR sees the whole application.
+        $paid = LeaveRequest::create(['employee_id' => $aina->id, 'leave_type_id' => $annual->id, 'date_from' => '2027-01-01',
+            'date_to' => '2027-01-01', 'days' => 1, 'status' => 'approved']);
+        LeaveRequest::create(['employee_id' => $aina->id, 'leave_type_id' => $annual->id, 'date_from' => '2027-01-04',
+            'date_to' => '2027-01-04', 'days' => 1, 'status' => 'approved', 'part_of_id' => $paid->id]);
+        $last = LeaveRequest::create(['employee_id' => $aina->id, 'leave_type_id' => $annual->id, 'date_from' => '2027-01-08',
+            'date_to' => '2027-01-08', 'days' => 1, 'status' => 'approved', 'part_of_id' => $paid->id]);
+        PublicHoliday::create(['name' => "New Year's Day", 'date' => '2027-01-01']);
+        PublicHoliday::create(['name' => 'Company day', 'date' => '2027-01-08']);
+        app(CurrentTenant::class)->set(null);
+
+        $snapshot = fn () => [LeaveRequest::orderBy('id')->get(['id', 'days', 'status'])->toArray(), AuditLog::count()];
+        $was = $snapshot();
+
+        Artisan::call('leave:year-report', ['--tenant' => 'unijaya-resources-sdn-bhd', '--calendar-year' => 2027]);
+        $out = preg_replace('/ {2,}/', ' ', Artisan::output());
+
+        $this->assertStringContainsString("Leave touching 2027 whose stored days differ from today's calendar (not recounted):", $out);
+        $this->assertStringContainsString('| Request | Person | Status | Dates | Stored days | Days now | Split with |', $out);
+        $this->assertStringContainsString("| {$before->id} | Aina | submitted | 2026-12-31 – 2027-01-04 | 3 | 2 | |", $out);
+        $this->assertStringContainsString("| {$half->id} | Aina | approved | 2027-01-01 (am) | 0.5 | 0 | |", $out);
+        $this->assertStringContainsString("| {$paid->id} | Aina | approved | 2027-01-01 | 1 | 0 | ".($paid->id + 1).", {$last->id} |", $out);
+        // A later part names the first part and the other part.
+        $this->assertStringContainsString("| {$last->id} | Aina | approved | 2027-01-08 | 1 | 0 | {$paid->id}, ".($paid->id + 1).' |', $out);
+        $this->assertSame(4, substr_count($out, '| Aina |'), 'Only the four that differ.');
+        $this->assertStringNotContainsString('Annual', substr($out, strpos($out, 'Leave touching 2027')), 'No leave type in the list.');
+        $this->assertStringNotContainsString('Other', $out);
+        $this->assertSame($was, $snapshot(), 'Nothing is changed.');
+
+        // Without the option the section is not printed.
+        Artisan::call('leave:year-report', ['--tenant' => 'unijaya-resources-sdn-bhd']);
+        $this->assertStringNotContainsString('Leave touching 2027', Artisan::output());
+    }
+
+    public function test_an_invalid_calendar_year_stops_with_an_error(): void
+    {
+        Tenant::create(['slug' => 'unijaya-resources-sdn-bhd', 'name' => 'Unijaya', 'initials' => 'UR']);
+
+        foreach (['abc', '0', '27', '20277'] as $year) {
+            $this->assertSame(1, Artisan::call('leave:year-report', ['--calendar-year' => $year]), $year);
+            $this->assertStringContainsString('--calendar-year must be a four-digit year, e.g. 2027.', Artisan::output());
+            $this->assertStringNotContainsString('Read-only report', Artisan::output());
+        }
     }
 }
