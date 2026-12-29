@@ -9,6 +9,7 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\PayrollAbsentDecision;
 use App\Models\Payslip;
+use App\Services\DataScope;
 use App\Services\Payroll\AbsentDays;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
@@ -75,7 +76,9 @@ class PayrollAbsentController extends Controller
             'lens' => ['nullable', Rule::in(self::READING_LENSES)],
         ]);
 
-        $employees = $this->runPeople($data);
+        // The attendance report's data scope: a branch/department-restricted viewer reads only their slice (AK-AUTHZ-01).
+        $visible = app(DataScope::class)->visibleEmployeeIds($request->attributes->get('tenantScope', 'company'), $request->attributes->get('employee'));
+        $employees = $this->runPeople($data)->when($visible !== null, fn (Collection $e) => $e->whereIn('id', $visible)->values());
         $rows = $absentDays->ledgerRows($employees, $data['period']);
         $staffIds = $employees->pluck('staff_id', 'id');
         $last = $absentDays->lastDayCounted($data['period']);

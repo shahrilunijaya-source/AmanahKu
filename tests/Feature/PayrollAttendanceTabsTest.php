@@ -13,6 +13,7 @@ use App\Models\Payslip;
 use App\Models\SalaryStructure;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\DataScope;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -191,6 +192,18 @@ class PayrollAttendanceTabsTest extends TestCase
         // Site lookups are cached per person and weekday, so queries grow with people, never with rows.
         $this->assertLessThan(150 * 6, count(DB::getQueryLog()));
         $this->assertLessThan(5.0, $seconds);
+    }
+
+    public function test_a_scoped_viewer_reads_only_the_staff_in_their_data_scope(): void
+    {
+        $colleague = $this->employee('Colleague');
+        $this->record($colleague, '2026-12-02', ['clock_in' => '09:40:00', 'status' => 'late']);
+        $this->mock(DataScope::class, fn ($mock) => $mock->shouldReceive('visibleEmployeeIds')->andReturn([$colleague->id]));
+
+        $data = $this->tab('late');
+
+        $this->assertSame(['Colleague'], collect($data['rows'])->pluck('name')->unique()->values()->all());
+        $this->assertSame([(string) $colleague->id => 1], $data['counts']['late']);
     }
 
     public function test_employee_and_manager_get_403(): void
