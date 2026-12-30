@@ -125,7 +125,12 @@ class AppController extends Controller
             'persona' => request()->user()->roleIn($tenant),
         ]);
 
-        return redirect()->route('app.screen', 'dash');
+        // Set by ResolveTenant when a page view had to come here first (an expired session).
+        $intended = session()->pull('intended_screen');
+
+        return is_string($intended) && str_starts_with($intended, url('/app/'))
+            ? redirect()->to($intended)
+            : redirect()->route('app.screen', 'dash');
     }
 
     /** Render an app screen inside the shared shell with tenant-scoped data. */

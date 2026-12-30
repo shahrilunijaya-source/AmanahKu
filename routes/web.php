@@ -303,6 +303,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/attendance/clock', [AttendanceController::class, 'clock'])
             ->middleware('throttle:20,1,clock')
             ->name('attendance.clock');
+        // A fresh CSRF token for a clock page left open for hours, fetched just before the
+        // punch is sent; a signed-out or workspace-less session answers 401 / a redirect.
+        Route::get('/app/attendance/token', [AttendanceController::class, 'token'])->name('attendance.token');
         // Auth-gated clock selfie stream from the private disk — {slot} is 'in' or 'out' (AK-SEC-05).
         Route::get('/app/attendance/photos/{record}/{slot}', [AttendanceController::class, 'photo'])->name('attendance.photo');
         // Attendance setup (client sites + work arrangements) — privileged; screen GET is role-gated in AppController.

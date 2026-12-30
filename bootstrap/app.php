@@ -26,6 +26,7 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Sentry\Laravel\Integration;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -194,6 +195,25 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // A punch refused before it reached the controller, for a stale CSRF token (a page
+        // left open past the session) or a body over post_max_size, used to end on a bare
+        // "Page Expired" / "Content Too Large" page with nothing to do next. Send it back to
+        // the clock screen instead, which says plainly that the punch was not saved. The
+        // respond() hook below still records the refusal.
+        $exceptions->render(function (HttpExceptionInterface $e, Request $request) {
+            if (! $request->is('app/attendance/clock') || $request->expectsJson()
+                || ! in_array($e->getStatusCode(), [413, 419], true)) {
+                return null;
+            }
+
+            $out = $request->input('action') === 'out';
+            $message = $e->getStatusCode() === 419
+                ? ($out ? 'Your session had expired, so you have not clocked out yet. Clock out again.' : 'Your session had expired, so you have not clocked in yet. Clock in again.')
+                : ($out ? 'That selfie was too large to send, so you have not clocked out yet. Clock out again with the camera on this screen.' : 'That selfie was too large to send, so you have not clocked in yet. Clock in again with the camera on this screen.');
+
+            return redirect()->route('app.screen', 'attendance')->with('error', $message);
+        });
 
         // Every reportable exception is written to the app's own database, because
         // production offers no shell, no database client and no log file to read one

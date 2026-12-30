@@ -23,6 +23,14 @@ class ResolveTenant
 
         // No active tenant, or the user is not a member of it → back to selection.
         if (! $tenant || ! $user || ! $user->canAccessTenant($tenant)) {
+            // Remember the screen this was for, so getting back in after an expired session
+            // (which also drops the workspace) lands there instead of the dashboard. A form
+            // post, such as a clock-out from a page left open all day, returns to the page it
+            // was sent from: the post itself is not replayed, the person sends it again.
+            if ($user && ! $request->expectsJson()) {
+                session(['intended_screen' => $request->isMethod('GET') ? $request->fullUrl() : url()->previous()]);
+            }
+
             return redirect()->route('tenant.select');
         }
 
