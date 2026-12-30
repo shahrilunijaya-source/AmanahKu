@@ -151,6 +151,51 @@ final class EmploymentRecordService
         });
     }
 
+    /**
+     * Takes back a confirmation entered by mistake: confirmed_at cleared and an active person
+     * back on probation (on_leave stays on_leave, probation stays probation: the date often
+     * outlived a status switched back by hand). The Confirmed row stays in the Timeline, marked
+     * taken back by the 'unconfirmed' row that follows it. Salary, back pay, payslips and the
+     * other fields are never touched.
+     */
+    public function undoConfirmation(Employee $e, ?string $remark, ?Employee $by, ?string $nextStatus = null): EmployeeProgression
+    {
+        $this->assertStatus($e, ['active', 'probation', 'on_leave'], 'This person has already left.');
+        if ($e->resigned_at !== null) {
+            throw new EmploymentTransitionException('This person is leaving. Withdraw the resignation first.');
+        }
+        if ($e->confirmed_at === null) {
+            throw new EmploymentTransitionException('This person has no confirmation to undo.');
+        }
+
+        return DB::transaction(function () use ($e, $remark, $by, $nextStatus) {
+            $was = $e->confirmed_at->toDateString();
+            $previous = $this->snapshot($e);
+            $e->forceFill(['confirmed_at' => null, 'status' => $nextStatus ?? ($e->status === 'active' ? 'probation' : $e->status)])->save();
+            $row = $this->record($e, 'unconfirmed', now()->toDateString(), $remark, $by, $previous, ['confirmed_on' => $was]);
+            AuditLog::change($e, 'confirmed_at', $was, null, $remark ?: null);
+            AuditLog::record('Undid confirmation', $e->name.' · '.$was);
+
+            return $row;
+        });
+    }
+
+    /** True when the Confirmed row that still stands changed the basic salary (pay is never undone). */
+    public function confirmationChangedPay(Employee $e): bool
+    {
+        return in_array('basic_salary', $this->standingConfirmation($e)?->changed_fields ?? [], true);
+    }
+
+    /** The Confirmed row of the current employment that still stands, or null (imported staff, or taken back). */
+    public function standingConfirmation(Employee $e): ?EmployeeProgression
+    {
+        $hire = $this->hireRow($e);
+        $row = EmployeeProgression::where('employee_id', $e->id)->whereIn('type', ['confirmed', 'unconfirmed'])
+            ->when($hire, fn ($q) => $q->where('id', '>', $hire->id))->orderByDesc('id')->first();
+
+        return $row?->type === 'confirmed' ? $row : null;
+    }
+
     /** @param array<string, mixed> $fields */
     public function rehire(Employee $e, string $hiredOn, array $fields, ?string $remark, ?Employee $by): EmployeeProgression
     {
@@ -219,7 +264,10 @@ final class EmploymentRecordService
         $show = fn (string $date) => CarbonImmutable::parse($date)->format('d M Y');
         $hire = $this->hireRow($e);
         $nextRecord = $hire ? EmployeeProgression::where('employee_id', $e->id)->where('id', '>', $hire->id)
-            ->when($confirmedOn !== null, fn ($q) => $q->where('type', '!=', 'confirmed'))->min('effective_on') : null;
+            ->when($confirmedOn !== null, fn ($q) => $q->where('type', '!=', 'confirmed'))
+            // A taken-back confirmation and its undo row do not hold the joined date back.
+            ->whereNotIn('id', EmployeeProgression::takenBackIds($e->id))->where('type', '!=', 'unconfirmed')
+            ->min('effective_on') : null;
         $confirmedOn ??= $e->confirmed_at?->toDateString();
         $nextRecord = $nextRecord === null ? null : CarbonImmutable::parse($nextRecord)->toDateString();
 
@@ -256,10 +304,8 @@ final class EmploymentRecordService
 
         DB::transaction(function () use ($e, $confirmedOn, $by) {
             $was = $e->confirmed_at?->toDateString();
-            $hire = $this->hireRow($e);
-            // Only a row after the current hire: a rehire's earlier employment keeps its own confirmation.
-            $row = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')
-                ->when($hire, fn ($q) => $q->where('id', '>', $hire->id))->orderByDesc('id')->first();
+            // Only a row after the current hire that was not taken back: a rehire's earlier employment and an undone confirmation keep their own date.
+            $row = $this->standingConfirmation($e);
             $e->forceFill(['confirmed_at' => $confirmedOn])->save();
             $row
                 ? $row->forceFill(['effective_on' => $confirmedOn])->save()
@@ -309,6 +355,9 @@ final class EmploymentRecordService
         return array_keys(array_filter($after, fn ($v, $k) => ($before[$k] ?? null) != $v, ARRAY_FILTER_USE_BOTH));
     }
 
+    /** Snapshot extras that are bookkeeping, never a changed field. */
+    private const UNSHOWN_KEYS = ['update_type', 'update_type_other', 'confirmed_on'];
+
     /** Worksy's Update Type list on a progression update. */
     public const UPDATE_TYPES = ['increment' => ['Increment', 'Kenaikan'], 'promotion' => ['Promotion', 'Kenaikan Pangkat'], 'role_transfer' => ['Role Transfer', 'Pertukaran Peranan'], 'salary_adjustment' => ['Salary Adjustment', 'Pelarasan Gaji'], 'other' => ['Others (please specify)', 'Lain-lain (nyatakan)']];
 
@@ -330,7 +379,7 @@ final class EmploymentRecordService
             'type' => $type,
             'effective_on' => $on,
             'snapshot' => $snapshot,
-            'changed_fields' => $previous === null ? [] : array_values(array_diff($this->diff($previous, $snapshot), ['update_type', 'update_type_other'])),
+            'changed_fields' => $previous === null ? [] : array_values(array_diff($this->diff($previous, $snapshot), self::UNSHOWN_KEYS)),
             'remark' => $remark ?: null,
             'recorded_by_employee_id' => $by?->id,
         ]);

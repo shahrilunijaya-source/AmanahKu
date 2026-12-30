@@ -168,11 +168,22 @@ class EmployeeController extends Controller
             // row; it runs first because it can refuse the date before anything is written.
             $joinedOn = $data['joined_at'] ?? $employee->joined_at?->toDateString() ?? now()->toDateString();
             // Confirmation date: checked against the new joined date before anything is written.
-            // Clearing one is refused: it would orphan the Confirmed timeline row, and a wrong
-            // date is corrected, not erased. Absent (probation staff see it disabled) = unchanged.
-            $confirmedOn = isset($data['confirmed_at']) ? Carbon::parse($data['confirmed_at'])->toDateString() : null;
-            if ($request->has('confirmed_at') && $confirmedOn === null && $employee->confirmed_at !== null) {
-                return ['confirmed_at', app()->isLocale('ms') ? 'Tarikh pengesahan tidak boleh dikosongkan. Betulkan kepada tarikh lain.' : 'The confirmation date cannot be cleared. Correct it to another date instead.'];
+            // Clearing one is refused: a wrong date is corrected here, a mistaken confirmation is
+            // taken back by Progression > Confirmation > Undo confirmation (status and Timeline too). Absent (probation staff see it disabled) = unchanged.
+            // Status set back to Probation while a confirmation date stands: the date goes through
+            // Undo confirmation (Timeline row, audit), so it cannot outlive the status again.
+            $undo = $employee->status !== 'probation' && $employee->confirmed_at !== null
+                && EmploymentRecordService::editableStatus($employee->status, $data['status']) === 'probation';
+            if ($undo) {
+                try {
+                    app(EmploymentRecordService::class)->undoConfirmation($employee, app()->isLocale('ms') ? 'Status ditukar kepada Percubaan pada profil.' : 'Status changed to Probation on the profile.', $request->attributes->get('employee'), 'probation');
+                } catch (EmploymentTransitionException $ex) {
+                    return ['status', $ex->getMessage()];
+                }
+            }
+            $confirmedOn = ! $undo && isset($data['confirmed_at']) ? Carbon::parse($data['confirmed_at'])->toDateString() : null;
+            if (! $undo && $request->has('confirmed_at') && $confirmedOn === null && $employee->confirmed_at !== null) {
+                return ['confirmed_at', app()->isLocale('ms') ? 'Tarikh pengesahan tidak boleh dikosongkan di sini. Jika orang ini belum disahkan, guna Batalkan pengesahan di Kemajuan Kerjaya > Pengesahan.' : 'The confirmation date cannot be cleared here. If this person is not confirmed yet, use Undo confirmation under Progression > Confirmation.'];
             }
             $confirmedOn = $confirmedOn === $employee->confirmed_at?->toDateString() ? null : $confirmedOn;
             $records = app(EmploymentRecordService::class);

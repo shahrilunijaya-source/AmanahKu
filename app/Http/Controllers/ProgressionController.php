@@ -29,7 +29,7 @@ class ProgressionController extends EmploymentRecordController
     public const ACTIONS = ['confirmation', 'update', 'resignation', 'rehire'];
 
     /** Which tab a saved row belongs to, for the redirect after a correction. */
-    public const ACTION_FOR_TYPE = ['hired' => 'confirmation', 'confirmed' => 'confirmation', 'updated' => 'update', 'resigned' => 'resignation', 'withdrawn' => 'resignation', 'rehired' => 'rehire'];
+    public const ACTION_FOR_TYPE = ['hired' => 'confirmation', 'confirmed' => 'confirmation', 'updated' => 'update', 'resigned' => 'resignation', 'withdrawn' => 'resignation', 'rehired' => 'rehire', 'unconfirmed' => 'confirmation'];
 
     /** @return array<string, mixed> */
     public function screenData(Request $request): array
@@ -102,6 +102,16 @@ class ProgressionController extends EmploymentRecordController
         $data = $request->validate(['remark' => ['nullable', 'string', 'max:2000']]);
 
         return $this->run('withdraw', 'resignation', $employee, fn () => $service->withdrawResignation(
+            $employee, $data['remark'] ?? null, $request->attributes->get('employee')
+        ));
+    }
+
+    public function undoConfirmation(Request $request, Employee $employee, EmploymentRecordService $service): RedirectResponse
+    {
+        $this->guard($request, $employee);
+        $data = $request->validate(['remark' => ['nullable', 'string', 'max:2000']]);
+
+        return $this->run('undo', 'confirmation', $employee, fn () => $service->undoConfirmation(
             $employee, $data['remark'] ?? null, $request->attributes->get('employee')
         ));
     }
@@ -248,7 +258,8 @@ class ProgressionController extends EmploymentRecordController
             return;
         }
         $latest = EmployeeProgression::where('employee_id', $employee->id)->where('type', $row->type)->orderByDesc('id')->first();
-        if ($latest?->id === $row->id && ! $this->undoneByRehire($row)) {
+        $takenBack = $row->type === 'confirmed' && in_array($row->id, EmployeeProgression::takenBackIds($employee->id), true);
+        if ($latest?->id === $row->id && ! $this->undoneByRehire($row) && ! $takenBack) {
             $employee->forceFill([$column => $on])->save();
         }
     }

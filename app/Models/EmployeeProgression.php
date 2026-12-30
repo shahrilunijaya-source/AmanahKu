@@ -18,7 +18,20 @@ class EmployeeProgression extends Model
 {
     use BelongsToTenant;
 
-    public const TYPES = ['hired', 'confirmed', 'updated', 'resigned', 'withdrawn', 'rehired'];
+    public const TYPES = ['hired', 'confirmed', 'updated', 'resigned', 'withdrawn', 'rehired', 'unconfirmed'];
+
+    /**
+     * Ids of this person's Confirmed rows taken back by Undo confirmation: the next
+     * confirmed/unconfirmed row after each is an 'unconfirmed' one.
+     *
+     * @return list<int>
+     */
+    public static function takenBackIds(int $employeeId): array
+    {
+        $rows = self::where('employee_id', $employeeId)->whereIn('type', ['confirmed', 'unconfirmed'])->orderBy('id')->get(['id', 'type'])->values();
+
+        return $rows->filter(fn ($r, $i) => $r->type === 'confirmed' && ($rows[$i + 1]->type ?? null) === 'unconfirmed')->pluck('id')->values()->all();
+    }
 
     protected $guarded = [];
 
