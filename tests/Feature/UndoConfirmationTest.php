@@ -67,7 +67,8 @@ class UndoConfirmationTest extends TestCase
         $e = $this->confirmed();
         $confirmedRow = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')->sole();
 
-        $this->undo($e, ['remark' => 'Entered by mistake'])->assertSessionHasNoErrors()->assertRedirect("/app/progression?emp={$e->id}&action=confirmation");
+        $this->undo($e, ['remark' => 'Entered by mistake'])->assertSessionHasNoErrors()->assertRedirect("/app/progression?emp={$e->id}&action=confirmation")
+            ->assertSessionHas('ok', 'Adibah Zain · Confirmation undone.');
 
         $e->refresh();
         $this->assertSame(['probation', null], [$e->status, $e->confirmed_at]);
@@ -95,7 +96,7 @@ class UndoConfirmationTest extends TestCase
             ->assertSee(route('progression.undo-confirmation', $e), false)
             ->assertSee('Undo confirmation')->assertSee('Batalkan pengesahan')->assertSee('Reason (optional)')
             ->assertSee('Status goes back to Probation', false)->assertSee('05/07/2026', false)->assertSee('history is kept', false)
-            ->assertSee('Status kembali kepada Percubaan', false)
+            ->assertSee('Status kembali kepada Percubaan', false)->assertSee("Alpine.store('ask').cancel = ms ? 'Kembali' : 'Go back'", false)
             ->assertDontSee('Basic salary changed in that confirmation stays', false);
     }
 

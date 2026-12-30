@@ -8,7 +8,7 @@
             'ms' => ['title' => 'Batalkan pengesahan ini?', 'ok' => 'Batalkan pengesahan', 'body' => ($toProbation ? 'Status kembali kepada Percubaan. ' : '').'Tarikh pengesahan '.$date.' dibuang. Sejarah disimpan dan rekod Disahkan ditunjukkan sebagai dibatalkan.'.($payChanged ? ' Gaji tidak diubah.' : '')],
         ];
     @endphp
-    <form method="post" action="{{ route('progression.undo-confirmation', $selected) }}" onsubmit="return ujAsk(this, @js($ask)[Alpine.store('ui').lang === 'ms' ? 'ms' : 'en'])" style="display:flex;flex-direction:column;gap:10px;max-width:760px;margin-bottom:20px;">
+    <form method="post" action="{{ route('progression.undo-confirmation', $selected) }}" onsubmit="const ms = Alpine.store('ui').lang === 'ms'; ujAsk(this, @js($ask)[ms ? 'ms' : 'en']); Alpine.store('ask').cancel = ms ? 'Kembali' : 'Go back'; return false;" style="display:flex;flex-direction:column;gap:10px;max-width:760px;margin-bottom:20px;">
         @csrf
         @if ($selected->status === 'probation')<p style="font-size:12.5px;color:var(--body);margin:0;">{!! $L('On probation, but a confirmation date is still recorded', 'Dalam percubaan, tetapi tarikh pengesahan masih direkodkan') !!}: {{ $date }}</p>@endif
         @if ($errors->has('undo'))<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first('undo') }}</div>@endif

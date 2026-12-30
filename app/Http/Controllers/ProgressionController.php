@@ -113,7 +113,7 @@ class ProgressionController extends EmploymentRecordController
 
         return $this->run('undo', 'confirmation', $employee, fn () => $service->undoConfirmation(
             $employee, $data['remark'] ?? null, $request->attributes->get('employee')
-        ));
+        ), app()->isLocale('ms') ? 'Pengesahan dibatalkan.' : 'Confirmation undone.');
     }
 
     public function rehire(Request $request, Employee $employee, EmploymentRecordService $service): RedirectResponse
@@ -289,7 +289,7 @@ class ProgressionController extends EmploymentRecordController
         abort_unless($employee->tenant_id === app(CurrentTenant::class)->id(), 403);
     }
 
-    private function run(string $errorKey, string $action, Employee $employee, \Closure $do): RedirectResponse
+    private function run(string $errorKey, string $action, Employee $employee, \Closure $do, ?string $done = null): RedirectResponse
     {
         try {
             $do();
@@ -297,6 +297,6 @@ class ProgressionController extends EmploymentRecordController
             return back()->withInput()->withErrors([$errorKey => $ex->getMessage()]);
         }
 
-        return redirect(route('app.screen', 'progression').'?emp='.$employee->id.'&action='.$action)->with('ok', $employee->name.' · '.ucfirst($action).' saved.'.BackPay::noteSuffix());
+        return redirect(route('app.screen', 'progression').'?emp='.$employee->id.'&action='.$action)->with('ok', $employee->name.' · '.($done ?? ucfirst($action).' saved.').BackPay::noteSuffix());
     }
 }
