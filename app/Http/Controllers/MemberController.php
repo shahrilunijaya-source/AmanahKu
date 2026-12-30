@@ -212,6 +212,10 @@ class MemberController extends Controller
         if (! $user) {
             return back()->with('error', $employee->name.' has no login yet — create one first.');
         }
+        // A fresh invite rotates the password: taking over an HR or director account.
+        if (! $this->mayAdministerLogin($request, $user)) {
+            return back()->with('error', Permissions::PAY_ROLE_REFUSED);
+        }
 
         if (! $user->password_change_required) {
             return back()->with('error', $employee->name.' has already activated their account. Use "Reset password" instead.');
@@ -274,6 +278,10 @@ class MemberController extends Controller
         $user = $this->memberUserFor($employee, $tenant);
         if (! $user) {
             return back()->with('error', $employee->name.' has no login yet — create one first.');
+        }
+        // The temporary password comes back to the caller: taking over an HR or director account.
+        if (! $this->mayAdministerLogin($request, $user)) {
+            return back()->with('error', Permissions::PAY_ROLE_REFUSED);
         }
 
         $tempPassword = Str::password(12);

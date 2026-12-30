@@ -23,14 +23,11 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class PayrollNoticeController extends Controller
 {
-    /** @var list<string> */
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     public function __construct(private readonly LifecycleNotices $notices, private readonly EaFormData $eaData) {}
 
     public function file(Request $request, PayrollNotice $notice): RedirectResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $this->assertTenant($notice);
 
         $data = $request->validate([
@@ -53,7 +50,7 @@ class PayrollNoticeController extends Controller
 
     public function clear(Request $request, PayrollNotice $notice): RedirectResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $this->assertTenant($notice);
         abort_unless($notice->type === 'cp22a', 422, 'Only a CP22A carries an LHDN clearance.');
 
@@ -68,7 +65,7 @@ class PayrollNoticeController extends Controller
     /** A CP21 is opened by hand — only HR knows the employee is leaving Malaysia. */
     public function cp21(Request $request, Employee $employee): RedirectResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         abort_unless($employee->tenant_id === app(CurrentTenant::class)->id(), 403);
         abort_if($employee->last_working_day === null, 422, 'Set the last working day before opening a CP21.');
 
@@ -84,7 +81,7 @@ class PayrollNoticeController extends Controller
     /** PCB 2(II): the employer's statement of tax deducted, issued with a CP22A. */
     public function pcb2ii(Request $request, PayrollNotice $notice): Response
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $this->assertTenant($notice);
         abort_unless($notice->type === 'cp22a', 404);
 

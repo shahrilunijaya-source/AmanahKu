@@ -20,12 +20,9 @@ use Illuminate\Validation\Rule;
  */
 class PayrollCp38Controller extends Controller
 {
-    /** @var list<string> */
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     public function update(Request $request): RedirectResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tid = app(CurrentTenant::class)->id();
 
         $data = $request->validate([

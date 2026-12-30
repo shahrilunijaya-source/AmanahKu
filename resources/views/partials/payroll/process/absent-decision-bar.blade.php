@@ -14,7 +14,7 @@
         <button type="button" class="uj-btn" style="height:34px;padding:0 14px;border-radius:9999px;background:#1f7a4d;color:#fff;border:0;" :disabled="bar.saving"
                 @click="bar.paidOpen = true; $nextTick(() => $refs.paidRemark?.focus())" x-text="'✓ ' + t('Paid', 'Bergaji')"></button>
         <button type="button" style="background:none;color:#fff;text-decoration:underline;font-size:12.5px;padding:0 4px;" :disabled="bar.saving" @click="absentDecide('clear')" x-text="t('Clear decision', 'Kosongkan')"></button>
-        <button type="button" style="background:none;color:#fff;opacity:.75;font-size:12.5px;padding:0 4px;" @click="absentChosen().forEach(c => { absentOn[absentKey(c.p, c.d)] = false; }); bar.paidOpen = false" x-text="t('Cancel', 'Batal')"></button>
+        <button type="button" style="background:none;color:#fff;opacity:.75;font-size:12.5px;padding:0 4px;" @click="absentCancel()" x-text="t('Cancel', 'Batal')"></button>
     </div>
     <div x-show="absentChosenHasPending()" style="font-size:12px;opacity:.85;margin-top:8px;" x-text="t('Leave waiting for approval: approve or reject it on the Leave screen, or mark the day Paid.', 'Cuti menunggu kelulusan: luluskan atau tolak di skrin Cuti, atau tanda hari itu Bergaji.')"></div>
     {{-- x-show drops an inline display, so the row's flex sits on an inner element. One row on desktop, wraps on a phone. --}}
@@ -49,7 +49,7 @@
         <button type="button" class="uj-btn" style="height:34px;padding:0 14px;border-radius:9999px;background:#1f7a4d;color:#fff;border:0;" :disabled="bar.saving"
                 @click="bar.paidOpen = true; $nextTick(() => $refs.paidRemark?.focus())" x-text="'✓ ' + t('Paid', 'Bergaji')"></button>
         <button type="button" style="background:none;color:#fff;text-decoration:underline;font-size:12.5px;padding:0 4px;" :disabled="bar.saving" @click="absentDecide('clear')" x-text="t('Clear decision', 'Kosongkan')"></button>
-        <button type="button" style="background:none;color:#fff;opacity:.75;font-size:12.5px;padding:0 4px;" @click="absentChosen().forEach(c => { absentOn[absentKey(c.p, c.d)] = false; }); bar.paidOpen = false" x-text="t('Cancel', 'Batal')"></button>
+        <button type="button" style="background:none;color:#fff;opacity:.75;font-size:12.5px;padding:0 4px;" @click="absentCancel()" x-text="t('Cancel', 'Batal')"></button>
     </div>
     <div x-show="absentChosenHasPending()" style="font-size:12px;opacity:.85;margin-top:8px;" x-text="t('Leave waiting for approval: approve or reject it on the Leave screen, or mark the day Paid.', 'Cuti menunggu kelulusan: luluskan atau tolak di skrin Cuti, atau tanda hari itu Bergaji.')"></div>
     {{-- x-show drops an inline display, so the row's flex sits on an inner element. One row on desktop, wraps on a phone. --}}

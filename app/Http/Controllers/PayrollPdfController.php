@@ -22,8 +22,6 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class PayrollPdfController extends Controller
 {
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     public function __construct(private readonly PayslipPdfData $pdfData) {}
 
     /** One payslip as a PDF. HR/management: any payslip in their tenant. An employee: their own, finalized only. */
@@ -31,7 +29,7 @@ class PayrollPdfController extends Controller
     {
         abort_unless($payslip->tenant_id === app(CurrentTenant::class)->id(), 403);
 
-        $privileged = $this->hasTenantRole($request, self::ADMIN_ROLES);
+        $privileged = $this->canSeePay($request);
         if (! $privileged) {
             $employee = $this->requestingEmployee($request);
             abort_unless($employee && $payslip->employee_id === $employee->id, 403);
@@ -65,7 +63,7 @@ class PayrollPdfController extends Controller
      */
     public function preview(Request $request, Payslip $payslip): Response
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         abort_unless($payslip->tenant_id === app(CurrentTenant::class)->id(), 403);
 
         // The balances shown are this year's, opened even if the 1 January job did not run.
@@ -87,7 +85,7 @@ class PayrollPdfController extends Controller
     /** Every payslip of a finalized run as one PDF, one payslip per page. HR/management only. */
     public function bulk(Request $request, PayrollRun $run): Response
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         abort_unless($run->tenant_id === app(CurrentTenant::class)->id(), 403);
         abort_unless($run->status === 'finalized', 422, 'Only finalized runs can be issued as PDF.');
 

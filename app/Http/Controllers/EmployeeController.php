@@ -19,6 +19,7 @@ use App\Services\JoinedDateBulkUpdate;
 use App\Services\Payroll\BackPay;
 use App\Services\StaffArchiver;
 use App\Support\CsvImport;
+use App\Support\Permissions;
 use App\Support\StaffImportText;
 use App\Support\StatutoryOptions;
 use App\Support\Xlsx;
@@ -63,10 +64,10 @@ class EmployeeController extends Controller
             'status' => ['required', 'in:active,probation,on_leave,resigned'],
         ]);
 
-        // Salary is board + HR only (director/hr). A management-role creator sees no salary
+        // Salary is for the pay roles only (Permissions::PAY_ROLES). Anyone else sees no salary
         // field and cannot set one via a forged POST — the person starts with no salary and
         // HR fills it in later. Mirrors the read gate in BuildsPeopleData::peopleData().
-        $canSetSalary = $this->hasTenantRole($request, ['director', 'hr']);
+        $canSetSalary = $this->canSeePay($request);
 
         $employee = Employee::create([
             'tenant_id' => $tenantId,
@@ -140,10 +141,20 @@ class EmployeeController extends Controller
             'status' => ['required', 'in:active,probation,on_leave,resigned'],
         ]);
 
-        // Salary is board + HR only (director/hr). Anyone else editing this person (e.g. the
-        // management role, who no longer sees the field) keeps the existing salary untouched
+        // The login email is the username and where resets go: moving it is taking over the
+        // account. Compared with the LOGIN's address, the one syncLoginEmail would overwrite,
+        // so a staff email that drifted (import) cannot slip a change through.
+        if ($employee->user_id && ! empty($data['email'])) {
+            $login = User::find($employee->user_id);
+            if ($login && $login->email !== $data['email'] && ! $this->mayAdministerLogin($request, $login)) {
+                return back()->withInput()->withErrors(['email' => Permissions::PAY_ROLE_REFUSED]);
+            }
+        }
+
+        // Salary is for the pay roles only (Permissions::PAY_ROLES). Anyone else editing this
+        // person (e.g. a manager, who never sees the field) keeps the existing salary untouched
         // — the absent field must NOT be read as "clear it", and a forged POST is ignored.
-        $canSetSalary = $this->hasTenantRole($request, ['director', 'hr']);
+        $canSetSalary = $this->canSeePay($request);
 
         // A field missing from the request keeps its stored value; one sent empty clears it
         // where it is clearable. The profile modal sends no employment fields (they moved to
@@ -542,9 +553,9 @@ class EmployeeController extends Controller
         $errors = [];
         // One entry per row for the results table on the import screen.
         $report = [];
-        // Import access can be granted per user, but pay details stay with the roles that can
-        // edit them on a profile (PayrollController::storeSalary).
-        $canSetPay = $this->hasTenantRole($request, ['management', 'hr']);
+        // Import access can be granted per user, but salary and pay details stay with the pay
+        // roles (Permissions::PAY_ROLES), the same people who set them on a profile.
+        $canSetPay = $this->canSeePay($request);
         $row = 1;
         // Reporting lines are resolved in a second pass: a manager named in one row may
         // be created by a later row, so we can only link names to ids once every row exists.
@@ -552,7 +563,7 @@ class EmployeeController extends Controller
 
         // One transaction around the whole import: a mid-file crash leaves nothing
         // behind instead of an unreported partial directory.
-        [$created, $updated, $errors, $linked, $report] = DB::transaction(function () use ($handle, $col, $positions, $branches, $employmentTypes, $key, $tenantId, $errors, $report, $canSetPay, $row, $pendingLinks, $byStaffId, $byEmail, $byName, $archivedByStaffId, $archivedByName) {
+        [$created, $updated, $errors, $linked, $report] = DB::transaction(function () use ($request, $handle, $col, $positions, $branches, $employmentTypes, $key, $tenantId, $errors, $report, $canSetPay, $row, $pendingLinks, $byStaffId, $byEmail, $byName, $archivedByStaffId, $archivedByName) {
             $created = 0;
             $updated = 0;
 
@@ -635,7 +646,8 @@ class EmployeeController extends Controller
                 // stray spaces and a leading currency symbol (RM 7250) all normalise to a
                 // plain number. A cell that still isn't numeric is left as null.
                 $salaryRaw = trim(str_replace([',', ' ', 'RM', 'rm'], '', $get('salary')));
-                $salary = ($salaryRaw !== '' && is_numeric($salaryRaw)) ? (float) $salaryRaw : null;
+                // Without a pay role the salary column is ignored, so it neither sets nor clears pay.
+                $salary = ($canSetPay && $salaryRaw !== '' && is_numeric($salaryRaw)) ? (float) $salaryRaw : null;
 
                 $positionId = $positions[$key($get('position_band'))] ?? null;
                 $branchId = $get('branch') !== '' ? ($branches[$key($get('branch'))] ?? null) : null;
@@ -671,6 +683,15 @@ class EmployeeController extends Controller
                     // UPSERT — overwrite only the fields the row actually provides, so a
                     // blank cell never wipes existing data.
                     $fields = [];
+                    // The staff email is carried onto the login at the next profile save, so
+                    // a new address for an HR, director or super admin login is the same
+                    // takeover as editing it directly (see update()).
+                    if ($email !== '' && $match->user_id && $key($email) !== $key((string) $match->email)
+                        && ! $this->mayAdministerLogin($request, User::find($match->user_id))) {
+                        $skip(Permissions::PAY_ROLE_REFUSED);
+
+                        continue;
+                    }
                     if ($email !== '') {
                         $fields['email'] = $email;
                     }
@@ -820,7 +841,7 @@ class EmployeeController extends Controller
             return [false, []];
         }
         if (! $allowed) {
-            return [false, ['Pay details not saved: only HR or management can set pay.']];
+            return [false, ['Pay details not saved: only HR or a director can set pay.']];
         }
 
         $notes = [];

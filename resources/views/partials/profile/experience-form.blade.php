@@ -28,8 +28,11 @@
                 {!! $in('joined_as', 'Joined as', 'Jawatan masuk', 'text', 'maxlength="120"') !!}
                 {!! $in('resigned_on', 'Resigned on', 'Tarikh berhenti', 'date') !!}
                 {!! $in('position_held', 'Last position held', 'Jawatan terakhir', 'text', 'maxlength="120"') !!}
+                {{-- Pay of a named person: self or the pay roles only (canSeeMoney), never management. --}}
+                @if ($canSeeMoney ?? false)
                 {!! $in('last_drawn_salary', 'Last drawn salary (RM)', 'Gaji terakhir (RM)', 'number', 'step="0.01" min="0"') !!}
                 {!! $sel('salary_type', 'Salary type', 'Jenis gaji', ExperienceOptions::SALARY_TYPES, false) !!}
+                @endif
                 <div style="grid-column:1/-1;">{!! $in('address', 'Address', 'Alamat', 'text', 'maxlength="255"') !!}</div>
                 <div style="grid-column:1/-1;">{!! $in('reason_to_leave', 'Reason to leave', 'Sebab berhenti', 'text', 'maxlength="255"') !!}</div>
                 @break

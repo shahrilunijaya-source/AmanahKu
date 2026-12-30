@@ -54,7 +54,7 @@ class BatchProgressionController extends EmploymentRecordController
     public function batchSalary(Request $request, EmploymentRecordService $service): RedirectResponse
     {
         $this->authorizeTenantRole($request, ['management', 'hr']);
-        abort_unless($this->hasTenantRole($request, ['director', 'hr']), 403);
+        abort_unless($this->canSeePay($request), 403);
         $tenantId = app(CurrentTenant::class)->id();
 
         $data = $request->validate($this->batchRules($tenantId) + [

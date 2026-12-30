@@ -26,9 +26,10 @@ class ReportsAuditAccessTest extends TestCase
     /**
      * Oversight screens open to anyone who oversees staff. 'timesheet-reports' is NOT here:
      * it carries salary-derived RM cost, so it is management/HR only and has its own cases
-     * below.
+     * below. 'audit' is not here either: it carries pay figures, so it is HR/management
+     * only (AuditLogRolesTest).
      */
-    private const SCREENS = ['attendance-report', 'audit', 'oversight', 'reports'];
+    private const SCREENS = ['attendance-report', 'oversight', 'reports'];
 
     private Tenant $tenant;
 

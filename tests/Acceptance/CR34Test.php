@@ -259,21 +259,24 @@ class CR34Test extends TestCase
 
         // Before the meeting: not overdue yet.
         Carbon::setTestNow(self::FRIDAY.' 12:00:00');
-        $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()
+        $this->actingInTenantAs($this->director)->get('/app/management/exceptions')->assertOk()
             ->assertDontSee('data-card="'.$nurinCard->id.'"', false);
 
         // After 5 PM the same day: Nurin's card sits under Nurin, Ahmad's done card is gone.
         Carbon::setTestNow(self::FRIDAY.' 17:30:00');
-        $page = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk();
-        $page->assertSee('data-band="management"', false)
-            ->assertSee('data-overdue-owner="'.$this->nurin->id.'"', false)
+        // Changed 2026-12-29 (dashboard-lateness round 2): overdue tasks left the dashboard
+        // band; the director reads them on the exceptions page, linked from the band.
+        $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk()
+            ->assertSee('data-band="management"', false)->assertSee(route('management.exceptions'), false);
+        $page = $this->actingInTenantAs($this->director)->get('/app/management/exceptions')->assertOk();
+        $page->assertSee('data-overdue-owner="'.$this->nurin->id.'"', false)
             ->assertSee('data-card="'.$nurinCard->id.'"', false)
             ->assertDontSee('data-card="'.$ahmadCard->id.'"', false);
         $this->assertStringContainsString('0 days overdue', $this->cardRow($page->getContent(), $nurinCard));
 
         // Still there the next morning, now a full day.
         Carbon::setTestNow('2026-09-12 08:00:00');
-        $page = $this->actingInTenantAs($this->director)->get('/app/dash')->assertOk();
+        $page = $this->actingInTenantAs($this->director)->get('/app/management/exceptions')->assertOk();
         $page->assertSee('data-card="'.$nurinCard->id.'"', false);
         $this->assertStringContainsString('1 days overdue', $this->cardRow($page->getContent(), $nurinCard));
 

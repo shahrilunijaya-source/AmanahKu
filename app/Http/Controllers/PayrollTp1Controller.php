@@ -20,12 +20,9 @@ use Illuminate\Validation\Rule;
  */
 class PayrollTp1Controller extends Controller
 {
-    /** @var list<string> */
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     public function store(Request $request): RedirectResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tid = app(CurrentTenant::class)->id();
 
         $data = $request->validate([
@@ -60,7 +57,7 @@ class PayrollTp1Controller extends Controller
 
     public function destroy(Request $request, PayrollTp1Claim $claim): RedirectResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         // Route-model binding resolves across every tenant — check ownership explicitly.
         abort_unless($claim->tenant_id === app(CurrentTenant::class)->id(), 403);
 

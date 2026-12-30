@@ -153,6 +153,12 @@ class ExperienceRecordController extends Controller
         }
         $data = $validator->validated();
         unset($data['_row']);
+        // The last drawn salary is pay of a named person: only the person or the pay roles
+        // set it. Anyone else's post leaves it as stored (Permissions::PAY_ROLES).
+        $own = $request->attributes->get('employee');
+        if (! $this->canSeePay($request) && ! ($own && $own->id === $employee->id)) {
+            unset($data['last_drawn_salary'], $data['salary_type']);
+        }
 
         return array_map(fn ($v) => $v === '' ? null : $v, $data);
     }

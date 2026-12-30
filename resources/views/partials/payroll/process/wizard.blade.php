@@ -11,6 +11,8 @@
         'absentUrl' => route('payroll.absent-days'),
         'previewUrl' => route('payroll.pull-preview'),
         'results' => $wizardResultRun !== null,
+        // Review progress in this browser, per company and user (the month is added in the script).
+        'reviewStoreKey' => 'amanahku-payroll-review:'.($currentTenant?->id ?? 0).':'.auth()->id(),
         'old' => [
             'period' => old('period', $payrollWizard['defaultPeriod']),
             'kind' => old('kind', ''),
@@ -173,12 +175,124 @@ function payrollWizard(seed) {
             this.$watch('filters', () => { if (this.step === 3 && this.method === 'all') this.refilter(); });
             this.loadPreview();
             ['period', 'kind', 'employeeId'].forEach(k => this.$watch(k, () => this.loadPreview()));
+            // Review needs the Lihat counts for its "not ticked" line: load them if they are not in yet.
+            this.$watch('step', s => { if (s === 3) this.loadPreview(); });
+            this.reviewPrune();
+            this.$watch(() => JSON.stringify(this.reviewState()), () => this.reviewSave());
+        },
+
+        // ── Save and continue the review (SPEC-20261229-decided-days 6 to 8) ──
+        // Decisions are saved on the server at once; what this browser keeps is the rest of the same review: month, payment date,
+        // pull switches, who is switched off, and boxes ticked but not decided yet. Ids, dates and switches only, never typed text,
+        // per company, user and month. An entry goes when every day is decided, when the month has a Month End run, or after 60 days.
+        reviewTicks: null,
+        reviewNotesLost: false,
+        reviewKey(period) { return seed.reviewStoreKey + ':' + period; },
+        /** Decided and total absent days for the people in the run, from the decisions the server sent. */
+        reviewProgress() {
+            const inRun = this.includedIds(), people = this.absent.people.filter(p => inRun.includes(p.id));
+            return { decided: people.reduce((n, p) => n + p.days.filter(d => (p.decisions || {})[d.date]).length, 0), total: people.reduce((n, p) => n + p.days.length, 0) };
+        },
+        reviewHasNotes() { return !! (this.remarks || '').trim() || Object.values(this.remarksBy).some(byId => Object.values(byId).some(t => t && String(t).trim())); },
+        reviewState() {
+            if (this.step !== 3 || this.kind !== 'monthly' || ! this.absentWanted() || this.absent.loading || this.absent.error || this.reviewTicks !== null) return null;
+            const undecided = new Set(this.absent.people.flatMap(p => p.days.filter(d => ! (p.decisions || {})[d.date]).map(d => this.absentKey(p, d))));
+            return { period: this.period, kind: this.kind, paymentDate: this.paymentDate || null, pulls: { ...this.pulls }, hadNotes: this.reviewHasNotes(),
+                method: this.method, selection: [...this.selection], off: this.selection.filter(id => ! this.on[id]), additional: [...this.additional],
+                ticks: Object.keys(this.absentOn).filter(k => this.absentOn[k] && undecided.has(k)), ...this.reviewProgress() };
+        },
+        reviewSave() {
+            const st = this.reviewState();
+            if (! st) return;
+            try {
+                // Every day decided: nothing is left to continue.
+                if (st.decided >= st.total) localStorage.removeItem(this.reviewKey(st.period));
+                else localStorage.setItem(this.reviewKey(st.period), JSON.stringify({ ...st, savedAt: Date.now() }));
+            } catch (e) {}
+        },
+        /** One saved entry checked field by field, or null. Typed text from older entries is never carried on, only whether there was some. */
+        reviewValid(v, period) {
+            const ints = a => Array.isArray(a) && a.every(x => Number.isInteger(x));
+            if (! v || typeof v !== 'object' || Array.isArray(v) || v.period !== period || ! /^\d{4}-(0[1-9]|1[0-2])$/.test(period) || v.kind !== 'monthly') return null;
+            if (! v.pulls || typeof v.pulls !== 'object' || Array.isArray(v.pulls) || ! ints(v.selection) || ! ints(v.off) || ! ints(v.additional)) return null;
+            if (! Array.isArray(v.ticks) || ! v.ticks.every(k => typeof k === 'string' && /^\d+\|\d{4}-\d{2}-\d{2}$/.test(k))) return null;
+            if (! Number.isInteger(v.decided) || ! Number.isInteger(v.total) || v.decided < 0 || v.total < 0 || typeof v.savedAt !== 'number') return null;
+            if (v.paymentDate != null && ! (typeof v.paymentDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.paymentDate))) return null;
+            const pulls = Object.fromEntries(['fixed', 'overtime', 'claims', 'unpaid', 'absent'].filter(k => typeof v.pulls[k] === 'boolean').map(k => [k, v.pulls[k]]));
+            const legacyNotes = (typeof v.remarks === 'string' && !! v.remarks.trim())
+                || (!! v.remarksBy && typeof v.remarksBy === 'object' && Object.values(v.remarksBy).some(by => !! by && typeof by === 'object' && Object.values(by).some(t => typeof t === 'string' && !! t.trim())));
+            return { period, kind: 'monthly', paymentDate: v.paymentDate || null, pulls, hadNotes: v.hadNotes === true || legacyNotes,
+                method: ['all', 'manual'].includes(v.method) ? v.method : 'all', selection: v.selection, off: v.off, additional: v.additional, ticks: v.ticks,
+                decided: v.decided, total: v.total, savedAt: v.savedAt };
+        },
+        /** This company and user's saved reviews, each read on its own: a damaged, finished, processed or old one is removed, the others still work. */
+        reviewSaved() {
+            const out = [], prefix = seed.reviewStoreKey + ':', maxAge = 60 * 86400000;
+            let keys = [];
+            try { keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter(k => k && k.startsWith(prefix)); } catch (e) { return out; }
+            keys.forEach(k => {
+                try {
+                    const raw = JSON.parse(localStorage.getItem(k));
+                    const v = this.reviewValid(raw, k.slice(prefix.length));
+                    if (! v || v.decided >= v.total || seed.monthlyRunPeriods.includes(v.period) || Date.now() - v.savedAt > maxAge) { localStorage.removeItem(k); return; }
+                    // Older entries kept typed notes: rewrite them without.
+                    if ('remarks' in raw || 'remarksBy' in raw) localStorage.setItem(k, JSON.stringify(v));
+                    out.push(v);
+                } catch (e) { try { localStorage.removeItem(k); } catch (e2) {} }
+            });
+            return out;
+        },
+        reviewPrune() { this.reviewSaved(); },
+        /** The newest unfinished review, offered on step 1 as "Continue". */
+        reviewOpen() { return this.reviewSaved().sort((a, b) => b.savedAt - a.savedAt)[0] || null; },
+        reviewMonth(period) { return new Date(period + '-01T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { month: 'long', year: 'numeric' }); },
+        /** Everything is worked out first and set at once, so a bad entry can never leave the wizard half changed. */
+        reviewContinue(entry) {
+            const v = this.reviewValid(entry, entry && entry.period);
+            if (! v) return;
+            const pool = this.people.map(p => p.id);
+            const selection = v.selection.filter(id => pool.includes(id));
+            const next = {
+                period: v.period, kind: 'monthly', paymentDate: v.paymentDate || this.paymentDate, errs: {},
+                pulls: { ...this.pulls, ...v.pulls }, method: v.method, selection,
+                on: Object.fromEntries(selection.map(id => [id, ! v.off.includes(id)])),
+                additional: v.additional.filter(id => pool.includes(id) && ! selection.includes(id)),
+                remarksBy: Object.fromEntries(Object.keys(this.remarksBy).map(src => [src, {}])),
+                addPick: '', q: '', page: 1, reviewTicks: [...v.ticks], reviewNotesLost: v.hadNotes,
+            };
+            Object.assign(this, next);
+            this.loadAbsent();
+            // Step 1 may have loaded this month already; then the ticks come back now, else when the list arrives.
+            if (! this.absent.loading && ! this.absent.error) this.reviewApplyTicks();
+            this.step = 3;
+        },
+        /** Boxes ticked before leaving come back, only on days still listed and undecided. */
+        reviewApplyTicks() {
+            if (! this.reviewTicks) return;
+            const open = new Set(this.absent.people.flatMap(p => p.days.filter(x => ! (p.decisions || {})[x.date]).map(x => this.absentKey(p, x))));
+            this.reviewTicks.filter(k => open.has(k)).forEach(k => { this.absentOn[k] = true; });
+            this.reviewTicks = null;
         },
 
         // ── Step 1, Month ──
         attendanceAll() { return this.pulls.overtime && this.pulls.unpaid && this.pulls.absent; },
         attendanceSome() { return ! this.attendanceAll() && (this.pulls.overtime || this.pulls.unpaid || this.pulls.absent); },
         setAttendance(on) { this.pulls.overtime = on; this.pulls.unpaid = on; this.pulls.absent = on; },
+        // Review: a source left unticked that has something waiting this month (the Lihat counts; unknown counts show nothing).
+        untickedWaiting() {
+            if (this.kind !== 'monthly') return [];
+            return [['fixed', 'Monthly allowance/deduction', 'Elaun/Potongan bulanan'], ['claims', 'Claims', 'Tuntutan'], ['overtime', 'Overtime', 'Lebih masa'],
+                ['unpaid', 'Unpaid leave', 'Cuti tanpa gaji'], ['absent', 'Days without clock in', 'Hari tanpa clock in']]
+                .filter(([src]) => ! this.pulls[src] && this.pvCount(src) > 0)
+                .map(([src, en, ms]) => ({ src, en, ms, n: this.pvCount(src) }));
+        },
+        untickedLine() {
+            const month = this.period ? new Date(this.period + '-01T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { month: 'long' }) : '';
+            const list = this.untickedWaiting().map(w => this.t(w.en, w.ms) + ' (' + w.n + ' ' + this.t('staff', 'staf') + ')').join(', ');
+            return this.t('Not ticked: ' + list + '. This will not go into ' + month + ' pay.', 'Tidak ditanda: ' + list + '. Ini tidak akan masuk gaji ' + month + '.');
+        },
+        // The same pulls.* the step 1 boxes are bound to, so the posted pull_* fields are what ticking by hand gives.
+        tickWaiting() { this.untickedWaiting().forEach(w => { this.pulls[w.src] = true; }); },
         pickLeaver() {
             const l = this.leavers.find(x => String(x.id) === String(this.employeeId));
             if (l && l.last_working_day) {
@@ -195,7 +309,8 @@ function payrollWizard(seed) {
             this.errs = e;
             if (Object.keys(e).length) return;
             // Straight to Review with everyone available selected; Final Pay is one named leaver.
-            if (this.absentWanted()) this.loadAbsent();
+            if (this.kind === 'monthly') { const v = this.reviewSaved().find(x => x.period === this.period); if (v) this.reviewTicks = v.ticks || []; }
+            if (this.absentWanted()) { this.loadAbsent(); if (! this.absent.loading && ! this.absent.error) this.reviewApplyTicks(); }
             this.select(this.kind === 'final' ? 'final' : 'all');
         },
 
@@ -337,8 +452,12 @@ function payrollWizard(seed) {
             const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '' });
             fetch(seed.absentUrl + '?' + params, { headers: { Accept: 'application/json' } })
                 .then(r => r.ok ? r.json() : Promise.reject(r))
-                .then(d => { if (this.absentFor === key) this.absent = { ...d, loading: false, error: false }; })
-                .catch(() => { if (this.absentFor === key) this.absent = { people: [], until: null, loading: false, error: true }; });
+                .then(d => {
+                    if (this.absentFor !== key) return;
+                    this.absent = { ...d, loading: false, error: false };
+                    this.reviewApplyTicks();
+                })
+                .catch(() => { if (this.absentFor === key) { this.absent = { people: [], until: null, loading: false, error: true }; this.reviewTicks = null; } });
         },
         absentKey(p, d) { return p.id + '|' + d.date; },
         absentPeople() {
@@ -354,6 +473,12 @@ function payrollWizard(seed) {
         absentAllOn(people) { const days = people.flatMap(p => this.absentTickable(p).map(d => this.absentKey(p, d))); return days.length > 0 && days.every(k => this.absentOn[k]); },
         absentDay(date) { return new Date(date + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { weekday: 'short', day: 'numeric', month: 'short' }); },
         absentUntil() { return this.absent.until ? new Date(this.absent.until + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; },
+        /** Enter never submits the run form from a field or a submit button; it still adds a line in a textarea and presses an ordinary (type="button") button. */
+        enterGuard(e) {
+            const el = e.target;
+            if (el.tagName === 'TEXTAREA' || (el.tagName === 'BUTTON' && el.type === 'button')) return;
+            e.preventDefault();
+        },
         canProcess() { return this.includedIds().length > 0 && this.blockers().length === 0 && this.employerGaps.length === 0; },
     };
 }
@@ -387,7 +512,7 @@ function payrollWizard(seed) {
             </div>
         @endif
         <form method="post" action="{{ route('payroll.runs.create') }}" id="create-run-form"
-              @keydown.enter="if ($event.target.tagName !== 'TEXTAREA') $event.preventDefault()">
+              @keydown.enter="enterGuard($event)">
             @csrf
             @include('partials.payroll.process.wizard-period')
             @include('partials.payroll.process.wizard-selected')

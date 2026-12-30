@@ -1,5 +1,13 @@
 {{-- Wizard step 1, Month. Inside the payrollWizard component and #create-run-form. --}}
 <div x-show="step === 1" style="max-width:860px;margin:0 auto;">
+    {{-- An unfinished review saved in this browser: straight back to Review with the same month and pulls. --}}
+    <template x-if="reviewOpen()">
+        <div x-data="{ v: reviewOpen() }" style="margin-bottom:18px;display:flex;gap:10px 14px;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1px solid var(--hairline);border-radius:10px;padding:12px 14px;">
+            <div style="font-size:13px;color:var(--ink);" x-text="t('Decisions are saved automatically. Pick up where you left off.', 'Keputusan disimpan automatik. Sambung dari tempat anda berhenti.')"></div>
+            <button type="button" class="uj-btn-primary" style="height:36px;padding:0 18px;font-size:13px;border-radius:9999px;" @click="reviewContinue(v)"
+                    x-text="t('Continue review ' + reviewMonth(v.period) + ' (' + v.decided + ' of ' + v.total + ' days)', 'Sambung semakan ' + reviewMonth(v.period) + ' (' + v.decided + ' daripada ' + v.total + ' hari)')"></button>
+        </div>
+    </template>
     <div style="margin-bottom:18px;">
         <label class="pw-label" for="pw-period" x-text="t('Payroll Period', 'Tempoh Gaji')">Payroll Period</label>
         <input id="pw-period" name="period" type="month" x-model="period" required class="pw-input uj-field" />

@@ -23,6 +23,7 @@ use App\Models\Position;
 use App\Models\ProbationReview;
 use App\Models\StaffLevel;
 use App\Models\TrainingRecord;
+use App\Models\User;
 use App\Models\UserPermission;
 use App\Models\WorkItem;
 use App\Models\WorkSite;
@@ -73,9 +74,9 @@ trait BuildsPeopleData
             ->when($status, fn ($b) => $b->where('status', $status))
             ->orderBy('name');
 
-        // Salary is money-sensitive: only directors and HR see the raw salary column.
-        // Plain managers and the management role do NOT — salary is board + HR only.
-        $canSeeSalary = $this->hasTenantRole($request, ['director', 'hr']);
+        // Salary is money-sensitive: only the pay roles (Permissions::PAY_ROLES: director,
+        // management, HR) see the raw salary column. Plain managers do NOT.
+        $canSeeSalary = $this->canSeePay($request);
 
         return array_merge([
             'employees' => $query->paginate(10)->withQueryString(),
@@ -86,7 +87,7 @@ trait BuildsPeopleData
             'filters' => ['q' => $q, 'dept' => $dept, 'status' => $status],
             'canSeeSalary' => $canSeeSalary,
             // Same gate as EmployeeController::payrollOnly (HR/director).
-            'canSetPayrollOnly' => $canSeeSalary,
+            'canSetPayrollOnly' => $this->hasTenantRole($request, ['director', 'hr']),
             'archived' => $archived,
             'canArchive' => $canArchive,
         ], $this->orgOptions());
@@ -100,7 +101,7 @@ trait BuildsPeopleData
     private function staffLoadData(Request $request): array
     {
         return array_merge($this->orgOptions(), [
-            'canSeeSalary' => $this->hasTenantRole($request, ['director', 'hr']),
+            'canSeeSalary' => $this->canSeePay($request),
             'canBulkJoinedDates' => ($tenant = app(CurrentTenant::class)->get()) !== null && (bool) $request->user()?->canInTenant($tenant, 'staff.update'),
         ]);
     }
@@ -155,13 +156,13 @@ trait BuildsPeopleData
             || ($own && $this->profileViewerOutranksOrLeads($own, $e))
         );
 
-        // Money is board + HR only, same rule as the directory salary column and the
+        // Money is self or the pay roles (Permissions::PAY_ROLES), same rule as the directory salary column and the
         // server-side write guard in EmployeeController. Managers still verify claims/OT on
         // the approvals screens; they just don't get a pay dossier on the profile. Unlike
         // canViewFull, a manager verifying their own report does NOT gain this.
         $canSeeMoney = $e && (
             ($own && $own->id === $e->id)
-            || $this->hasTenantRole($request, ['director', 'hr'])
+            || $this->canSeePay($request)
         );
 
         // Director keeps edit rights: hasTenantRole() collapses director into the management
@@ -170,7 +171,7 @@ trait BuildsPeopleData
 
         // Employment + Timeline tabs: the person themselves or management/HR. A manager is
         // excluded on purpose (canViewFull lets them see other tabs, not the employment
-        // record). Editing follows canEdit; salary on these tabs is director/HR only, so a
+        // record). Editing follows canEdit; salary on these tabs is pay roles only, so a
         // self-view never shows pay here (the Money tab covers that).
         $employmentGate = $e && (($own && $own->id === $e->id) || $canEdit);
 
@@ -179,10 +180,10 @@ trait BuildsPeopleData
         $canEditPersonal = $e && ($canEdit || ($own && $own->id === $e->id));
 
         // Bank & Statutory: the salary structure seen from the profile. Same audience as Money
-        // (self or director/HR); only director/HR may edit, and a self-view masks the account no.
-        $canEditSalaryStructure = $this->hasTenantRole($request, ['director', 'hr']);
+        // (self or the pay roles); only the pay roles may edit, and a self-view masks the account no.
+        $canEditSalaryStructure = $this->canSeePay($request);
         $bankGate = $canSeeMoney;
-        // Experience: same audience as Employment (self or management/HR). TP3 figures are money, director/HR only.
+        // Experience: same audience as Employment (self or management/HR). TP3 figures are money, pay roles only.
         $experienceGate = $employmentGate;
         $canEditExperience = $canEditPersonal;
         $workGate = $experienceGate;          // HR/management, or own record
@@ -314,11 +315,15 @@ trait BuildsPeopleData
             // Also the Experience attachment picker, so a self-view never lists an HR-only file.
             'documents' => $experienceGate ? ($canEdit ? $e->documents : $e->documents->where('visibility', EmployeeDocument::STAFF_CAN_SEE)->values()) : collect(),
             'canAssign' => $this->hasTenantRole($request, ['manager', 'management', 'hr']),
-            // Salary is board + HR only — gates the salary field inside the edit form so the
-            // management role can edit everyone without seeing or changing pay (same rule as
-            // the directory column and the server-side write guard in EmployeeController).
-            'canSeeSalary' => $this->hasTenantRole($request, ['director', 'hr']),
+            // Salary is for the pay roles only (Permissions::PAY_ROLES) — gates the salary field
+            // inside the edit form, same rule as the directory column and the server-side write
+            // guard in EmployeeController.
+            'canSeeSalary' => $this->canSeePay($request),
             'canSetPayrollOnly' => $this->hasTenantRole($request, ['director', 'hr']),
+            // The login of an HR or director is handled only by the pay roles (password,
+            // invite, login email): the buttons give way to a short reason, same rule as the
+            // server guards in MemberController and EmployeeController.
+            'payRoleLocked' => $e?->user_id && ! $this->mayAdministerLogin($request, User::find($e->user_id)),
             'canSeeMoney' => $canSeeMoney,
             'assignedTasks' => $assignedTasks,
             // CR-31: "Keep it plain" also lives on the profile screen, same prefs key as

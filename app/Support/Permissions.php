@@ -43,6 +43,29 @@ class Permissions
     public const OVERSIGHT_ROLES = ['manager', 'management', 'hr'];
 
     /**
+     * Roles that may see, set and process the pay of everyone: basic salary, allowances,
+     * payslips, PCB, statutory amounts, salary history, increments, every payroll screen,
+     * route, export, form and file, and the Audit Logs that carry pay rows (Adri, 29 Dec
+     * 22:41). Raw roles, matched WITHOUT the director → management collapse, so management
+     * does not ride in on director and a change to who sees pay is this one line. Everybody
+     * else, management included, sees only their own pay.
+     */
+    public const PAY_ROLES = ['director', 'hr'];
+
+    /**
+     * Shown when someone outside PAY_ROLES tries to give or take a pay role, or to take over
+     * (password, invite, login email, scope, overrides) an account that holds one. Anyone
+     * who could would reach every payslip. BM and EN in one line, like the other refusals.
+     */
+    public const PAY_ROLE_REFUSED = 'Only HR or a director can change this: it gives or touches access to everyone\'s pay. / Hanya HR atau pengarah boleh mengubah ini: ia memberi atau menyentuh akses kepada gaji semua orang.';
+
+    /** True when $role may see and set the pay of everyone (see PAY_ROLES). */
+    public static function canSeePay(?string $role): bool
+    {
+        return $role !== null && in_array($role, self::PAY_ROLES, true);
+    }
+
+    /**
      * Collapse a stored role to the role whose permission set / gates it inherits. Director
      * is management for every access decision; every other role maps to itself. This is the
      * single hinge that lets `director` exist without touching the ~30 `['management', …]`

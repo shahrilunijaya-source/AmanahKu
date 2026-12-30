@@ -390,6 +390,9 @@ class AdminController extends Controller
         abort_unless($user->tenants->contains('id', $tenant->id), 404);
 
         $role = $request->validate(['role' => ['required', 'in:'.implode(',', self::ASSIGNABLE_ROLES)]])['role'];
+        if (! $this->mayAdministerPayRole($request, $user->roleIn($tenant), $role)) {
+            return $this->refusePayRole($request);
+        }
 
         // Promoting an employee to manager must also narrow their reach, or the role change
         // silently hands them company-wide sight of everyone's records. Only move the scope
@@ -424,6 +427,10 @@ class AdminController extends Controller
         abort_unless($user->tenants->contains('id', $tenant->id), 404);
 
         $scope = $request->validate(['data_scope' => ['required', Rule::in(Permissions::SCOPES)]])['data_scope'];
+        // Narrowing an HR or director's scope would stop them running payroll (full scope).
+        if (! $this->mayAdministerPayRole($request, $user->roleIn($tenant))) {
+            return $this->refusePayRole($request);
+        }
 
         $user->tenants()->updateExistingPivot($tenant->id, ['data_scope' => $scope]);
         AuditLog::record('Changed data scope', $user->name.' → '.$scope);
@@ -446,6 +453,10 @@ class AdminController extends Controller
 
         $tenant = app(CurrentTenant::class)->get();
         abort_unless($user->tenants->contains('id', $tenant->id), 404);
+
+        if (! $this->mayAdministerPayRole($request, $user->roleIn($tenant))) {
+            return $this->refusePayRole($request);
+        }
 
         $submitted = (array) $request->input('perm', []);
         $rolePerms = Permissions::forRole($user->roleIn($tenant));
@@ -715,6 +726,14 @@ class AdminController extends Controller
             // An unticked checkbox posts nothing, which has to mean "off", not "leave it".
             'clock_exempt' => $request->boolean('clock_exempt'),
         ];
+    }
+
+    /** The refusal for a pay-role change from outside PAY_ROLES: a message, not a dead end. */
+    private function refusePayRole(Request $request): RedirectResponse|JsonResponse
+    {
+        return $request->expectsJson()
+            ? response()->json(['ok' => false, 'message' => Permissions::PAY_ROLE_REFUSED], 403)
+            : back()->with('error', Permissions::PAY_ROLE_REFUSED);
     }
 
     private function authorizeAdmin(Request $request): void
