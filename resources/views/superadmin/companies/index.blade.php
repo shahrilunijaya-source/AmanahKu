@@ -56,51 +56,65 @@
         @endif
 
         {{-- Scheduled jobs (ScheduleHealth): the cron is ours to watch but not ours to see.
-             A stopped cron shows here as every row going overdue. --}}
-        @php $lateJobs = collect($scheduledJobs)->filter(fn ($j) => $j['overdue'] || ! $j['ok'])->count(); @endphp
-        <details style="background:var(--surface,#fff);border:1px solid {{ $lateJobs ? '#f0d9a8' : 'var(--hairline,#e6e6ec)' }};border-radius:14px;margin-bottom:20px;font-size:14px;" @if ($lateJobs) open @endif>
+             Every job in the schedule is listed, run or not, so a stopped cron or a job that
+             never starts shows here as Overdue. --}}
+        @php
+            $jobs = $scheduleHealth['jobs'];
+            $lateJobs = collect($jobs)->filter(fn ($j) => $j['overdue'] || ! $j['ok'])->count();
+        @endphp
+        <details style="background:var(--surface,#fff);border:1px solid {{ $lateJobs || $scheduleHealth['quiet'] ? '#f0d9a8' : 'var(--hairline,#e6e6ec)' }};border-radius:14px;margin-bottom:20px;font-size:14px;" @if ($lateJobs || $scheduleHealth['quiet']) open @endif>
             <summary style="cursor:pointer;padding:14px 18px;font-weight:600;color:var(--ink);">
                 Scheduled jobs <span style="font-weight:400;color:var(--muted);">· Tugas berjadual</span>
                 <span style="font-weight:400;color:{{ $lateJobs ? '#7a4f10' : 'var(--muted)' }};margin-left:6px;">
-                    @if ($scheduledJobs === [])
-                        No job has reported yet · Belum ada laporan
-                    @elseif ($lateJobs)
+                    @if ($lateJobs)
                         {{ $lateJobs }} need a look · perlu disemak
                     @else
                         All on time · Semua tepat masa
                     @endif
                 </span>
             </summary>
-            @if ($scheduledJobs === [])
-                <p style="margin:0;padding:0 18px 16px;color:var(--muted);line-height:1.6;">Jobs appear after their first run. If this stays empty, the server cron (<code>schedule:run</code>) is probably not set up: ask the operations team.</p>
-            @else
-                <table style="width:100%;border-collapse:collapse;">
-                    <thead>
-                        <tr style="background:var(--hairline-soft);">
-                            <th style="text-align:left;padding:9px 18px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;">Job</th>
-                            <th style="text-align:left;padding:9px 18px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;">Last run</th>
-                            <th style="text-align:left;padding:9px 18px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;">State</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach ($scheduledJobs as $job)
-                            <tr style="border-top:1px solid var(--hairline,#e6e6ec);" data-job="{{ $job['name'] }}">
-                                <td style="padding:9px 18px;font-family:var(--mono,monospace);font-size:12.5px;color:var(--ink);overflow-wrap:anywhere;min-width:9em;">{{ $job['name'] }}</td>
-                                <td style="padding:9px 18px;color:var(--muted);">{{ $job['ran_at']->format('d/m/Y H:i') }}</td>
-                                <td style="padding:9px 18px;white-space:nowrap;">
+            @if ($scheduleHealth['quiet'])
+                <div data-schedule-quiet style="margin:0 18px 14px;background:#fdf3e3;border:1px solid #f0d9a8;color:#7a4f10;border-radius:10px;padding:12px 14px;line-height:1.6;">
+                    <div style="font-weight:600;">No job has run in the last 15 minutes · Tiada tugas berjalan dalam 15 minit lepas</div>
+                    <div>The server cron is probably off, so reminders, digests and the 1 January leave carry-forward will not happen. Ask the operations team to check <code>schedule:run</code>.</div>
+                    <div>Cron pelayan mungkin tidak berjalan, jadi peringatan, ringkasan dan bawa ke hadapan cuti 1 Januari tidak akan berlaku. Minta pasukan operasi semak <code>schedule:run</code>.</div>
+                </div>
+            @endif
+            <table style="width:100%;border-collapse:collapse;">
+                <thead>
+                    <tr style="background:var(--hairline-soft);">
+                        <th style="text-align:left;padding:9px 18px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;">Job · Tugas</th>
+                        <th style="text-align:left;padding:9px 18px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;">Last run and state · Kali terakhir dan status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach ($jobs as $job)
+                        <tr style="border-top:1px solid var(--hairline,#e6e6ec);" data-job="{{ $job['name'] }}">
+                            <td style="padding:9px 18px;min-width:9em;">
+                                <div style="color:var(--ink);font-weight:500;">{{ $job['label'] }}</div>
+                                @if ($job['label_ms'] !== $job['label'])
+                                    <div style="color:var(--muted);font-size:12.5px;">{{ $job['label_ms'] }}</div>
+                                @endif
+                                <div style="font-family:var(--mono,monospace);font-size:11px;color:var(--muted);overflow-wrap:anywhere;">{{ $job['name'] }}</div>
+                            </td>
+                            <td style="padding:9px 18px;color:var(--muted);">
+                                <div>{{ $job['ran_at'] ? $job['ran_at']->format('d/m/Y H:i') : 'No run recorded yet · Belum pernah berjalan' }}</div>
+                                <div style="margin-top:2px;">
                                     @if (! $job['ok'])
                                         <span style="color:var(--red);font-weight:600;">Failed · Gagal</span>
                                     @elseif ($job['overdue'])
                                         <span style="color:#7a4f10;font-weight:600;">Overdue · Lewat</span>
+                                    @elseif (! $job['ran_at'])
+                                        <span>Waiting · Menunggu</span>
                                     @else
                                         <span style="color:#0f5132;">OK</span>
                                     @endif
-                                </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            @endif
+                                </div>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
         </details>
 
         @if (session('ok'))

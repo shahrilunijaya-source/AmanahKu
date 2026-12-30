@@ -48,7 +48,7 @@ class CompanyController extends Controller
             'companies' => $companies,
             'failedJobs' => $this->failedJobSummary(),
             'stuckJobs' => $this->stuckJobCount(),
-            'scheduledJobs' => ScheduleHealth::rows(),
+            'scheduleHealth' => ScheduleHealth::report(),
             'invites' => CompanyInvite::with(['category', 'usedByTenant'])->latest()->get(),
             // Stage 2 first: it is the spec default for self-serve companies.
             'categories' => CompanyCategory::orderByDesc('level')->get(),
