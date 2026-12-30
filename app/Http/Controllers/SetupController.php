@@ -338,7 +338,7 @@ class SetupController extends Controller
             : array_values(array_merge($steps, [$key]));
         $progress->update(['steps' => $steps]);
 
-        return back()->with('ok', 'Setup updated.');
+        return back()->with('ok', ['en' => 'Setup updated.', 'ms' => 'Persediaan dikemas kini.']);
     }
 
     /**
@@ -357,7 +357,7 @@ class SetupController extends Controller
         CompanySetupProgress::forCurrentTenant()->update(['completed_at' => now()]);
         AuditLog::record('Completed company setup');
 
-        return redirect()->route('app.screen', 'setup')->with('ok', 'Setup complete — your workspace is ready.');
+        return redirect()->route('app.screen', 'setup')->with('ok', ['en' => 'Setup complete — your workspace is ready.', 'ms' => 'Persediaan selesai — ruang kerja anda sudah sedia.']);
     }
 
     private function authorizeAdmin(Request $request): void

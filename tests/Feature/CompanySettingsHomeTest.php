@@ -23,9 +23,12 @@ use App\Services\Payroll\AccountingJournal;
 use App\Support\SettingsHome;
 use App\Support\SettingsValues;
 use App\Tenancy\CurrentTenant;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /**
@@ -110,7 +113,7 @@ class CompanySettingsHomeTest extends TestCase
         $this->as($this->member('manager'))->get('/app/timesheet-setup?from_settings=ts')->assertForbidden();
     }
 
-    public function test_holiday_tab_reminds_from_october_while_next_year_has_no_holiday(): void
+    public function test_holiday_tab_reminds_from_november_while_next_year_has_no_holiday(): void
     {
         $hr = $this->member('hr');
         PublicHoliday::create(['tenant_id' => $this->tenant->id, 'name' => 'Christmas Day', 'date' => '2026-12-25']);
@@ -123,9 +126,10 @@ class CompanySettingsHomeTest extends TestCase
         $this->as($hr)->get('/app/leave-setup?tab=holidays')->assertOk()->assertDontSee('data-holiday-reminder', false);
     }
 
-    public function test_no_holiday_reminder_before_october(): void
+    public function test_no_holiday_reminder_before_november(): void
     {
-        $this->travelTo(now()->setDate(2026, 9, 30));
+        // Same start as the HR bell on feat/small-improvements-2027.
+        $this->travelTo(now()->setDate(2026, 10, 31));
 
         $this->as($this->member('hr'))->get('/app/leave-setup?tab=holidays')->assertOk()->assertDontSee('data-holiday-reminder', false);
     }
@@ -280,10 +284,27 @@ class CompanySettingsHomeTest extends TestCase
             ->assertSee('setup finished on 30 Nov 2026, ')
             ->assertSee('still open')
             ->assertSee('Back to Settings')
-            // Setup is finished: no Finish button, no Mark done, no switch.
+            // Setup is finished: no Finish button and no switch; optional steps keep Mark done.
             ->assertDontSee('data-finish x-text', false)
-            ->assertDontSee('Mark done')
+            ->assertSee('Mark done')
+            ->assertSee('name="step" value="modules"', false)
             ->assertDontSee('<nav class="uj-sh-seg"', false);
+    }
+
+    public function test_an_optional_step_can_be_ticked_from_the_reopened_guide(): void
+    {
+        $this->finishSetup();
+        $hr = $this->member('hr');
+
+        $this->as($hr)->from('/app/setup?view=steps')->post('/app/setup/step', ['step' => 'modules'])
+            ->assertRedirect('/app/setup?view=steps')
+            ->assertSessionHas('ok', ['en' => 'Setup updated.', 'ms' => 'Persediaan dikemas kini.']);
+        $this->assertSame(['modules'], CompanySetupProgress::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->value('steps'));
+
+        // Auto steps follow the data, as before: no hand toggle.
+        $this->as($hr)->from('/app/setup?view=steps')->post('/app/setup/step', ['step' => 'branches']);
+        $this->assertSame(['modules'], CompanySetupProgress::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->value('steps'));
+        $this->as($this->member('employee'))->post('/app/setup/step', ['step' => 'acl'])->assertForbidden();
     }
 
     public function test_every_row_opens_its_screen_with_the_way_back(): void
@@ -419,7 +440,7 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertSame('Day 20', $en('cutoff'));
         $this->assertSame('Hari ke-20', $v['cutoff']['ms']);
         $this->assertSame('RM 750 a year', $en('medcap'));
-        $this->assertSame('Claims close after 31 Jan 2027', $en('medrec'));
+        $this->assertSame('Receipts after 31 Jan 2027 go to the medical panel', $en('medrec'));
         $this->assertSame('Car RM 0.70 · Motorcycle RM 0.30', $en('mile'));
         $this->assertSame('Approval on · Levy 1%', $en('payctl'));
         $this->assertSame('1 of '.count(AccountingJournal::LINES).' filled', $en('journal'));
@@ -459,7 +480,7 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertSame('Not set', $v['wfh']['en']);
         $this->assertSame('No working Saturdays in 2027', $v['special']['en']);
         $this->assertSame('No end date', $v['medrec']['en']);
-        // From 1 October an empty next year is the amber "needs action" state.
+        // From 1 November an empty next year is the amber "needs action" state.
         $this->assertSame('2026: 0 · 2027: none yet', $v['holidays']['en']);
         $this->assertSame('2026: 0 · 2027: belum ada', $v['holidays']['ms']);
         $this->assertTrue($v['holidays']['warn']);
@@ -534,11 +555,11 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertSame(['2027 has 12 working Saturdays, one a month, 10:00 to 14:00.', '2027 ada 12 Sabtu bekerja, satu sebulan, 10:00 hingga 14:00.'], $cards['saturdays']['text']);
         $this->assertSame('The leave year is the calendar year. Annual carries forward up to 7 days. The other type carries none.', $cards['leave']['text'][0]);
         $this->assertSame('Tahun cuti ialah tahun kalendar. Annual dibawa ke hadapan sehingga 7 hari. 1 jenis lain tidak dibawa.', $cards['leave']['text'][1]);
-        $this->assertSame(['RM 500 for each person this year. Medical claims close after 31 Jan 2027; staff then use the medical panel.', 'RM 500 bagi setiap orang tahun ini. Tuntutan perubatan ditutup selepas 31 Jan 2027; selepas itu staf guna panel perubatan.'], $cards['claims']['text']);
+        $this->assertSame(['RM 500 for each person this year. Receipts after 31 Jan 2027 go to the medical panel.', 'RM 500 bagi setiap orang tahun ini. Resit selepas 31 Jan 2027 guna panel perubatan.'], $cards['claims']['text']);
         $this->assertSame('special', $cards['saturdays']['row']);
     }
 
-    public function test_from_october_missing_next_year_holidays_turn_the_first_card_amber(): void
+    public function test_from_november_missing_next_year_holidays_turn_the_first_card_amber(): void
     {
         $this->allModulesOn();
         $this->finishSetup();
@@ -553,7 +574,7 @@ class CompanySettingsHomeTest extends TestCase
         $html->assertSee('Needs action')->assertSee('uj-btn-primary uj-sh-btn', false);
     }
 
-    public function test_before_october_the_strip_looks_at_this_year(): void
+    public function test_before_november_the_strip_looks_at_this_year(): void
     {
         $this->travelTo(now()->setDate(2026, 6, 15));
         $this->finishSetup();
@@ -609,7 +630,8 @@ class CompanySettingsHomeTest extends TestCase
             ->assertSee('data-finish x-text', false)
             ->assertSee('6 of 6 required to launch');
 
-        $this->as($hr)->post('/app/setup/finish')->assertRedirect('/app/setup')->assertSessionHas('ok');
+        $this->as($hr)->post('/app/setup/finish')->assertRedirect('/app/setup')
+            ->assertSessionHas('ok', ['en' => 'Setup complete — your workspace is ready.', 'ms' => 'Persediaan selesai — ruang kerja anda sudah sedia.']);
         $this->assertNotNull(CompanySetupProgress::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->value('completed_at'));
 
         $this->as($hr)->get('/app/setup')->assertOk()->assertSee('data-settings-home', false);
@@ -710,27 +732,30 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertSame('medcap', $card['row']);
     }
 
-    public function test_a_coming_medical_end_date_says_when_claims_close(): void
+    public function test_a_coming_medical_end_date_says_receipts_after_it_go_to_the_panel(): void
     {
-        // Today (30 Dec 2026) is before the date; the date itself still counts as open.
+        // Today (30 Dec 2026) is the last date itself: receipts up to it are still claims.
         [$v, $card] = $this->medical('2026-12-30');
 
-        $this->assertSame(['Claims close after 30 Dec 2026', 'Tuntutan ditutup selepas 30 Dis 2026'], [$v['medrec']['en'], $v['medrec']['ms']]);
+        $this->assertSame(['Receipts after 30 Dec 2026 go to the medical panel', 'Resit selepas 30 Dis 2026 guna panel perubatan'], [$v['medrec']['en'], $v['medrec']['ms']]);
         $this->assertSame('RM 500 a year', $v['medcap']['en']);
-        $this->assertStringContainsString('close after 30 Dec 2026; staff then use the medical panel', $card['text'][0]);
-        $this->assertStringNotContainsString('Resit terakhir', $card['text'][1]);
+        $this->assertSame(['RM 500 for each person this year. Receipts after 30 Dec 2026 go to the medical panel.', 'RM 500 bagi setiap orang tahun ini. Resit selepas 30 Dis 2026 guna panel perubatan.'], $card['text']);
+        $this->assertSame(['Medical claim limit', 'Had tuntutan perubatan'], $card['title']);
     }
 
-    public function test_a_passed_medical_end_date_says_claims_are_closed(): void
+    public function test_a_passed_medical_end_date_still_takes_receipts_up_to_it_under_the_limit(): void
     {
         [$v, $card] = $this->medical('2026-12-29');
 
-        $this->assertSame(['Closed, staff use the medical panel', 'Ditutup, staf guna panel perubatan'], [$v['medrec']['en'], $v['medrec']['ms']]);
-        $this->assertSame(['No longer applies: claims moved to the panel', 'Tidak terpakai lagi: tuntutan ke panel'], [$v['medcap']['en'], $v['medcap']['ms']]);
-        $this->assertSame(['Medical claims closed', 'Tuntutan perubatan ditutup'], $card['title']);
-        $this->assertSame(['Closed after 29 Dec 2026. Staff use the medical panel.', 'Ditutup selepas 29 Dis 2026. Staf guna panel perubatan.'], $card['text']);
-        $this->assertSame('medrec', $card['row']);
-        $this->assertStringNotContainsString('RM', $card['text'][0]);
+        $this->assertSame(['Only receipts up to 29 Dec 2026 can be claimed', 'Hanya resit hingga 29 Dis 2026 boleh dituntut'], [$v['medrec']['en'], $v['medrec']['ms']]);
+        // Late claims for earlier receipts still count against the yearly limit.
+        $this->assertSame(['RM 500 a year', 'RM 500 setahun'], [$v['medcap']['en'], $v['medcap']['ms']]);
+        $this->assertSame(['Medical claim limit', 'Had tuntutan perubatan'], $card['title']);
+        $this->assertSame(['RM 500 for each person this year. Only receipts up to 29 Dec 2026 can be claimed.', 'RM 500 bagi setiap orang tahun ini. Hanya resit hingga 29 Dis 2026 boleh dituntut.'], $card['text']);
+        $this->assertSame('medcap', $card['row']);
+        foreach ([...$card['text'], $v['medrec']['en'], $v['medrec']['ms']] as $text) {
+            $this->assertDoesNotMatchRegularExpression('/closed|ditutup/i', $text);
+        }
     }
 
     public function test_the_medical_row_sub_line_is_a_one_time_switch(): void
@@ -763,5 +788,105 @@ class CompanySettingsHomeTest extends TestCase
     {
         $this->as($this->member('hr'))->get('/app/leave-setup?tab=holidays')->assertOk()
             ->assertSee('.uj-lv-tabs[data-leave-tabs] .uj-lv-tab { padding: 0 10px; }', false);
+    }
+
+    // ── One bad stored value never breaks the page ─────────────────────────────
+
+    /** Log lines written by Settings while the closure runs. */
+    private function settingsLogLines(\Closure $run): array
+    {
+        $lines = [];
+        Log::listen(function ($message) use (&$lines) {
+            if (str_starts_with($message->message, 'Settings: ')) {
+                $lines[] = $message->message;
+            }
+        });
+        $run();
+
+        return $lines;
+    }
+
+    /**
+     * The values and cards read straight from SettingsValues: a dropped table breaks other
+     * parts of the app shell too, so these sources are checked without the page around them.
+     *
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, array<string, mixed>>}
+     */
+    private function direct(): array
+    {
+        app(CurrentTenant::class)->set($this->tenant);
+        $values = app(SettingsValues::class);
+
+        return [
+            $values->for($this->tenant, array_keys(SettingsHome::ROWS), CarbonImmutable::now()),
+            collect($values->yearly($this->tenant, CarbonImmutable::now()))->keyBy('key')->all(),
+        ];
+    }
+
+    public function test_a_malformed_medical_date_shows_a_dash_on_its_row_and_card_only(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        app(FeatureManager::class)->setTenant($this->tenant, 'claims.medical_last_date', '31/01/2027');
+
+        $lines = $this->settingsLogLines(function () use (&$v, &$cards) {
+            $page = $this->as($this->member('hr'))->get('/app/setup')->assertOk();
+            $v = $page->viewData('settingsValues');
+            $cards = collect($page->viewData('settingsYearly'))->keyBy('key')->all();
+        });
+
+        $this->assertSame(['en' => '–', 'ms' => '–'], $v['medrec']);
+        $this->assertSame('RM 500 a year', $v['medcap']['en']);
+        $this->assertSame(['–', '–'], $cards['claims']['text']);
+        $this->assertSame(['Claims', 'Tuntutan'], $cards['claims']['label']);
+        $this->assertNotSame(['–', '–'], $cards['holidays']['text']);
+        $this->assertCount(2, $lines);
+        $this->assertStringContainsString('row medrec', $lines[0]);
+        $this->assertStringContainsString('card claims', $lines[1]);
+    }
+
+    public function test_a_broken_count_shows_a_dash_only_where_it_is_used(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        $this->member('hr');
+        Schema::drop('work_sites');
+
+        $lines = $this->settingsLogLines(function () use (&$v) {
+            $v = $this->direct()[0];
+        });
+
+        $this->assertSame(['en' => '–', 'ms' => '–'], $v['sites']);
+        $this->assertNotSame('–', $v['ts']['en']);
+        $this->assertSame(['Settings: count sites could not be read: '], [substr($lines[0], 0, 41)]);
+        $this->assertCount(1, $lines);
+    }
+
+    public function test_a_broken_holiday_count_shows_a_dash_on_the_row_and_the_card(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        $this->member('hr');
+        Schema::drop('public_holidays');
+
+        [$v, $cards] = $this->direct();
+
+        $this->assertSame(['en' => '–', 'ms' => '–'], $v['holidays']);
+        $this->assertSame(['–', '–'], $cards['holidays']['text']);
+        $this->assertNotSame(['–', '–'], $cards['leave']['text']);
+    }
+
+    public function test_broken_saturday_rules_show_a_dash_on_their_row_and_card(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        $this->member('hr');
+        Schema::drop('work_day_rules');
+
+        [$v, $cards] = $this->direct();
+
+        $this->assertSame(['en' => '–', 'ms' => '–'], $v['special']);
+        $this->assertSame(['–', '–'], $cards['saturdays']['text']);
+        $this->assertNotSame('–', $v['late']['en']);
     }
 }

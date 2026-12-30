@@ -78,7 +78,7 @@
         <div class="uj-sh-note">
             {!! $infoIcon !!}
             @if ($guide)
-                <div x-text="$store.ui.lang==='en' ? 'This is the setup guide again, for reference. Steps marked Not done are still open and can be done any time; Settings stays as it is. Every Set up or Edit opens the same screen as in Settings.' : 'Ini panduan persediaan semula, untuk rujukan. Langkah bertanda Belum siap masih terbuka dan boleh dibuat bila-bila masa; Tetapan kekal seperti biasa. Setiap Sedia atau Sunting membuka skrin yang sama seperti dalam Tetapan.'">This is the setup guide again, for reference.</div>
+                <div x-text="$store.ui.lang==='en' ? 'This is the setup guide again. Steps marked Not done are still open: do them any time, and tick optional ones with Mark done. Settings stays as it is. Every Set up or Edit opens the same screen as in Settings.' : 'Ini panduan persediaan semula. Langkah bertanda Belum siap masih terbuka: buat bila-bila masa, dan tandakan langkah pilihan dengan Tanda siap. Tetapan kekal seperti biasa. Setiap Sedia atau Sunting membuka skrin yang sama seperti dalam Tetapan.'">This is the setup guide again.</div>
             @else
                 <div x-html="$store.ui.lang==='en' ? @js('<b>When this page changes:</b> after the 6 required steps are done and you press <b>Finish setup</b>, this page becomes <b>Settings</b>. Optional steps can be done later: the guide opens again from Settings. Until then, <b>All settings</b> is always one click away.') : @js('<b>Bila halaman ini berubah:</b> selepas 6 langkah wajib siap dan anda tekan <b>Selesai persediaan</b>, halaman ini menjadi <b>Tetapan</b>. Langkah pilihan boleh disiapkan kemudian: panduan dibuka semula dari Tetapan. Sebelum itu, <b>Semua tetapan</b> sentiasa satu klik sahaja.')"><b>When this page changes:</b> after the 6 required steps are done and you press <b>Finish setup</b>, this page becomes <b>Settings</b>.</div>
             @endif
@@ -127,7 +127,8 @@
                                 <button type="button" @click="o = true; ld = true" class="uj-btn-ghost uj-sh-btn"
                                         x-text="$store.ui.lang==='en' ? @js($step['done'] ? 'Edit' : 'Set up') : @js($step['done'] ? 'Sunting' : 'Sedia')">{{ $step['done'] ? 'Edit' : 'Set up' }}</button>
                             @endif
-                            @unless ($step['auto'] || $guide)
+                            {{-- The reopened guide keeps Mark done / Undo for the optional steps (same server rule). --}}
+                            @unless ($step['auto'] || ($guide && $step['critical']))
                                 <form method="post" action="{{ route('setup.step') }}" style="margin:0;">
                                     @csrf
                                     <input type="hidden" name="step" value="{{ $step['key'] }}">
