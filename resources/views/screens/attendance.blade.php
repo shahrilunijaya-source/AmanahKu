@@ -140,6 +140,19 @@
               justPunched: {{ session('clock_ok') ? 'true' : 'false' }},
               geoError: '',
               geoShort: '',
+              // Why the last punch never landed: '' when nothing is pending, else closed (sheet
+              // cancelled), offline, expired (signed out), failed (server did not answer),
+              // lost (sent but never confirmed), refused (the server said no) or resume (back
+              // after signing in again). Drives the 'you have not clocked out yet' line.
+              notSent: '',
+              // The server answered the last punch with a refusal or a note, so a punch that
+              // left the page and came back still open was refused, not lost.
+              serverAnswered: {{ (session('attendance_justify') || session('attendance_photo') || session('info') || session('error') || $errors->any()) ? 'true' : 'false' }},
+              tokenUrl: @js(route('attendance.token')),
+              screenUrl: @js(route('app.screen', 'attendance')),
+              // The largest selfie this host will accept, with headroom for the rest of the
+              // form. PHP's own upload_max_filesize (2MB on production) is usually the floor.
+              photoBudget: {{ (int) floor(min(\Illuminate\Http\UploadedFile::getMaxFilesize(), 4096 * 1024) * 0.9) }},
               geoDetail: '',
               // [type, label, lat, lng, radius] for every geofenced branch and client site.
               sites: @js($geofencedSites ?? []),
@@ -170,6 +183,12 @@
                   if (this.serverJustify) {
                       this.openPunchSheet(null, null, true, this.workMode === 'site_visit' ? 'site_visit' : 'reason_needed');
                   }
+                  this.readSendMark();
+                  // Back from the browser's own error page (connection dropped mid-send): the
+                  // page comes out of the back/forward cache with the spinner still running.
+                  window.addEventListener('pageshow', (e) => {
+                      if (e.persisted) { this.submitting = false; this.readSendMark(); }
+                  });
                   this.tick();
                   setInterval(() => this.tick(), 1000);
                   if (!window.isSecureContext) {
@@ -352,10 +371,83 @@
                   // real null, which is what marks the punch as having no location at all.
                   this.$refs.lat.value = noFix ? '' : lat;
                   this.$refs.lng.value = noFix ? '' : lng;
+                  this.send();
+              },
+              /**
+               * Fetch a fresh CSRF token, then post the form. A page left open for hours holds
+               * a token its session no longer knows, and posting it ended on a bare 'Page
+               * Expired' with the punch and the selfie gone. The fetch is also the network
+               * check: with no connection nothing is sent and the page says so, instead of
+               * handing over to the browser's own offline page.
+               */
+              async send() {
+                  this.notSent = '';
+                  const ctl = new AbortController();
+                  const timer = setTimeout(() => ctl.abort(), 15000);
+                  let res;
+                  try {
+                      res = await fetch(this.tokenUrl, { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store', redirect: 'manual', signal: ctl.signal });
+                  } catch (e) {
+                      return this.stopSend('offline');
+                  } finally {
+                      clearTimeout(timer);
+                  }
+                  let token = null;
+                  // Signed out answers 401; a session that lost its workspace is redirected, and
+                  // that redirect is not followed (redirect: manual), it reads as signed out too.
+                  if (res.ok && !res.redirected) { try { token = (await res.json()).token; } catch (e) {} }
+                  if (!token) { return this.stopSend(res.status >= 500 || res.status === 429 ? 'failed' : 'expired'); }
+                  this.$refs.form.querySelector('input[name=_token]').value = token;
+                  document.querySelector('meta[name=csrf-token]')?.setAttribute('content', token);
+                  // Cleared by the next load of this page. Still here with the same punch on
+                  // offer means the post never got its answer (see readSendMark).
+                  sessionStorage.setItem('amanahku:clock-send', this.action);
                   // Named ref, not $el: proceed() also runs from the selfie input's change
                   // handler and from the camera modal, where $el is that element rather than
                   // the form, and $el.submit() is then not a function at all.
                   this.$refs.form.submit();
+              },
+              stopSend(kind) {
+                  this.submitting = false;
+                  this.notSent = kind;
+              },
+              /** A punch sent from this tab that the page still offers was never confirmed. */
+              readSendMark() {
+                  const mark = sessionStorage.getItem('amanahku:clock-send');
+                  sessionStorage.removeItem('amanahku:clock-send');
+                  if (mark === this.action) { this.notSent = this.serverAnswered ? 'refused' : 'lost'; }
+                  if (mark === 'resume-' + this.action) { this.notSent = 'resume'; }
+              },
+              /** Signed out: sign in again and come straight back to this screen. */
+              signInAgain() {
+                  sessionStorage.setItem('amanahku:clock-send', 'resume-' + this.action);
+                  window.location.href = this.screenUrl;
+              },
+              /** The 'not clocked out yet' line: what happened, and what to do next. */
+              notSentText(lang) {
+                  const out = this.action === 'out';
+                  const head = lang === 'en'
+                      ? (out ? 'You have not clocked out yet.' : 'You have not clocked in yet.')
+                      : (out ? 'Anda belum clock out.' : 'Anda belum clock in.');
+                  const en = {
+                      closed: 'The window was closed before anything was sent.',
+                      offline: 'There is no connection, so nothing was sent. Check your signal and try again.',
+                      expired: 'You were signed out, so nothing was sent. Sign in again and you will come straight back here.',
+                      failed: 'The server did not answer, so nothing was sent. Try again in a moment.',
+                      lost: 'The last attempt never got an answer from the server. Try again.',
+                      refused: 'See the message on this screen, then try again.',
+                      resume: out ? 'Tap Clock out to finish your day.' : 'Tap Clock in to start your day.',
+                  };
+                  const ms = {
+                      closed: 'Tetingkap ditutup sebelum apa-apa dihantar.',
+                      offline: 'Tiada sambungan, jadi tiada apa dihantar. Semak isyarat anda dan cuba lagi.',
+                      expired: 'Anda telah log keluar, jadi tiada apa dihantar. Log masuk semula dan anda akan kembali terus ke sini.',
+                      failed: 'Pelayan tidak menjawab, jadi tiada apa dihantar. Cuba lagi sebentar lagi.',
+                      lost: 'Cubaan terakhir tidak mendapat jawapan daripada pelayan. Cuba lagi.',
+                      refused: 'Lihat mesej pada skrin ini, kemudian cuba lagi.',
+                      resume: out ? 'Tekan Clock out untuk menamatkan hari anda.' : 'Tekan Clock in untuk memulakan hari anda.',
+                  };
+                  return head + ' ' + ((lang === 'en' ? en : ms)[this.notSent] ?? '');
               },
               /**
                * Clock with no coordinates. Offered ONLY after the browser has actually failed
@@ -370,6 +462,7 @@
                   if (this.submitting) return;
                   this.submitting = true;
                   this.attempted = true;
+                  this.notSent = '';
                   this.geoError = '';
                   if (!navigator.geolocation) { this.geoFail('unsupported'); return; }
                   // Browsers refuse geolocation outside a secure context and report it as
@@ -785,15 +878,38 @@
                       this.submitting = false;
                       return;
                   }
-                  this.drawScaled(v, v.videoWidth, v.videoHeight, true);
-                  c.toBlob((blob) => {
-                      if (!blob) { this.camError = 'Capture failed, try again.'; return; }
+                  this.encodeUnder(v, v.videoWidth, v.videoHeight, true, (blob) => {
+                      if (!blob) { this.camError = this.tooLargeText(); this.submitting = false; return; }
                       this.setPhoto(new File([blob], 'selfie.jpg', { type: 'image/jpeg' }));
                       this.photoReq = false;
                       if (after) { after(); return; }
                       this.closeCam();
                       this.resumeAfterSelfie();
-                  }, 'image/jpeg', 0.85);
+                  });
+              },
+              /**
+               * JPEG-encode the source smaller and smaller until it fits photoBudget. 1600px
+               * at 0.85 is usually a few hundred KB, but a detailed scene or a phone that
+               * encodes loosely can pass 2MB, and over the host's limit PHP throws the file
+               * away and the punch is refused. Hands back null when even the last step is
+               * too big.
+               */
+              encodeUnder(source, width, height, mirror, done) {
+                  const steps = [[1600, 0.85], [1600, 0.7], [1200, 0.7], [900, 0.6], [640, 0.5]];
+                  const tryStep = (i) => {
+                      this.drawScaled(source, width, height, mirror, steps[i][0]);
+                      this.$refs.canvas.toBlob((blob) => {
+                          if (blob && blob.size <= this.photoBudget) { done(blob); return; }
+                          if (i + 1 < steps.length) { tryStep(i + 1); return; }
+                          done(null);
+                      }, 'image/jpeg', steps[i][1]);
+                  };
+                  tryStep(0);
+              },
+              tooLargeText() {
+                  return this.$store.ui.lang === 'en'
+                      ? 'This photo cannot be sent: it is too large or in a format this phone cannot shrink. Take the selfie with the camera on this screen instead.'
+                      : 'Gambar ini tidak boleh dihantar: ia terlalu besar atau dalam format yang telefon ini tidak boleh kecilkan. Ambil selfie dengan kamera pada skrin ini.';
               },
               /**
                * Draw a camera frame or a picked photo onto the shared canvas, never wider or
@@ -804,9 +920,9 @@
                * 1600px stays legible as proof of who was standing there and lands in the
                * hundreds of kilobytes; an uncapped 4K front camera does not.
                */
-              drawScaled(source, width, height, mirror = false) {
+              drawScaled(source, width, height, mirror = false, maxSide = 1600) {
                   const c = this.$refs.canvas;
-                  const scale = Math.min(1, 1600 / Math.max(width, height));
+                  const scale = Math.min(1, maxSide / Math.max(width, height));
                   c.width = Math.round(width * scale);
                   c.height = Math.round(height * scale);
                   const ctx = c.getContext('2d');
@@ -837,16 +953,21 @@
                   if (!file) { this.setPhoto(null); return; }
                   const img = new Image();
                   const src = URL.createObjectURL(file);
+                  // The original goes up untouched only when the server would take it as it is.
+                  const asIs = () => {
+                      if (file.size <= this.photoBudget && /^image\/(jpeg|png|webp)$/.test(file.type)) { this.usePhoto(file); return; }
+                      this.setPhoto(null);
+                      this.camError = this.tooLargeText();
+                  };
                   img.onload = () => {
                       URL.revokeObjectURL(src);
-                      this.drawScaled(img, img.width, img.height);
-                      this.$refs.canvas.toBlob((blob) => {
-                          this.usePhoto(blob ? new File([blob], 'selfie.jpg', { type: 'image/jpeg' }) : file);
-                      }, 'image/jpeg', 0.85);
+                      this.encodeUnder(img, img.width, img.height, false, (blob) => {
+                          if (blob) { this.usePhoto(new File([blob], 'selfie.jpg', { type: 'image/jpeg' })); return; }
+                          asIs();
+                      });
                   };
                   // A format this browser cannot decode (HEIC anywhere but Safari) never loads.
-                  // Send the original and let the server's own rule produce the message.
-                  img.onerror = () => { URL.revokeObjectURL(src); this.usePhoto(file); };
+                  img.onerror = () => { URL.revokeObjectURL(src); asIs(); };
                   img.src = src;
               },
               /** Accept a chosen file and carry on with whatever punch was waiting on it. */
@@ -854,6 +975,11 @@
                   this.setPhoto(file);
                   this.photoReq = false;
                   if (! this.sheetNeed) { this.resumeAfterSelfie(); }
+              },
+              /** Closing the sheet on a punch that was waiting on it leaves the punch unsent. */
+              cancelSheet() {
+                  if (this.sheetNeed) { this.notSent = 'closed'; }
+                  this.closeCam();
               },
               closeCam() {
                   if (this.stream) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; }
@@ -1025,6 +1151,12 @@
                 </div>
             @endif
         </div>
+        <div x-show="notSent" x-cloak role="alert" style="color:var(--red-active);font-size:12px;margin-top:8px;line-height:1.45;text-align:left;font-weight:600;">
+            <div x-text="notSentText($store.ui.lang)"></div>
+            <button type="button" class="uj-at-ghost" x-show="notSent === 'expired'" style="margin-top:8px;"
+                    @click="signInAgain()"
+                    x-text="$store.ui.lang==='en' ? 'Sign in again' : 'Log masuk semula'"></button>
+        </div>
         @error('latitude')<div style="color:var(--red-active);font-size:11.5px;margin-top:7px;line-height:1.45;text-align:left;">{{ $message }}</div>@enderror
 
         {{-- One line, never two. A demand for a selfie gets the bilingual instruction; a photo
@@ -1048,7 +1180,7 @@
                  stylesheet. An inline `display:flex` is gone for good after the first hide,
                  and the sheet reopens as a block stuck to the top-left. --}}
             <div x-show="camOpen" x-cloak class="uj-at-sheet-wrap"
-                 @keydown.escape.window="closeCam()" @click.self="closeCam()"
+                 @keydown.escape.window="if (camOpen) cancelSheet()" @click.self="cancelSheet()"
                  role="dialog" aria-modal="true" aria-labelledby="uj-at-sheet-title">
                 <div class="uj-at-sheet">
                     <h2 id="uj-at-sheet-title" x-text="sheetTitle($store.ui.lang)">Take a selfie</h2>
@@ -1081,7 +1213,7 @@
                     </div>
 
                     <div class="uj-at-sheet-acts">
-                        <button type="button" class="uj-btn-ghost" @click="closeCam()"
+                        <button type="button" class="uj-btn-ghost" @click="cancelSheet()"
                                 x-text="$store.ui.lang==='en' ? 'Cancel' : 'Batal'">Cancel</button>
                         <button type="button" class="uj-btn-primary" x-show="!sheetNeed" @click="capture()"
                                 x-text="$store.ui.lang==='en' ? 'Capture' : 'Tangkap'">Capture</button>
