@@ -55,6 +55,54 @@
             </div>
         @endif
 
+        {{-- Scheduled jobs (ScheduleHealth): the cron is ours to watch but not ours to see.
+             A stopped cron shows here as every row going overdue. --}}
+        @php $lateJobs = collect($scheduledJobs)->filter(fn ($j) => $j['overdue'] || ! $j['ok'])->count(); @endphp
+        <details style="background:var(--surface,#fff);border:1px solid {{ $lateJobs ? '#f0d9a8' : 'var(--hairline,#e6e6ec)' }};border-radius:14px;margin-bottom:20px;font-size:14px;" @if ($lateJobs) open @endif>
+            <summary style="cursor:pointer;padding:14px 18px;font-weight:600;color:var(--ink);">
+                Scheduled jobs <span style="font-weight:400;color:var(--muted);">· Tugas berjadual</span>
+                <span style="font-weight:400;color:{{ $lateJobs ? '#7a4f10' : 'var(--muted)' }};margin-left:6px;">
+                    @if ($scheduledJobs === [])
+                        No job has reported yet · Belum ada laporan
+                    @elseif ($lateJobs)
+                        {{ $lateJobs }} need a look · perlu disemak
+                    @else
+                        All on time · Semua tepat masa
+                    @endif
+                </span>
+            </summary>
+            @if ($scheduledJobs === [])
+                <p style="margin:0;padding:0 18px 16px;color:var(--muted);line-height:1.6;">Jobs appear after their first run. If this stays empty, the server cron (<code>schedule:run</code>) is probably not set up: ask the operations team.</p>
+            @else
+                <table style="width:100%;border-collapse:collapse;">
+                    <thead>
+                        <tr style="background:var(--hairline-soft);">
+                            <th style="text-align:left;padding:9px 18px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;">Job</th>
+                            <th style="text-align:left;padding:9px 18px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;">Last run</th>
+                            <th style="text-align:left;padding:9px 18px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;">State</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($scheduledJobs as $job)
+                            <tr style="border-top:1px solid var(--hairline,#e6e6ec);" data-job="{{ $job['name'] }}">
+                                <td style="padding:9px 18px;font-family:var(--mono,monospace);font-size:12.5px;color:var(--ink);overflow-wrap:anywhere;min-width:9em;">{{ $job['name'] }}</td>
+                                <td style="padding:9px 18px;color:var(--muted);">{{ $job['ran_at']->format('d/m/Y H:i') }}</td>
+                                <td style="padding:9px 18px;white-space:nowrap;">
+                                    @if (! $job['ok'])
+                                        <span style="color:var(--red);font-weight:600;">Failed · Gagal</span>
+                                    @elseif ($job['overdue'])
+                                        <span style="color:#7a4f10;font-weight:600;">Overdue · Lewat</span>
+                                    @else
+                                        <span style="color:#0f5132;">OK</span>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            @endif
+        </details>
+
         @if (session('ok'))
             <div style="background:#eaf6f1;border:1px solid #bfe3d3;color:#0f5132;border-radius:10px;padding:14px 18px;margin-bottom:20px;font-size:14px;line-height:1.6;">{{ session('ok') }}</div>
         @endif
