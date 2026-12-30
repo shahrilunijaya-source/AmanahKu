@@ -96,8 +96,10 @@ final class LifecycleNotices
     }
 
     /**
-     * True when the employee had PCB deducted that year: in a finalized pay run, or before
-     * AmanahKu in the opening figures (take-on or TP3, the rows PcbYearToDate counts as X).
+     * True when this company deducted PCB that year: in a finalized pay run, or before
+     * AmanahKu in its take-on row. A TP3 row is a previous employer's PCB, which says nothing
+     * about ours, so it never lifts the CP22A (a needless hold is released by hand, a missed
+     * CP22A cannot be undone).
      */
     public static function onPcb(Employee $employee, int $year): bool
     {
@@ -106,7 +108,7 @@ final class LifecycleNotices
             ->whereHas('payrollRun', fn (Builder $q) => $q->withoutGlobalScopes()->where('status', 'finalized')->where('period', 'like', $year.'-%'))
             ->exists()
             || PayrollOpeningFigure::withoutGlobalScopes()->where('tenant_id', $employee->tenant_id)
-                ->where('employee_id', $employee->id)->where('year', $year)->where('pcb_paid', '>', 0)->exists();
+                ->where('employee_id', $employee->id)->where('year', $year)->where('kind', PayrollOpeningFigure::TAKEON)->where('pcb_paid', '>', 0)->exists();
     }
 
     /**

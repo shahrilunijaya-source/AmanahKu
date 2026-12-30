@@ -19,8 +19,8 @@ use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 /**
- * A leaver taxed earlier in the year outside AmanahKu (take-on or TP3 opening figures) is on
- * PCB too: no CP22A to-do and no held final pay, the same as PCB on a finalized payslip.
+ * A leaver this company taxed earlier in the year before AmanahKu (take-on opening figures) is
+ * on PCB too: no CP22A to-do and no held final pay, the same as PCB on a finalized payslip.
  */
 class Cp22aOpeningPcbTest extends TestCase
 {
@@ -85,14 +85,26 @@ class Cp22aOpeningPcbTest extends TestCase
         $this->assertFalse((bool) $this->finalPay($emp->fresh())->held_for_cp22a);
     }
 
-    public function test_pcb_only_in_a_previous_employers_tp3_counts_the_same_way_as_pcb_year_to_date(): void
+    public function test_pcb_only_in_a_previous_employers_tp3_does_not_count_and_the_final_pay_is_held(): void
     {
         $emp = $this->employee();
         $this->opening($emp, 300, kind: PayrollOpeningFigure::TP3);
         $this->leave($emp);
 
-        $this->assertTrue(LifecycleNotices::onPcb($emp, 2026));
-        $this->assertNull($this->cp22a($emp));
+        $this->assertFalse(LifecycleNotices::onPcb($emp, 2026));
+        $this->assertNotNull($this->cp22a($emp));
+        $this->assertTrue((bool) $this->finalPay($emp->fresh())->held_for_cp22a);
+    }
+
+    public function test_tp3_pcb_saved_after_the_last_working_day_leaves_the_open_cp22a(): void
+    {
+        $emp = $this->employee();
+        $this->leave($emp);
+
+        $this->post(route('payroll.opening'), ['employee_id' => $emp->id, 'year' => 2026, 'kind' => 'tp3', 'previous_employer' => 'Old Co', 'gross' => 15000, 'epf' => 1650, 'pcb_paid' => 450])
+            ->assertSessionHasNoErrors();
+
+        $this->assertNotNull($this->cp22a($emp));
     }
 
     public function test_pcb_only_on_a_finalized_payslip_still_counts(): void
