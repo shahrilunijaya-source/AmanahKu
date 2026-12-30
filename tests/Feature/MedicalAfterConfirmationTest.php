@@ -4,11 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\Claim;
 use App\Models\Employee;
+use App\Models\ProbationReview;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\FeatureManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -233,5 +235,26 @@ class MedicalAfterConfirmationTest extends TestCase
 
         $page = $this->actingAs($director->user)->withSession(['current_tenant' => $this->tenant->id])->get('/app/claim-approvals')->assertOk();
         $this->assertStringNotContainsString('data-medical-note', $page->getContent());
+    }
+
+    public function test_confirming_on_the_probation_screen_counts_from_the_decision_date(): void
+    {
+        Carbon::setTestNow('2026-12-10 09:00:00');
+        $hr = $this->member('hr');
+        $staff = $this->member('employee', ['status' => 'probation']);
+        $review = ProbationReview::create([
+            'tenant_id' => $this->tenant->id, 'employee_id' => $staff->id, 'start_date' => '2026-09-01',
+            'end_date' => '2026-11-30', 'length_days' => 90, 'status' => 'active',
+        ]);
+
+        // The Probation screen sets status active but leaves confirmed_at empty.
+        $this->actingAs($hr->user)->withSession(['current_tenant' => $this->tenant->id])
+            ->post("/app/probation/{$review->id}/decide", ['decision' => 'confirm'])->assertRedirect();
+        $this->assertNull($staff->fresh()->confirmed_at);
+
+        $this->file($staff, 'medical', '2026-12-09')->assertSessionHasErrors('date');
+        $this->assertStringContainsString('10/12/2026', session('errors')->first('date'));
+        $this->file($staff, 'medical', '2026-12-10')->assertSessionHasNoErrors();
+        $this->actingAs($staff->user)->get('/app/claims')->assertSee("medFrom: '2026-12-10'", false);
     }
 }

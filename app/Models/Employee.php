@@ -584,7 +584,7 @@ class Employee extends Model
     /**
      * Why a medical claim for this person is refused, as [en, ms], or null when it may go ahead.
      * Probation: none. Confirmed: only receipts dated on or after confirmed_at. Not on probation
-     * with no confirmed_at (older or imported records): allowed. The yearly cap and
+     * with no confirmed_at and no confirmed probation review (older or imported records): allowed. The yearly cap and
      * Claim::medicalLastDate() are checked apart. A null $receiptDate asks about medical as a
      * whole; $short gives the note a verifier or approver sees.
      *
@@ -598,15 +598,29 @@ class Employee extends Model
                 : ['en' => 'Medical claims open after your confirmation.', 'ms' => 'Tuntutan perubatan dibuka selepas anda disahkan dalam jawatan.'];
         }
 
-        if ($receiptDate === null || $this->confirmed_at === null || Carbon::parse($receiptDate)->toDateString() >= $this->confirmed_at->toDateString()) {
+        $confirmedOn = $this->medicalConfirmedOn();
+        if ($receiptDate === null || $confirmedOn === null || Carbon::parse($receiptDate)->toDateString() >= $confirmedOn) {
             return null;
         }
 
-        $on = $this->confirmed_at->format('d/m/Y');
+        $on = Carbon::parse($confirmedOn)->format('d/m/Y');
 
         return $short
             ? ['en' => 'Receipt dated before confirmation on '.$on, 'ms' => 'Resit bertarikh sebelum pengesahan pada '.$on]
             : ['en' => 'Medical claims are only for receipts dated from your confirmation on '.$on.'.', 'ms' => 'Tuntutan perubatan hanya untuk resit bertarikh mulai pengesahan anda pada '.$on.'.'];
+    }
+
+    /**
+     * The confirmation date (Y-m-d) medical receipts count from, or null when none is known.
+     * Confirming on the Probation screen leaves confirmed_at empty, so its decision date stands in.
+     */
+    public function medicalConfirmedOn(): ?string
+    {
+        $decided = $this->confirmed_at === null
+            ? ProbationReview::where('tenant_id', $this->tenant_id)->where('employee_id', $this->id)->where('status', 'confirmed')->latest('decided_at')->value('decided_at')
+            : null;
+
+        return ($this->confirmed_at ?? ($decided ? Carbon::parse($decided) : null))?->toDateString();
     }
 
     /**

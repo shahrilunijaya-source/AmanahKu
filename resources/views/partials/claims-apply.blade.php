@@ -48,7 +48,7 @@
     ] : ['en' => '', 'ms' => ''];
     // Medical waits for confirmation (Employee::medicalClaimRefusal), for the person the claim is for.
     $medShut = $applyFor?->medicalClaimRefusal();
-    $medFrom = $applyFor?->confirmed_at?->toDateString();
+    $medFrom = $applyFor?->medicalConfirmedOn();
     $medFromMsg = $medFrom ? $applyFor->medicalClaimRefusal(\Illuminate\Support\Carbon::parse($medFrom)->subDay()->toDateString()) : null;
 @endphp
 
