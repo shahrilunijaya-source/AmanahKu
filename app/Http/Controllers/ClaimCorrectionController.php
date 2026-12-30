@@ -159,13 +159,15 @@ class ClaimCorrectionController extends Controller
                 return null;
             }
 
-            // Off the payslip (or at its new amount). HR's claims figure is cleared so it cannot
-            // bring the old sum back; the existing recalculation then puts net pay in step.
+            // Off the payslip (or at its new amount). HR's claims figure above 0 is cleared so it
+            // cannot bring the old sum back; a 0 (pay no claims now) stays 0, or the payslip's
+            // other claims would start being paid. The recalculation then puts net pay in step.
             $ids = array_values(array_filter($payslip->claim_ids ?? [], fn ($id) => (int) $id !== $claim->id || ($changes['status'] ?? null) !== 'cancelled'));
+            $keepsZero = $payslip->claims_reimbursement_override !== null && (float) $payslip->claims_reimbursement_override === 0.0;
             $payslip->forceFill([
                 'claim_ids' => $ids ?: null,
-                'claims_reimbursement' => round((float) Claim::whereIn('id', $ids)->sum('amount'), 2),
-                'claims_reimbursement_override' => null,
+                'claims_reimbursement' => $keepsZero ? 0.0 : round((float) Claim::whereIn('id', $ids)->sum('amount'), 2),
+                'claims_reimbursement_override' => $keepsZero ? 0.0 : null,
             ])->save();
             // Only these four values reach the recalculation, whatever else was posted (form or JSON).
             $values = [

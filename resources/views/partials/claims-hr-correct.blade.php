@@ -53,7 +53,9 @@
                     <label class="uj-hrc-reason"><span x-text="$store.ui.lang==='en' ? 'Reason (the claimant sees it)' : 'Sebab (dilihat oleh penuntut)'">Reason (the claimant sees it)</span>
                         <textarea name="hr_reason" rows="2" maxlength="500" required class="uj-lv-in"></textarea></label>
                     <p class="uj-hrc-eff" data-hr-effect x-text="mode === 'correct' ? ($store.ui.lang==='en' ? @js($effect['correct'][0]) : @js($effect['correct'][1])) : ($store.ui.lang==='en' ? @js($effect['cancel'][0]) : @js($effect['cancel'][1]))">{{ $effect['cancel'][0] }}</p>
-                    @if ($override !== null)
+                    @if ($override !== null && $override == 0.0)
+                        <p class="uj-hrc-eff" data-hr-override-zero x-text="$store.ui.lang==='en' ? 'HR set claims on that payslip to RM 0.00; it stays at 0.' : 'HR tetapkan tuntutan pada slip gaji itu RM 0.00; ia kekal 0.'"></p>
+                    @elseif ($override !== null)
                         <p class="uj-hrc-eff" data-hr-override x-text="$store.ui.lang==='en' ? @js('The claims figure HR typed on that payslip (RM '.number_format($override, 2).') is cleared.') : @js('Angka tuntutan yang HR taip pada slip gaji itu (RM '.number_format($override, 2).') dikosongkan.')"></p>
                     @endif
                     <div class="uj-hrc-btns">

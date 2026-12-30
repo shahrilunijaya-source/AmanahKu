@@ -114,6 +114,22 @@ class ClaimHrCorrectionTest extends TestCase
         $this->as($this->staff)->get('/app/claims?tab=mine')->assertOk()
             ->assertSee('Cancelled by HR, Hidayah')->assertSee(': Duplicate receipt.')
             ->assertDontSee('You cancelled this claim.');
+        // The All claims row and its CSV name HR too, never the claimant.
+        $this->as($this->hr)->get('/app/claims?tab=all&pm=2026-12')->assertOk()
+            ->assertSee('Cancelled by HR, Hidayah')->assertSee('Dibatalkan oleh HR, Hidayah')
+            ->assertDontSee('Cancelled by the claimant')->assertDontSee('Dibatalkan oleh penuntut');
+        $csv = $this->as($this->hr)->get('/app/claims/export?pm=2026-12')->assertOk()->streamedContent();
+        $this->assertStringContainsString('by HR, Hidayah', $csv);
+        $this->assertStringNotContainsString('by the claimant', $csv);
+    }
+
+    public function test_a_claimant_cancel_still_names_the_claimant_in_all_claims(): void
+    {
+        $claim = $this->claim(30, 'expense');
+        $this->as($this->staff)->post("/app/claims/{$claim->id}/cancel")->assertSessionHasNoErrors();
+
+        $this->as($this->hr)->get('/app/claims?tab=all&pm=2026-12')->assertOk()
+            ->assertSee('Cancelled by the claimant')->assertDontSee('Cancelled by HR');
     }
 
     public function test_a_reason_is_required(): void
@@ -248,6 +264,30 @@ class ClaimHrCorrectionTest extends TestCase
         $this->assertSame(70.0, $after->claims_reimbursement);
         $this->assertEqualsWithDelta($before->net_pay - 30, $after->net_pay, 0.001);
         fwrite(STDERR, sprintf("\n[draft correct] payslip net before RM %.2f, after RM %.2f\n", $before->net_pay, $after->net_pay));
+    }
+
+    public function test_a_claims_figure_of_0_stays_0_when_one_claim_is_cancelled(): void
+    {
+        $other = $this->claim(150, 'expense');
+        $claim = $this->claim(100);
+        $run = $this->draftRun();
+        $slip = $this->slip($run);
+        $this->as($this->hr)->post("/app/payroll/payslips/{$slip->id}", ['bonus' => 0, 'claims_reimbursement_override' => 0])->assertSessionHasNoErrors();
+        $before = $slip->fresh();
+        $this->assertSame(0.0, $before->claims_reimbursement);
+        $this->as($this->hr)->get('/app/claims?tab=all')->assertSee('data-hr-override-zero', false)->assertDontSee('data-hr-override=', false);
+
+        $this->as($this->hr)->post("/app/claims/{$claim->id}/hr-cancel", ['hr_reason' => 'Not covered'])->assertSessionHasNoErrors();
+
+        $after = $slip->fresh();
+        $this->assertSame(0.0, $after->claims_reimbursement_override);
+        $this->assertSame(0.0, $after->claims_reimbursement);
+        $this->assertSame([$other->id], $after->claim_ids);
+        $this->assertEqualsWithDelta($before->net_pay, $after->net_pay, 0.001);
+
+        $this->as($this->hr)->post("/app/payroll/runs/{$run->id}/finalize")->assertSessionHasNoErrors();
+        $this->assertSame('approved', $other->fresh()->status);
+        $this->assertNull($other->fresh()->paid_at);
     }
 
     public function test_a_finalised_run_is_refused_with_the_way_out_and_works_after_unlock(): void

@@ -142,9 +142,27 @@ final class ClaimLedger
             'verified' => ['chip' => self::STAGE_NAMES['verified'], 'note' => $waiting()],
             'paid' => ['chip' => $meta['paidOn'] ? ['Paid '.$day($meta['paidOn'])[0], 'Dibayar '.$day($meta['paidOn'])[1]] : self::STAGE_NAMES['paid'], 'note' => $none],
             'rejected' => ['chip' => self::STAGE_NAMES['rejected'], 'note' => $c->rejectedBy?->name ? ['by '.$c->rejectedBy->name, 'oleh '.$c->rejectedBy->name] : $none],
-            'cancelled' => ['chip' => self::STAGE_NAMES['cancelled'], 'note' => ['by the claimant', 'oleh penuntut']],
+            'cancelled' => ['chip' => self::STAGE_NAMES['cancelled'], 'note' => self::cancelledBy($c, ['by HR, ', 'oleh HR, '], ['by the claimant', 'oleh penuntut'])],
             default => ['chip' => self::STAGE_NAMES[$meta['stage']] ?? [ucfirst($meta['stage']), ucfirst($meta['stage'])], 'note' => $none],
         };
+    }
+
+    /**
+     * Who cancelled it: HR by name when HR cancelled it after approval (ClaimCorrectionController),
+     * else the claimant, the only other person who can.
+     *
+     * @param  array{0: string, 1: string}  $hrPrefix
+     * @param  array{0: string, 1: string}  $claimant
+     * @return array{0: string, 1: string}
+     */
+    private static function cancelledBy(Claim $c, array $hrPrefix, array $claimant): array
+    {
+        if ($c->hr_changed_at === null) {
+            return $claimant;
+        }
+        $name = $c->hrChangedBy->name ?? 'HR';
+
+        return [$hrPrefix[0].$name, $hrPrefix[1].$name];
     }
 
     /** The claimant's first name, as the cards and rows use it ("Ravi"). */
@@ -236,7 +254,7 @@ final class ClaimLedger
             $meta['stage'] === 'paid' => $line(['Paid', 'Dibayar'], 'success'),
             $meta['stage'] === 'rejected' => $line($c->rejectedBy?->name
                 ? ['Rejected by '.$c->rejectedBy->name, 'Ditolak oleh '.$c->rejectedBy->name] : ['Rejected', 'Ditolak'], 'error'),
-            $meta['stage'] === 'cancelled' => $line(['Cancelled by the claimant', 'Dibatalkan oleh penuntut'], 'muted'),
+            $meta['stage'] === 'cancelled' => $line(self::cancelledBy($c, ['Cancelled by HR, ', 'Dibatalkan oleh HR, '], ['Cancelled by the claimant', 'Dibatalkan oleh penuntut']), 'muted'),
             default => $line(self::STAGE_NAMES[$meta['stage']] ?? [ucfirst($meta['stage']), ucfirst($meta['stage'])], 'muted'),
         };
     }
