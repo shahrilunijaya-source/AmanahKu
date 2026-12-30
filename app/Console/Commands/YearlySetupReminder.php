@@ -25,7 +25,7 @@ class YearlySetupReminder extends Command
 {
     protected $signature = 'hr:yearly-setup-reminder';
 
-    protected $description = 'From 1 November, bell HR once about next year\'s missing holidays, special work days or a passed medical claim last date.';
+    protected $description = 'From 1 November, bell HR once about next year\'s missing holidays, special work days or a medical claim last date that ends before next year is out.';
 
     public function handle(CurrentTenant $context): int
     {
@@ -95,12 +95,13 @@ class YearlySetupReminder extends Command
         }
 
         $medical = Claim::medicalLastDate($tenant);
-        // Only in the year it ended: a company that moved to a medical panel on purpose is told once, not every November.
-        if ($medical !== null && $medical < $today->toDateString() && str_starts_with($medical, $today->year.'-')) {
+        // Told once a year (dedupe key) whenever the last date stops before the end of next
+        // year, including 31 Dec this year. A company on a medical panel just ignores it.
+        if ($medical !== null && $medical < $next.'-12-31') {
             $shown = Carbon::parse($medical)->format('d/m/Y');
             $gaps['medical-date'] = [
-                'Medical claim last date has passed · Tarikh akhir tuntutan perubatan sudah lepas',
-                "Set to {$shown}, so staff cannot claim medical. Change it if they should. · Ditetapkan {$shown}, jadi staf tidak boleh menuntut perubatan. Tukar jika perlu.",
+                "Medical claims do not cover {$next} · Tuntutan perubatan tidak meliputi {$next}",
+                "The last date is {$shown}. Change it if staff should claim medical in {$next}. · Tarikh akhir ialah {$shown}. Tukar jika staf patut boleh menuntut perubatan pada {$next}.",
                 route('app.screen', 'claims-settings').'#ucs-medical-last',
             ];
         }
