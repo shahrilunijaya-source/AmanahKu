@@ -331,9 +331,30 @@ class OnboardingWizardTest extends TestCase
 
         $s = SalaryStructure::where('employee_id', $emp->id)->firstOrFail();
         $this->assertSame('Maybank', $s->bank_name);
+        $this->assertSame('MBBEMYKL', $s->bank_code); // else payroll flags "Bank not on list"
         // NRIC lives only on the employee record now (see the reconcile migration
         // 2026_08_25_200300) — no longer mirrored onto salary_structures.
         $this->assertSame('900101015555', Crypt::decryptString($emp->fresh()->getRawOriginal('nric')));
+    }
+
+    /** The bank step offers the profile's Bank list and saves a legacy or Islamic-arm name as its list bank. */
+    public function test_bank_step_uses_the_bank_list_and_saves_the_bank_code(): void
+    {
+        [$tenant] = $this->company(2);
+        app(FeatureManager::class)->setTenant($tenant, 'module.payroll', true);
+        [$user, $emp] = $this->staff($tenant, $this->essentialAttrs());
+        $this->actingAs($user)->withSession(['current_tenant' => $tenant->id]);
+
+        $this->get(route('welcome.show'))->assertOk()
+            ->assertSee('<select name="bank_name"', false)->assertSee('<option value="CIMB Bank"', false);
+
+        $this->post('/app/welcome/bank', ['bank_name' => 'CIMB Islamic Bank Berhad', 'bank_account_no' => '1', 'epf_no' => 'E', 'socso_no' => 'S'])
+            ->assertRedirect(route('welcome.show'));
+        $s = SalaryStructure::where('employee_id', $emp->id)->firstOrFail();
+        $this->assertSame(['CIMB Bank', 'CIBBMYKL'], [$s->bank_name, $s->bank_code]);
+
+        $this->post('/app/welcome/bank', ['bank_name' => 'Other', 'bank_account_no' => '1', 'epf_no' => 'E', 'socso_no' => 'S']);
+        $this->assertNull($s->fresh()->bank_code); // still flagged, never guessed
     }
 
     public function test_bank_step_404s_when_payroll_is_off(): void

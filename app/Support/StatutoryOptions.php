@@ -42,10 +42,18 @@ final class StatutoryOptions
     ];
 
     /**
+     * Islamic arms whose name holds no part of the parent's list name, keyed lower-case.
+     * The rest already carry it (Maybank Islamic, CIMB Islamic, HSBC Amanah, OCBC Al-Amin).
+     * Source: BNM list of licensed Islamic banks, where AmBank Islamic Berhad was AmIslamic Bank Berhad.
+     */
+    private const ISLAMIC_ARM_PARTS = ['amislamic' => 'AmBank'];
+
+    /**
      * The bank-list name for a typed or legacy bank name, or null when it can't be told
      * apart. Accepts the list name in any case, a short code ("MBB"), or a longer name
      * holding exactly one bank's distinctive part ("Malayan Banking Berhad (MAYBANK)").
-     * A name matching two banks ("Maybank Islamic") stays null rather than guessing.
+     * An Islamic arm ("Maybank Islamic Berhad") gives its parent bank. A name matching two
+     * banks, or none, stays null rather than guessing: this is where salaries go.
      */
     public static function bankFor(?string $typed): ?string
     {
@@ -61,10 +69,17 @@ final class StatutoryOptions
         if (isset(self::BANK_ALIASES[$key])) {
             return self::BANK_ALIASES[$key];
         }
-        // Same "distinctive part" rule as the bank_code backfill migration ("Bank Islam" -> "islam").
-        $hits = array_values(array_filter(array_keys(self::BANK_CODES), fn (string $name) => str_contains(
-            $key, mb_strtolower((string) preg_replace('/(^Bank |\s+Bank$)/', '', $name)),
-        )));
+        // Same "distinctive part" rule as the bank_code backfill migration ("Bank Islam" -> "islam"),
+        // except "islam" inside "Islamic" is another bank's Islamic arm, not Bank Islam.
+        $hits = array_filter(array_keys(self::BANK_CODES), fn (string $name) => preg_match(
+            '/'.preg_quote(mb_strtolower((string) preg_replace('/(^Bank |\s+Bank$)/', '', $name)), '/').'(?!ic)/u', $key,
+        ) === 1);
+        foreach (self::ISLAMIC_ARM_PARTS as $part => $parent) {
+            if (str_contains($key, $part)) {
+                $hits[] = $parent;
+            }
+        }
+        $hits = array_values(array_unique($hits));
 
         return count($hits) === 1 ? $hits[0] : null;
     }
