@@ -6,6 +6,7 @@ namespace App\Services\Payroll;
 
 use App\Models\Employee;
 use App\Models\PayrollNotice;
+use App\Models\PayrollOpeningFigure;
 use App\Models\Payslip;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -94,13 +95,34 @@ final class LifecycleNotices
         $this->open($employee, 'cp22a', $dueOn);
     }
 
-    /** True when the employee had PCB deducted in a finalized pay run of that year. */
+    /**
+     * True when the employee had PCB deducted that year: in a finalized pay run, or before
+     * AmanahKu in the opening figures (take-on or TP3, the rows PcbYearToDate counts as X).
+     */
     public static function onPcb(Employee $employee, int $year): bool
     {
         return Payslip::withoutGlobalScopes()->where('employee_id', $employee->id)
             ->where(fn (Builder $q) => $q->where('pcb', '>', 0)->orWhere('pcb_additional', '>', 0))
             ->whereHas('payrollRun', fn (Builder $q) => $q->withoutGlobalScopes()->where('status', 'finalized')->where('period', 'like', $year.'-%'))
-            ->exists();
+            ->exists()
+            || PayrollOpeningFigure::withoutGlobalScopes()->where('tenant_id', $employee->tenant_id)
+                ->where('employee_id', $employee->id)->where('year', $year)->where('pcb_paid', '>', 0)->exists();
+    }
+
+    /**
+     * Opening figures saved for a leaver's final year: the open CP22A follows them (closed
+     * once PCB shows up, opened if none exists and PCB is gone). An open notice keeps its
+     * due date, a filed one stays as history, and a payslip already held is left for HR.
+     */
+    public function onOpeningFiguresChanged(Employee $employee, int $year): void
+    {
+        $lastDay = $employee->last_working_day;
+        if ($lastDay === null || $employee->archived_at !== null || $lastDay->year !== $year) {
+            return;
+        }
+        if (self::onPcb($employee, $year) || ! $this->query($employee, 'cp22a')->exists()) {
+            $this->onLastWorkingDaySet($employee);
+        }
     }
 
     /**
