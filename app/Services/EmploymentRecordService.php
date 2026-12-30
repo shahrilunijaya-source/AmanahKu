@@ -183,7 +183,7 @@ final class EmploymentRecordService
     /** True when the Confirmed row that still stands changed the basic salary (pay is never undone). */
     public function confirmationChangedPay(Employee $e): bool
     {
-        return in_array('basic_salary', $this->standingConfirmation($e)?->changed_fields ?? [], true);
+        return in_array('basic_salary', $this->standingConfirmation($e)->changed_fields ?? [], true);
     }
 
     /** The Confirmed row of the current employment that still stands, or null (imported staff, or taken back). */
