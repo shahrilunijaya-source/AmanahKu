@@ -273,8 +273,13 @@ class SetupController extends Controller
         $progress = CompanySetupProgress::forCurrentTenant();
 
         if ($mode === 'settings') {
+            // Not finished yet: the "All settings" side still says how far setup is.
+            $c = $progress->completed_at === null ? $this->compute() : null;
+
             return [
                 'setupMode' => $mode,
+                'setupDone' => $c['done'] ?? null,
+                'setupTotal' => $c['total'] ?? null,
                 'setupComplete' => $progress->completed_at !== null,
                 'setupCompletedAt' => $progress->completed_at,
                 'settingsGroups' => $groups = SettingsHome::groups($request),
@@ -299,6 +304,7 @@ class SetupController extends Controller
             'setupComplete' => $c['complete'],
             'setupCriticalDone' => $c['criticalDone'],
             'setupBlocking' => $c['blocking'],
+            'setupCriticalTotal' => count(array_filter($c['rows'], fn ($r) => $r['critical'])),
         ];
     }
 
@@ -334,19 +340,23 @@ class SetupController extends Controller
         return back()->with('ok', 'Setup updated.');
     }
 
-    /** Mark the whole wizard complete (only when every step is done). */
+    /**
+     * Mark setup finished: /app/setup becomes Settings and the guide dock goes. Allowed
+     * once the 6 required steps are done (Adri, 30 Dec 2026); the optional ones can be
+     * done later from the guide, which Settings opens again.
+     */
     public function finish(Request $request): RedirectResponse
     {
         $this->authorizeAdmin($request);
 
-        if (! $this->compute()['allDone']) {
-            return back()->with('error', 'Complete every step before finishing setup.');
+        if (! $this->compute()['criticalDone']) {
+            return back()->with('error', 'Finish the 6 required steps before finishing setup.');
         }
 
         CompanySetupProgress::forCurrentTenant()->update(['completed_at' => now()]);
         AuditLog::record('Completed company setup');
 
-        return back()->with('ok', 'Setup complete — your workspace is ready.');
+        return redirect()->route('app.screen', 'setup')->with('ok', 'Setup complete — your workspace is ready.');
     }
 
     private function authorizeAdmin(Request $request): void

@@ -9,17 +9,67 @@
     $chev = '<svg class="uj-sh-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
     $warnIcon = '<svg class="uj-sh-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.01"/></svg>';
 @endphp
-<div id="uj-sh-root" data-settings-home>
+<div id="uj-sh-root" data-settings-home
+     x-data="{
+        q: '',
+        found: {{ $settingsCount }},
+        {{-- Every word must appear in the row: its names and sub-lines in both languages,
+             its current value and extra words (old names such as Special days). Any case. --}}
+        run() {
+            const words = this.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+            let n = 0;
+            this.$root.querySelectorAll('.uj-sh-row').forEach((r) => {
+                const ok = words.every((w) => r.dataset.k.includes(w));
+                r.classList.toggle('uj-sh-hide', ! ok);
+                if (ok) n++;
+            });
+            this.$root.querySelectorAll('.uj-sh-grp').forEach((g) => {
+                const shown = g.querySelectorAll('.uj-sh-row:not(.uj-sh-hide)').length;
+                g.classList.toggle('uj-sh-hide', shown === 0);
+                g.querySelector('.uj-sh-gh .n').textContent = words.length ? shown : g.dataset.n;
+            });
+            this.found = n;
+        },
+        clear() { this.q = ''; this.run(); this.$refs.q.focus(); },
+        ask(word) { this.q = word; this.run(); this.$refs.q.focus(); },
+     }"
+     :class="{ 'uj-sh-q': q.trim() !== '', 'uj-sh-none': q.trim() !== '' && found === 0 }">
     <div class="uj-card">
         <div class="uj-sh-top">
+            @unless ($setupComplete)
+                <nav class="uj-sh-seg" :aria-label="$store.ui.lang==='en' ? 'Setup or all settings' : 'Persediaan atau semua tetapan'">
+                    <a href="{{ route('app.screen', 'setup') }}" x-text="$store.ui.lang==='en' ? 'Setup steps' : 'Langkah persediaan'">Setup steps</a>
+                    <a href="{{ route('app.screen', ['screen' => 'setup', 'view' => 'settings']) }}" aria-current="page" data-on x-text="$store.ui.lang==='en' ? 'All settings' : 'Semua tetapan'">All settings</a>
+                </nav>
+            @endunless
+            <label class="uj-sh-search">
+                <svg class="uj-sh-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                <input type="search" x-ref="q" x-model="q" @input="run()" @keydown.escape="clear()" autocomplete="off" data-settings-search
+                       :aria-label="$store.ui.lang==='en' ? 'Search settings' : 'Cari tetapan'"
+                       :placeholder="$store.ui.lang==='en' ? 'Search a setting, for example holiday, late or claim' : 'Cari tetapan, contohnya cuti umum, lewat atau tuntutan'"
+                       placeholder="Search a setting, for example holiday, late or claim">
+                <button type="button" class="uj-sh-clear" x-show="q !== ''" x-cloak @click="clear()" :aria-label="$store.ui.lang==='en' ? 'Clear search' : 'Kosongkan carian'">
+                    <svg class="uj-sh-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+            </label>
             <div class="uj-sh-meta">
-                <span>
+                <span x-show="q.trim() === ''">
                     <b>{{ $settingsCount }}</b>
                     <span x-text="$store.ui.lang==='en' ? @js('settings in '.$settingsGroupCount.' groups') : @js('tetapan dalam '.$settingsGroupCount.' kumpulan')">settings in {{ $settingsGroupCount }} groups</span>
                     @if ($setupCompletedAt)
                         · <span x-text="$store.ui.lang==='en' ? @js('Setup finished on '.$setupCompletedAt->format('j M Y')) : @js('Persediaan selesai pada '.$setupCompletedAt->locale('ms')->translatedFormat('j M Y'))">Setup finished on {{ $setupCompletedAt->format('j M Y') }}</span>
+                    @elseif ($setupTotal)
+                        · <span x-text="$store.ui.lang==='en' ? @js('Setup not finished: '.$setupDone.' of '.$setupTotal.' steps done') : @js('Persediaan belum selesai: '.$setupDone.' daripada '.$setupTotal.' langkah siap')">Setup not finished: {{ $setupDone }} of {{ $setupTotal }} steps done</span>
                     @endif
                 </span>
+                <span x-show="q.trim() !== ''" x-cloak role="status" aria-live="polite">
+                    <b x-text="found"></b>
+                    <span x-text="$store.ui.lang==='en' ? 'settings found for' : 'tetapan dijumpai bagi'"></span>
+                    “<span x-text="q.trim()"></span>”
+                </span>
+                @if ($setupComplete)
+                    <a href="{{ route('app.screen', ['screen' => 'setup', 'view' => 'steps']) }}" class="uj-btn-ghost uj-sh-btn" data-open-guide x-text="$store.ui.lang==='en' ? 'Open setup guide' : 'Buka panduan persediaan'">Open setup guide</a>
+                @endif
             </div>
             <nav class="uj-sh-jump" :aria-label="$store.ui.lang==='en' ? 'Go to a group' : 'Pergi ke kumpulan'">
                 <span class="l" x-text="$store.ui.lang==='en' ? 'Go to' : 'Pergi ke'">Go to</span>
@@ -55,7 +105,7 @@
     <div class="uj-sh-pairs">
         @foreach ($settingsGroups as $pair)
             @foreach ($pair as $group)
-                <section class="uj-card uj-sh-grp" id="g-{{ $group['key'] }}" aria-labelledby="gh-{{ $group['key'] }}">
+                <section class="uj-card uj-sh-grp" id="g-{{ $group['key'] }}" data-n="{{ count($group['rows']) }}" aria-labelledby="gh-{{ $group['key'] }}">
                     <div class="uj-sh-gh">
                         <h3 id="gh-{{ $group['key'] }}" x-text="$store.ui.lang==='en' ? @js($group['en']) : @js($group['ms'])">{{ $group['en'] }}</h3>
                         <span class="n">{{ count($group['rows']) }}</span>
@@ -83,10 +133,26 @@
                         </a>
                     @endforeach
                     @if ($group['payNote'])
-                        <div class="uj-sh-gnote" x-text="$store.ui.lang==='en' ? 'EPF, SOCSO, EIS and PCB rates follow the official schedules. HR does not change them here.' : 'Kadar KWSP, PERKESO, SIP dan PCB mengikut jadual rasmi. HR tidak mengubahnya di sini.'">EPF, SOCSO, EIS and PCB rates follow the official schedules. HR does not change them here.</div>
+                        <div class="uj-sh-gnote" x-show="q.trim() === ''" x-text="$store.ui.lang==='en' ? 'EPF, SOCSO, EIS and PCB rates follow the official schedules. HR does not change them here.' : 'Kadar KWSP, PERKESO, SIP dan PCB mengikut jadual rasmi. HR tidak mengubahnya di sini.'">EPF, SOCSO, EIS and PCB rates follow the official schedules. HR does not change them here.</div>
                     @endif
                 </section>
             @endforeach
         @endforeach
+    </div>
+
+    {{-- Search found nothing: say where a person's own data lives, offer words that work. --}}
+    <div class="uj-card uj-sh-empty" x-show="q.trim() !== '' && found === 0" x-cloak data-no-result>
+        <div class="uj-sh-nores">
+            <b><span x-text="$store.ui.lang==='en' ? 'No setting matches' : 'Tiada tetapan yang sepadan'"></span> “<span x-text="q.trim()"></span>”</b>
+            <p x-text="$store.ui.lang==='en' ? 'Salary of one person is not a company setting. You find it on that person’s profile, tab Money. Try another word, or open all company settings.' : 'Gaji seorang staf bukan tetapan syarikat. Anda boleh melihatnya pada profil staf itu, tab Wang. Cuba perkataan lain atau buka semua tetapan syarikat.'"></p>
+            <div class="uj-sh-sug">
+                <button type="button" class="uj-sh-chip" @click="ask($store.ui.lang==='en' ? 'leave' : 'cuti')" x-text="$store.ui.lang==='en' ? 'leave' : 'cuti'">leave</button>
+                <button type="button" class="uj-sh-chip" @click="ask($store.ui.lang==='en' ? 'late' : 'lewat')" x-text="$store.ui.lang==='en' ? 'late' : 'lewat'">late</button>
+                <button type="button" class="uj-sh-chip" @click="ask($store.ui.lang==='en' ? 'claim' : 'tuntutan')" x-text="$store.ui.lang==='en' ? 'claim' : 'tuntutan'">claim</button>
+                <button type="button" class="uj-sh-chip" @click="ask($store.ui.lang==='en' ? 'payroll' : 'gaji')" x-text="$store.ui.lang==='en' ? 'payroll' : 'gaji'">payroll</button>
+                <a href="{{ route('app.screen', 'settings') }}" class="uj-btn-ghost uj-sh-btn" x-text="$store.ui.lang==='en' ? 'Open all company settings' : 'Buka semua tetapan syarikat'">Open all company settings</a>
+                <button type="button" class="uj-btn-ghost uj-sh-btn" @click="clear()" x-text="$store.ui.lang==='en' ? 'Clear search' : 'Kosongkan carian'">Clear search</button>
+            </div>
+        </div>
     </div>
 </div>

@@ -230,8 +230,12 @@ class AppController extends Controller
         }
         // Once setup is finished the same page is Settings: one name in the sidebar, the
         // title and the card (DESIGN.md rule 1).
-        if ($screen === 'setup' && ($data['setupMode'] ?? null) === 'settings' && $data['setupComplete']) {
-            $page = array_merge($page, ['title' => 'Settings', 'title_ms' => 'Tetapan', 'sub' => 'Find one setting and change it. Every company setting is here.', 'sub_ms' => 'Cari satu tetapan dan ubahnya. Semua tetapan syarikat ada di sini.']);
+        if ($screen === 'setup') {
+            $page = array_merge($page, match (true) {
+                $data['setupMode'] === 'settings' && $data['setupComplete'] => ['title' => 'Settings', 'title_ms' => 'Tetapan', 'sub' => 'Find one setting and change it. Every company setting is here.', 'sub_ms' => 'Cari satu tetapan dan ubahnya. Semua tetapan syarikat ada di sini.'],
+                $data['setupMode'] === 'guide' => ['title' => 'Settings · Setup guide', 'title_ms' => 'Tetapan · Panduan persediaan', 'sub' => 'The setup steps again, for reference.', 'sub_ms' => 'Langkah persediaan sekali lagi, untuk rujukan.'],
+                default => ['title' => 'Company Setup', 'title_ms' => 'Persediaan Syarikat', 'sub' => 'Follow the steps. All settings stay one click away.', 'sub_ms' => 'Ikut langkah di bawah. Semua tetapan sentiasa satu klik sahaja.'],
+            });
         }
         // Profile header reflects the actual employee being viewed.
         if ($screen === 'profile' && ! empty($data['profile'])) {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\SetupController;
 use App\Models\AttendanceIncident;
 use App\Models\Branch;
 use App\Models\CompanySetupProgress;
@@ -11,6 +12,7 @@ use App\Models\Department;
 use App\Models\Employee;
 use App\Models\GreetingLine;
 use App\Models\LeaveType;
+use App\Models\Position;
 use App\Models\PublicHoliday;
 use App\Models\Tenant;
 use App\Models\TimesheetCategory;
@@ -272,7 +274,13 @@ class CompanySettingsHomeTest extends TestCase
 
         $this->as($this->member('hr'))->get('/app/setup?view=steps')->assertOk()
             ->assertDontSee('data-settings-home', false)
-            ->assertSee('Mark done');
+            ->assertSee('data-step', false)
+            ->assertSee('Settings · Setup guide')
+            ->assertSee('Back to Settings')
+            // Setup is finished: no Finish button, no Mark done, no switch.
+            ->assertDontSee('data-finish x-text', false)
+            ->assertDontSee('Mark done')
+            ->assertDontSee('<nav class="uj-sh-seg"', false);
     }
 
     public function test_every_row_opens_its_screen_with_the_way_back(): void
@@ -561,5 +569,100 @@ class CompanySettingsHomeTest extends TestCase
 
         // Claims Settings is off with the claims module; Leave Setup has no module gate.
         $this->assertSame(['holidays', 'saturdays', 'leave'], array_keys($this->yearly()));
+    }
+
+    // ── Step 5: search, the setup switch and the finish rule ───────────────────
+
+    /** The 6 required steps (branches, departments, positions, staff, branch pin, leave types). */
+    private function doRequiredSteps(): void
+    {
+        $dept = Department::create(['tenant_id' => $this->tenant->id, 'name' => 'IT']);
+        Branch::create(['tenant_id' => $this->tenant->id, 'name' => 'HQ'])->forceFill(['latitude' => 3.1, 'longitude' => 101.6])->save();
+        Position::create(['tenant_id' => $this->tenant->id, 'department_id' => $dept->id, 'title' => 'Developer', 'max_salary' => 5000]);
+        LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Annual', 'entitlement' => 14]);
+    }
+
+    public function test_finish_is_refused_until_the_6_required_steps_are_done(): void
+    {
+        $hr = $this->member('hr');
+        $this->member('employee');
+
+        $this->as($hr)->get('/app/setup')->assertOk()
+            ->assertDontSee('data-finish x-text', false)
+            ->assertSee('required steps left');
+
+        $this->as($hr)->post('/app/setup/finish')->assertSessionHas('error');
+        $this->assertNull(CompanySetupProgress::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->value('completed_at'));
+    }
+
+    public function test_finish_works_once_the_6_required_steps_are_done_and_lands_on_settings(): void
+    {
+        $hr = $this->member('hr');
+        $this->member('employee');
+        $this->doRequiredSteps();
+
+        // Optional steps are still open: finishing is allowed anyway.
+        $this->as($hr)->get('/app/setup')->assertOk()
+            ->assertSee('data-finish x-text', false)
+            ->assertSee('6 of 6 required to launch');
+
+        $this->as($hr)->post('/app/setup/finish')->assertRedirect('/app/setup')->assertSessionHas('ok');
+        $this->assertNotNull(CompanySetupProgress::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->value('completed_at'));
+
+        $this->as($hr)->get('/app/setup')->assertOk()->assertSee('data-settings-home', false);
+    }
+
+    public function test_staff_cannot_finish_setup(): void
+    {
+        $this->member('hr');
+        $this->member('employee');
+        $this->doRequiredSteps();
+
+        $this->as($this->member('manager'))->post('/app/setup/finish')->assertForbidden();
+        $this->assertNull(CompanySetupProgress::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->value('completed_at'));
+    }
+
+    public function test_the_unfinished_page_has_the_switch_and_counts_steps_like_the_guide(): void
+    {
+        $hr = $this->member('hr');
+        $this->as($hr)->get('/app/setup');
+        $c = app(SetupController::class)->compute();
+
+        $this->as($hr)->get('/app/setup')->assertOk()
+            ->assertSee('<nav class="uj-sh-seg"', false)
+            ->assertSee('Setup steps')
+            ->assertSee('All settings')
+            ->assertSee($c['done'].' of '.$c['total'].' steps done')
+            // The old 9-chip settings card and the launch box are gone.
+            ->assertDontSee('company-settings-card', false);
+
+        $this->as($hr)->get('/app/setup?view=settings')->assertOk()
+            ->assertSee('<nav class="uj-sh-seg"', false)
+            ->assertSee('Setup not finished: '.$c['done'].' of '.$c['total'].' steps done')
+            ->assertDontSee('data-open-guide', false);
+    }
+
+    public function test_settings_has_search_a_no_result_card_and_the_guide_button(): void
+    {
+        $this->finishSetup();
+
+        $this->as($this->member('hr'))->get('/app/setup')->assertOk()
+            ->assertSee('data-settings-search', false)
+            ->assertSee('data-no-result', false)
+            ->assertSee('data-open-guide', false)
+            ->assertSee('/app/setup?view=steps', false)
+            ->assertDontSee('<nav class="uj-sh-seg"', false)
+            ->assertSee('Find one setting and change it.');
+    }
+
+    public function test_every_row_carries_its_search_words_in_both_languages(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        $html = $this->as($this->member('hr'))->get('/app/setup')->getContent();
+
+        // Working Saturdays is found by its Malay name and by "saturday".
+        $this->assertMatchesRegularExpression('/id="set-special"[^>]*data-k="[^"]*sabtu bekerja/u', $html);
+        $this->assertMatchesRegularExpression('/id="set-special"[^>]*data-k="[^"]*saturday/u', $html);
     }
 }

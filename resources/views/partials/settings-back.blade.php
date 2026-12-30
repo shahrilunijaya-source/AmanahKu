@@ -3,6 +3,13 @@
 @php
     $settingsRow = \App\Support\SettingsHome::row(request()->query(\App\Support\SettingsHome::FROM));
 @endphp
+@if (($screen ?? null) === 'setup' && ($setupMode ?? null) === 'guide')
+    {{-- The setup guide opened again from Settings: one way back. --}}
+    <a href="{{ route('app.screen', 'setup') }}" class="uj-set-back" data-settings-back>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+        <span x-text="$store.ui.lang==='en' ? 'Back to Settings' : 'Kembali ke Tetapan'">Back to Settings</span>
+    </a>
+@endif
 {{-- The role comes from the request, not $role: a screen's own loop variable can shadow it. --}}
 @if ($settingsRow && in_array(\App\Support\Permissions::effectiveRole((string) request()->attributes->get('tenantRole', 'employee')), ['hr', 'management'], true))
     @php
@@ -12,6 +19,8 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
         <span x-text="$store.ui.lang==='en' ? @js('Settings · '.$settingsGroupEn) : @js('Tetapan · '.$settingsGroupMs)">Settings · {{ $settingsGroupEn }}</span>
     </a>
+@endif
+@if ($settingsRow || (($screen ?? null) === 'setup' && ($setupMode ?? null) === 'guide'))
     <style>
         .uj-set-back{display:inline-flex;align-items:center;gap:6px;min-height:32px;margin-bottom:4px;font-size:12.5px;color:var(--muted);text-decoration:none;border-radius:6px}
         .uj-set-back:hover{color:var(--ink)}
