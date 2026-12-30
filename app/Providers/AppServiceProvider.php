@@ -15,8 +15,11 @@ use App\Services\FeatureManager;
 use App\Services\GoogleCalendarClient;
 use App\Services\LeaveLedger;
 use App\Services\OidcClient;
+use App\Support\ScheduleHealth;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Auth\Events\Authenticated;
+use Illuminate\Console\Events\ScheduledTaskFailed;
+use Illuminate\Console\Events\ScheduledTaskFinished;
 use Illuminate\Foundation\Console\AboutCommand;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -72,6 +75,10 @@ class AppServiceProvider extends ServiceProvider
                 LeaveLedger::followJoinedDate($employee, $previous === null ? null : Carbon::parse($previous));
             }
         });
+
+        // Last run of each scheduled job, for the super-admin console (ScheduleHealth).
+        Event::listen(fn (ScheduledTaskFinished $e) => ScheduleHealth::record($e->task, (int) $e->task->exitCode === 0));
+        Event::listen(fn (ScheduledTaskFailed $e) => ScheduleHealth::record($e->task, false));
 
         // Use the tenant-aware token model so /api/v1 calls resolve to the token's tenant.
         Sanctum::usePersonalAccessTokenModel(PersonalAccessToken::class);
