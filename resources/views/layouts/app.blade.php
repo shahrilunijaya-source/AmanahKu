@@ -249,6 +249,7 @@
                                  heading reading "Messages"), and the sidebar already marks where
                                  you are. --}}
                             @unless ($screen === 'dash' || ($bareHead ?? false))
+                                @include('partials.settings-back')
                                 <div x-data="{ t: { en: @js($pageTitle), ms: @js($pageTitleMs) }, s: { en: @js($pageSub), ms: @js($pageSubMs) }, s0: { en: @js($pageSub), ms: @js($pageSubMs) } }"
                                      {{-- A screen may swap the intro line for one of its tabs (the claims screen's All claims). --}}
                                      @uj-page-sub.window="s = $event.detail || s0">

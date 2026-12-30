@@ -174,6 +174,18 @@
         <span style="font-size:11px;font-weight:600;color:var(--muted);background:var(--canvas);border:1px solid var(--hairline);padding:2px 9px;border-radius:9999px;">{{ $holidays->count() }}</span>
     </div>
 
+    {{-- From 1 October, a reminder while next year has no public holiday yet: leave and
+         attendance count around this list, so an empty year counts every holiday as a work day. --}}
+    @php
+        $holidayNextYear = now()->year + 1;
+    @endphp
+    @if (now()->month >= 10 && ! $holidays->contains(fn ($h) => $h->date->year === $holidayNextYear))
+        <div class="uj-alert" data-holiday-reminder role="status" style="background:color-mix(in srgb,var(--amber) 9%,#fff);border-color:color-mix(in srgb,var(--amber) 40%,var(--hairline));color:var(--amber-ink);">
+            <span class="uj-alert-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.01"/></svg></span>
+            <span class="uj-alert-msg" x-text="$store.ui.lang==='en' ? @js($holidayNextYear.' has no public holidays yet. Add them before 1 January so leave and attendance are counted correctly.') : @js($holidayNextYear.' belum ada cuti umum. Tambah sebelum 1 Januari supaya cuti dan kehadiran dikira dengan betul.')">{{ $holidayNextYear }} has no public holidays yet. Add them before 1 January so leave and attendance are counted correctly.</span>
+        </div>
+    @endif
+
     @if ($holidays->isEmpty())
         <div class="uj-card" style="padding:20px;margin-bottom:14px;">
             <p style="font-size:13px;color:var(--muted);margin:0 0 12px;"><span x-text="$store.ui.lang==='en' ? 'No public holidays yet. Load the 2026 Malaysian set — then verify the lunar-calendar dates (Raya, CNY, Deepavali…) against the official gazette.' : 'Tiada cuti umum lagi. Muat set Malaysia 2026 — kemudian sahkan tarikh kalendar lunar (Raya, Tahun Baru Cina, Deepavali…) dengan warta rasmi.'">No public holidays yet.</span></p>
