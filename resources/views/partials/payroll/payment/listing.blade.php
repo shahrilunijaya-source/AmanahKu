@@ -25,11 +25,12 @@
     .sl-table .num { text-align:right;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--ink); }
     .sl-table .num.ded { color:var(--body); }
     .sl-table .num.key { font-weight:600; }
-    .sl-table td.num.net { background:color-mix(in srgb, var(--shelf) 55%, var(--card)); }
+    .sl-table td.num.key { background:color-mix(in srgb, var(--shelf) 55%, var(--card)); }
+    .sl-table thead th small { display:block;font-size:10px;font-weight:500;line-height:1.1;color:var(--muted-soft); }
 
     .sl-table thead th { position:sticky;z-index:2;background:var(--canvas);color:var(--muted); }
     .sl-table thead tr:first-child th { top:0;height:30px;font-size:var(--t-micro);font-weight:700;letter-spacing:.13em;text-transform:uppercase;text-align:left;border-bottom:0; }
-    .sl-table thead tr:last-child th { top:30px;height:32px;font-size:var(--t-micro);font-weight:600;font-family:var(--font-sans);border-bottom:1px solid var(--hairline); }
+    .sl-table thead tr:last-child th { top:30px;height:38px;font-size:var(--t-micro);font-weight:600;font-family:var(--font-sans);border-bottom:1px solid var(--hairline); }
     .sl-table thead th.num { color:var(--muted); }
 
     .sl-table .name { position:sticky;left:0;z-index:1;min-width:300px;max-width:340px;text-align:left;border-right:1px solid var(--hairline);transition:box-shadow 160ms var(--ease); }
@@ -57,7 +58,7 @@
     /* Accounting totals: a single rule above, a double rule beneath. */
     .sl-table tfoot td { position:sticky;bottom:0;z-index:2;height:40px;background:var(--canvas);font-weight:600;border-top:1px solid var(--ink);border-bottom:3px double var(--ink); }
     .sl-table tfoot .name { z-index:3; }
-    .sl-table tfoot td.net { background:color-mix(in srgb, var(--shelf) 80%, var(--canvas)); }
+    .sl-table tfoot td.key { background:color-mix(in srgb, var(--shelf) 80%, var(--canvas)); }
     .sl-total { font-size:var(--t-micro);font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:var(--ink); }
     .sl-total small { font-weight:500;letter-spacing:0;text-transform:none;color:var(--muted);font-size:var(--t-micro);margin-left:6px; }
     .sl-none td { height:64px;text-align:center;color:var(--muted); }
@@ -146,7 +147,7 @@
                         <tr>
                             <th class="name" scope="col"><span class="sl-name"><span class="sl-no">#</span><span x-text="$store.ui.lang==='en' ? 'Staff name' : 'Nama staf'">Staff name</span></span></th>
                             @foreach ($cols as [$key, $en, $ms, $first])
-                                <th scope="col" @class(['num', 'rule' => $first]) x-text="$store.ui.lang==='en' ? @js($en) : @js($ms)">{{ $en }}</th>
+                                <th scope="col" @class(['num', 'rule' => $first])><span x-text="$store.ui.lang==='en' ? @js($en) : @js($ms)">{{ $en }}</span>@if ($key === 'gross_salary')<small x-text="$store.ui.lang==='en' ? @js(\App\Support\SalaryListing::GROSS_NOTE[0]) : @js(\App\Support\SalaryListing::GROSS_NOTE[1])">{{ \App\Support\SalaryListing::GROSS_NOTE[0] }}</small>@endif</th>
                             @endforeach
                             <th scope="col" class="rule" style="text-align:left;" x-text="$store.ui.lang==='en' ? 'Remarks' : 'Catatan'">Remarks</th>
                         </tr>
@@ -162,7 +163,7 @@
                                     </span>
                                 </th>
                                 @foreach ($cols as [$key, , , $first])
-                                    <td @class(['num', 'rule' => $first, 'key' => in_array($key, \App\Support\SalaryListing::KEY_COLUMNS, true), 'net' => $key === 'net', 'ded' => in_array($key, \App\Support\SalaryListing::DEDUCTION_COLUMNS, true)])>{{ $cell($rows[$i][$key]) }}</td>
+                                    <td @class(['num', 'rule' => $first, 'key' => in_array($key, \App\Support\SalaryListing::KEY_COLUMNS, true), 'ded' => in_array($key, \App\Support\SalaryListing::DEDUCTION_COLUMNS, true)])>{{ $cell($rows[$i][$key]) }}</td>
                                 @endforeach
                                 <td class="remark rule" title="{{ $p->notes }}">{{ $p->notes }}</td>
                             </tr>
@@ -175,7 +176,7 @@
                         <tr>
                             <td class="name"><span class="sl-total"><span x-text="$store.ui.lang==='en' ? 'Total' : 'Jumlah'">Total</span><small x-show="q.trim() !== ''" x-cloak x-text="$store.ui.lang==='en' ? 'whole run' : 'seluruh run'">whole run</small></span></td>
                             @foreach ($cols as [$key, , , $first])
-                                <td @class(['num', 'rule' => $first, 'net' => $key === 'net'])>{{ $cell($sum($key)) }}</td>
+                                <td @class(['num', 'rule' => $first, 'key' => in_array($key, \App\Support\SalaryListing::KEY_COLUMNS, true)])>{{ $cell($sum($key)) }}</td>
                             @endforeach
                             <td class="rule"></td>
                         </tr>

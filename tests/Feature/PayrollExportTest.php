@@ -13,6 +13,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Support\SalaryListing;
 use App\Support\Xlsx;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Testing\TestResponse;
@@ -130,9 +131,9 @@ class PayrollExportTest extends TestCase
         $this->assertSame('Staff ID', $lines[0][0]);
         $row = array_combine($lines[0], $lines[1]);
         $this->assertSame('AC-0007', $row['Staff ID']);
-        $this->assertSame('300.00', $row['Other earnings']);
-        $this->assertSame('5300.00', $row['Gross pay']);
-        $this->assertSame('200.00', $row['Loans & other']);
+        $this->assertSame('300.00', $row['Others']);
+        $this->assertSame('5300.00', $row['Gross salary (includes claims)']);
+        $this->assertSame('200.00', $row['Deduction']);
         $this->assertSame('4395.00', $row['Net pay']);
         $this->assertSame('0.00', $row['Unpaid leave']);
         // A name that looks like a formula is neutralised; a negative figure stays a number.
@@ -167,7 +168,8 @@ class PayrollExportTest extends TestCase
             ->assertOk()
             ->assertSee('data-testid="salary-listing"', false)
             // Sorted by name, Worker's EPF and net, Zed's unpaid leave with its minus sign.
-            ->assertSeeInOrder(['Worker', '5,000.00', '550.00', '4,295.00', 'zakat via employer', 'Zed', '1,000.00', '−100.00', '900.00'])
+            ->assertSeeInOrder(['Basic salary', 'Claims', 'Gross salary', 'includes claims', 'Total deductions', 'Net pay'])
+            ->assertSeeInOrder(['Worker', '5,000.00', '5,000.00', '550.00', '705.00', '4,295.00', 'zakat via employer', 'Zed', '1,000.00', '−100.00', '900.00'])
             // Totals: basic 6,000 and net 5,195.
             ->assertSeeInOrder(['Total', '6,000.00', '5,195.00'])
             ->assertSee(route('payroll.export.register', $run), false);
@@ -211,8 +213,8 @@ class PayrollExportTest extends TestCase
     /** @return array{0: array<int, array<int, string|float|\DateTimeImmutable>>, 1: string, 2: string, 3: string} rows, sheet XML, workbook XML, styles XML */
     private function readListing(TestResponse $response): array
     {
-        $path = (string) tempnam(sys_get_temp_dir(), 'test');
-        file_put_contents($path, file_get_contents($response->baseResponse->getFile()->getPathname()));
+        // A test response is never sent, so deleteFileAfterSend() never runs: read the file, then remove it.
+        $path = $response->baseResponse->getFile()->getPathname();
         $zip = new \ZipArchive;
         $zip->open($path);
         $parts = [(string) $zip->getFromName('xl/worksheets/sheet1.xml'), (string) $zip->getFromName('xl/workbook.xml'), (string) $zip->getFromName('xl/styles.xml')];
@@ -225,82 +227,137 @@ class PayrollExportTest extends TestCase
 
     public function test_salary_listing_excel_has_the_screen_layout_with_real_numbers(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-12-30 20:55'));
         $run = $this->listingRun();
 
         $response = $this->actingHr()->get(route('payroll.export.listing', $run))
             ->assertOk()->assertDownload('salary-listing-2026-06-monthly-'.$run->id.'.xlsx');
         [$rows, $sheet, $workbook, $styles] = $this->readListing($response);
+        $this->assertFileDoesNotExist($response->baseResponse->getFile()->getPathname());
 
-        $this->assertSame(['Salary listing · Acme'], $rows[1]);
-        $this->assertSame(['June 2026 · Pay month: June 2026'], $rows[2]);
-        $this->assertArrayNotHasKey(3, array_filter($rows, fn ($r) => $r !== []));
+        // Title band: company, title with the month once, then run kind, pay month and generated time on one line.
+        $this->assertSame(['Acme'], $rows[1]);
+        $this->assertSame(['Salary listing · June 2026'], $rows[2]);
+        $this->assertSame(['Monthly  ·  Pay month: June 2026  ·  Generated: 30 December 2026, 8:55 PM'], $rows[3]);
         // Group row: each label at the first column of its span, merged across it.
-        $this->assertSame([3 => 'Earnings', 10 => 'Deductions', 19 => 'Take home', 21 => 'Employer'], $rows[4]);
-        $this->assertStringContainsString('<mergeCell ref="D4:J4"/><mergeCell ref="K4:S4"/><mergeCell ref="T4:U4"/><mergeCell ref="V4:X4"/>', $sheet);
-        $columns = SalaryListing::columns();
-        $this->assertSame(['#', 'Staff name', 'Staff ID', ...array_column($columns, 1), 'Remarks'], array_values($rows[5]));
+        $this->assertSame([3 => 'Earnings', 11 => 'Deductions', 22 => 'Net', 23 => 'Employer'], $rows[5]);
+        $this->assertStringContainsString('<mergeCell ref="D5:K5"/><mergeCell ref="L5:V5"/><mergeCell ref="X5:Z5"/>', $sheet);
+        $headings = array_map(fn (array $c) => $c[1].($c[0] === 'gross_salary' ? "\n(includes claims)" : ''), SalaryListing::columns());
+        $this->assertSame(['#', 'Staff name', 'Staff ID', ...$headings, 'Remarks'], array_values($rows[6]));
+        $this->assertSame(['Basic salary', 'Bonus', 'Allowance', 'Overtime', 'Others', 'Unpaid leave', 'Claims', "Gross salary\n(includes claims)"], array_slice($rows[6], 3, 8));
+        $this->assertSame(['Total deductions', 'Net pay', 'EPF'], array_slice($rows[6], 21, 3));
 
-        // Same order as the screen (by name: '=1+1 Zed…' sorts before 'Worker'); numbers are numbers, zero is blank.
-        $this->assertSame([0 => 1.0, 1 => '=1+1 Zed Binti Abdullah Rahman Sulaiman Al-Hafiz', 2 => 'AC-0008', 3 => 1000.0, 8 => -100.0, 9 => 900.0, 20 => 900.0, 24 => 'Unpaid 3 days'], $rows[6]);
-        $this->assertSame(2.0, $rows[7][0]);
-        $this->assertSame('Worker', $rows[7][1]);
-        $this->assertSame(5000.0, $rows[7][3]);
-        $this->assertSame(550.0, $rows[7][10]);
-        $this->assertSame(4295.0, $rows[7][20]);
-        $this->assertSame('=HYPERLINK("http://x","click")', $rows[7][24]);
-        $this->assertArrayNotHasKey(4, $rows[7]); // bonus 0 → blank
-        // Totals: whole run, blank for zero.
-        $this->assertSame('Total', $rows[8][1]);
-        $this->assertSame(6000.0, $rows[8][3]);
-        $this->assertSame(-100.0, $rows[8][8]);
-        $this->assertSame(5195.0, $rows[8][20]);
-        $this->assertArrayNotHasKey(4, $rows[8]);
+        // Same order as the screen ('=1+1 Zed…' sorts before 'Worker'); every figure a number, zero kept as 0.
+        $zed = $rows[7];
+        $this->assertSame([1.0, '=1+1 Zed Binti Abdullah Rahman Sulaiman Al-Hafiz', 'AC-0008', 1000.0], array_slice($zed, 0, 4));
+        $this->assertSame([-100.0, 0.0, 900.0], [$zed[8], $zed[9], $zed[10]]);
+        $this->assertSame([0.0, 900.0, 'Unpaid 3 days'], [$zed[21], $zed[22], $zed[26]]);
+        $worker = $rows[8];
+        $this->assertSame([2.0, 'Worker', 5000.0, 0.0], [$worker[0], $worker[1], $worker[3], $worker[4]]);
+        $this->assertSame([5000.0, 550.0, 705.0, 4295.0], [$worker[10], $worker[11], $worker[21], $worker[22]]);
+        $this->assertSame('=HYPERLINK("http://x","click")', $worker[26]);
+        $this->assertSame(['Total', 6000.0, -100.0, 5900.0, 705.0, 5195.0], [$rows[9][1], $rows[9][3], $rows[9][8], $rows[9][10], $rows[9][21], $rows[9][22]]);
 
-        // Text is never a formula; minus figures stay numeric.
+        // Text is never a formula; minus figures stay numeric; a zero shows as "–" through the format.
         $this->assertStringNotContainsString('<f>', $sheet);
-        $this->assertStringContainsString('<c r="I6" s="2"><v>-100</v></c>', $sheet);
-        // Gross (J) and net (U) bold, totals ruled (style 9: thin above, double below).
-        $this->assertStringContainsString('<c r="J6" s="3">', $sheet);
-        $this->assertStringContainsString('<c r="U7" s="3">', $sheet);
-        $this->assertStringContainsString('<c r="D7" s="2">', $sheet);
-        $this->assertStringContainsString('<c r="U8" s="9">', $sheet);
-        $this->assertStringContainsString('<c r="Y8" s="8"/>', $sheet);
-        $this->assertStringContainsString('<top style="thin"><color auto="1"/></top><bottom style="double">', $styles);
-        // Labels over figures sit right, even over a column blank all the way down (bonus, E); text labels left.
-        $this->assertStringContainsString('<c r="E5" t="inlineStr" s="7">', $sheet);
-        $this->assertStringContainsString('<c r="B5" t="inlineStr" s="6">', $sheet);
-        $this->assertStringContainsString('<c r="Y5" t="inlineStr" s="6">', $sheet);
-        // Name column and header rows frozen; landscape, one page wide, header rows on every page.
-        $this->assertStringContainsString('<pane xSplit="3" ySplit="5" topLeftCell="D6" activePane="bottomRight" state="frozen"/>', $sheet);
+        $this->assertStringContainsString('<v>-100</v>', $sheet);
+        $this->assertStringContainsString('formatCode="#,##0.00;-#,##0.00;&quot;–&quot;"', $styles);
+        $this->assertStringContainsString('<name val="Calibri"/>', $styles);
+        // Basic salary (D), Gross salary (K), Total deductions (V) and Net pay (W) bold on a tint; other figures plain.
+        foreach (['D7', 'K7', 'V8', 'W8'] as $cell) {
+            $this->assertStringContainsString('fontId="1"', $this->xfOf($styles, $this->styleOf($sheet, $cell)), $cell);
+        }
+        $this->assertStringContainsString('fontId="0"', $this->xfOf($styles, $this->styleOf($sheet, 'E8')));
+        $this->assertStringContainsString('borderId="3"', $this->xfOf($styles, $this->styleOf($sheet, 'W9')));
+        // Labels over figures sit right; text labels (name, remarks) left.
+        $this->assertStringContainsString('horizontal="right"', $this->xfOf($styles, $this->styleOf($sheet, 'E6')));
+        $this->assertStringContainsString('horizontal="left"', $this->xfOf($styles, $this->styleOf($sheet, 'B6')));
+        $this->assertStringContainsString('horizontal="left"', $this->xfOf($styles, $this->styleOf($sheet, 'AA6')));
+        $this->assertStringContainsString('<top style="thin"><color rgb="FF1F1E1A"/></top><bottom style="double">', $styles);
+        // Filter on the header row; name column and header rows frozen; A4 landscape, one page wide, header rows and page numbers on every page.
+        $this->assertStringContainsString('<autoFilter ref="A6:AA8"/>', $sheet);
+        $this->assertStringContainsString('<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">\'Salary listing\'!$A$6:$AA$8</definedName>', $workbook);
+        $this->assertStringContainsString('<pane xSplit="3" ySplit="6" topLeftCell="D7" activePane="bottomRight" state="frozen"/>', $sheet);
         $this->assertStringContainsString('<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>', $sheet);
         $this->assertStringContainsString('<pageSetUpPr fitToPage="1"/>', $sheet);
-        $this->assertStringContainsString('<definedName name="_xlnm.Print_Titles" localSheetId="0">\'Salary listing\'!$4:$5</definedName>', $workbook);
-        // Widths: long name capped, a money column wide enough for its figure.
+        $this->assertStringContainsString('<oddFooter>&amp;CPage &amp;P of &amp;N</oddFooter>', $sheet);
+        $this->assertStringContainsString('<definedName name="_xlnm.Print_Titles" localSheetId="0">\'Salary listing\'!$5:$6</definedName>', $workbook);
+        // Widths: long name capped.
         $this->assertStringContainsString('<col min="2" max="2" width="45" customWidth="1"/>', $sheet);
 
         $this->assertDatabaseHas('audit_logs', ['action' => 'Exported payroll register', 'tenant_id' => $this->tenant->id]);
         $this->assertStringContainsString('2 employees · Excel', (string) AuditLog::where('action', 'Exported payroll register')->latest('id')->value('target'));
     }
 
-    public function test_salary_listing_excel_follows_bm_and_marks_a_draft(): void
+    private function styleOf(string $sheet, string $cell): int
     {
-        $draft = $this->listingRun('draft');
+        preg_match('/<c r="'.$cell.'"[^>]* s="(\d+)"/', $sheet, $m);
+
+        return (int) ($m[1] ?? 0);
+    }
+
+    private function xfOf(string $styles, int $index): string
+    {
+        preg_match('/<cellXfs[^>]*>(.*)<\/cellXfs>/s', $styles, $m);
+        preg_match_all('/<xf [^>]*?(?:\/>|>.*?<\/xf>)/s', $m[1], $xfs);
+
+        return $xfs[0][$index];
+    }
+
+    public function test_salary_listing_excel_follows_bm_and_marks_a_run_not_yet_finalised(): void
+    {
+        $draft = $this->listingRun('approved');
+        Payslip::where('payroll_run_id', $draft->id)->update(['notes' => null]);
 
         $response = $this->actingHr()->get(route('payroll.export.listing', [$draft, 'lang' => 'ms']))
-            ->assertOk()->assertDownload('salary-listing-2026-06-monthly-'.$draft->id.'-draf-belum-dimuktamadkan.xlsx');
-        [$rows, , $workbook] = $this->readListing($response);
+            ->assertOk()->assertDownload('salary-listing-2026-06-monthly-'.$draft->id.'-belum-muktamad.xlsx');
+        [$rows, $sheet, $workbook, $styles] = $this->readListing($response);
 
-        $this->assertSame(['Senarai gaji · Acme · DRAF, belum dimuktamadkan'], $rows[1]);
-        $this->assertSame(['June 2026 · Bulan gaji: Jun 2026'], $rows[2]);
-        $this->assertSame([3 => 'Pendapatan', 10 => 'Potongan', 19 => 'Dibawa pulang', 21 => 'Majikan'], $rows[4]);
-        $this->assertSame(['#', 'Nama staf', 'ID staf', ...array_column(SalaryListing::columns(), 2), 'Catatan'], array_values($rows[5]));
-        $this->assertSame('Jumlah', $rows[8][1]);
-        $this->assertStringContainsString('\'Senarai gaji\'!$4:$5', $workbook);
+        $this->assertSame(['Senarai gaji · Jun 2026 · BELUM DIMUKTAMADKAN, angka masih boleh berubah'], $rows[2]);
+        $this->assertStringStartsWith('Bulanan  ·  Bulan gaji: Jun 2026  ·  Dijana: ', $rows[3][0]);
+        $this->assertStringNotContainsString('June', $rows[3][0]);
+        $this->assertSame([3 => 'Pendapatan', 11 => 'Potongan', 22 => 'Bersih', 23 => 'Majikan'], $rows[5]);
+        $this->assertSame(['Gaji pokok', "Gaji kasar\n(termasuk tuntutan)", 'Jumlah potongan', 'Gaji bersih'], [$rows[6][3], $rows[6][10], $rows[6][21], $rows[6][22]]);
+        $this->assertSame('Jumlah', $rows[9][1]);
+        $this->assertStringContainsString('\'Senarai gaji\'!$5:$6', $workbook);
+        $this->assertStringContainsString('Halaman &amp;P daripada &amp;N', $sheet);
+        // Remarks empty for everyone: its label still sits left, as text.
+        $this->assertStringContainsString('horizontal="left"', $this->xfOf($styles, $this->styleOf($sheet, 'AA6')));
 
         $en = $this->actingHr()->get(route('payroll.export.listing', $draft))
-            ->assertOk()->assertDownload('salary-listing-2026-06-monthly-'.$draft->id.'-draft-not-finalised.xlsx');
-        $this->assertSame(['Salary listing · Acme · DRAFT, not finalised'], $this->readListing($en)[0][1]);
+            ->assertOk()->assertDownload('salary-listing-2026-06-monthly-'.$draft->id.'-not-finalised.xlsx');
+        $this->assertSame(['Salary listing · June 2026 · NOT FINALISED, figures can still change'], $this->readListing($en)[0][2]);
         $this->assertStringContainsString('· draft', (string) AuditLog::where('action', 'Exported payroll register')->latest('id')->value('target'));
+    }
+
+    public function test_salary_listing_gross_includes_claims_and_every_row_adds_up_to_the_payslip_net(): void
+    {
+        $run = $this->finalizedRun();
+        // Worker: claims 250 paid on top (payslip gross stays 5,000 for EPF/PCB), PCB override, an advance.
+        Payslip::where('payroll_run_id', $run->id)->update([
+            'claims_reimbursement' => 250, 'pcb_override' => 75, 'mid_month_advance' => 1000,
+            'total_deductions' => 1660, 'net_pay' => 3590,
+        ]);
+        // Zed: deductions above pay, shortfall of 300 carried to next month (total deductions lowered, net 0).
+        $zed = Employee::create(['tenant_id' => $this->tenant->id, 'name' => 'Zed', 'staff_id' => 'AC-0008', 'status' => 'active', 'workload' => 'green']);
+        Payslip::forceCreate(['tenant_id' => $this->tenant->id, 'payroll_run_id' => $run->id, 'employee_id' => $zed->id,
+            'basic' => 1000, 'gross' => 1000, 'claims_reimbursement' => 40.55, 'mid_month_advance' => 1340.55,
+            'total_deductions' => 1040.55, 'carried_forward_amount' => 300, 'net_pay' => 0, 'employer_cost' => 1000]);
+
+        [, $lines] = SalaryListing::lines($run->fresh());
+        $deductions = array_diff(SalaryListing::DEDUCTION_COLUMNS, ['total_deductions']);
+        foreach ($lines as $line) {
+            $earnings = $line['basic'] + $line['bonus'] + $line['allowances'] + $line['overtime'] + $line['other_earnings'] + $line['unpaid'] + $line['claims'];
+            $this->assertEqualsWithDelta($line['gross_salary'], $earnings, 0.001);
+            $this->assertEqualsWithDelta($line['total_deductions'], array_sum(array_map(fn ($k) => $line[$k], $deductions)), 0.001);
+            $this->assertEqualsWithDelta($line['net'], $line['gross_salary'] - $line['total_deductions'], 0.001);
+        }
+        $worker = $lines[0];
+        $this->assertSame([5250.0, 75.0, 1000.0, 0.0, 3590.0], [$worker['gross_salary'], $worker['pcb'], $worker['advance'], $worker['other_deductions'], $worker['net']]);
+        $this->assertSame([1040.55, -300.0, 0.0, 1040.55, 0.0], [$lines[1]['gross_salary'], $lines[1]['carried_forward'], $lines[1]['other_deductions'], $lines[1]['total_deductions'], $lines[1]['net']]);
+
+        // The payslip's own gross is untouched.
+        $this->assertSame(5000.0, (float) Payslip::where('employee_id', $this->emp->id)->value('gross'));
     }
 
     public function test_salary_listing_excel_is_refused_to_other_roles_and_another_company(): void
@@ -315,8 +372,9 @@ class PayrollExportTest extends TestCase
 
         $director = User::create(['name' => 'Dir', 'email' => 'dir@example.com', 'password' => Hash::make('password')]);
         $director->tenants()->attach($this->tenant->id, ['role' => 'director']);
-        $this->actingAs($director)->withSession(['current_tenant' => $this->tenant->id])
+        $response = $this->actingAs($director)->withSession(['current_tenant' => $this->tenant->id])
             ->get(route('payroll.export.listing', $run))->assertOk();
+        unlink($response->baseResponse->getFile()->getPathname());
 
         $other = Tenant::create(['slug' => 'rival', 'name' => 'Rival', 'initials' => 'RV']);
         $foreign = PayrollRun::forceCreate(['tenant_id' => $other->id, 'period' => '2026-06', 'status' => 'finalized', 'finalized_at' => now()]);
@@ -341,14 +399,14 @@ class PayrollExportTest extends TestCase
             ->assertDontSee(route('payroll.export.register', $draft), false);
     }
 
-    public function test_register_csv_is_unchanged_by_the_excel_listing(): void
+    public function test_register_csv_has_the_listing_columns_in_the_listing_order(): void
     {
         $run = $this->listingRun();
         $csv = $this->actingHr()->get("/app/payroll/runs/{$run->id}/register")->assertOk()->streamedContent();
 
         $this->assertSame([
-            '"Staff ID",Employee,Department,Basic,"Fixed allowances",Overtime,Bonus,"Other earnings","Unpaid leave","Gross pay",EPF,SOCSO,EIS,SKBBK,PCB,Zakat,CP38,"Mid-month advance","Loans & other","Total deductions","Claims reimbursed","Net pay","EPF (Employer)","SOCSO (Employer)","EIS (Employer)","HRDF levy","Total employer cost"',
-            "AC-0008,\"'=1+1 Zed Binti Abdullah Rahman Sulaiman Al-Hafiz\",,1000.00,0.00,0.00,0.00,0.00,-100.00,900.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,900.00,0.00,0.00,0.00,0.00,900.00",
+            '"Staff ID",Employee,Department,"Basic salary",Bonus,Allowance,Overtime,Others,"Unpaid leave",Claims,"Gross salary (includes claims)",EPF,"Tax (PCB)",SOCSO,EIS,SKBBK,Zakat,Advance,Deduction,CP38,"Carried to next month","Total deductions","Net pay",EPF,SOCSO,EIS,"HRDF levy","Total employer cost",Remarks',
+            "AC-0008,\"'=1+1 Zed Binti Abdullah Rahman Sulaiman Al-Hafiz\",,1000.00,0.00,0.00,0.00,0.00,-100.00,0.00,900.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,900.00,0.00,0.00,0.00,0.00,900.00,\"Unpaid 3 days\"",
         ], array_slice(explode("\n", trim($csv)), 0, 2));
         $this->actingHr()->get("/app/payroll/runs/{$run->id}/register")->assertDownload('payroll-register-2026-06-monthly-'.$run->id.'.csv');
     }
