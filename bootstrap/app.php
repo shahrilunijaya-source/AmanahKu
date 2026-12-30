@@ -118,6 +118,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // day as the task above.
         $schedule->command('management:meeting-reminder')->dailyAt('15:00')
             ->withoutOverlapping()->onFailure($onFailure('management:meeting-reminder'));
+        // Web Push clock-out reminder for staff still clocked in after 19:00 (or after a
+        // later shift end). Every 5 minutes so a 20:00 shift end is reminded within 5; each
+        // device gets one a day. Quietly does nothing until the VAPID settings exist.
+        $schedule->command('attendance:clock-out-push')->everyFiveMinutes()->between('19:00', '23:55')
+            ->withoutOverlapping()->onFailure($onFailure('attendance:clock-out-push'));
         // Close punches nobody clocked out of, stamped at the shift end. Last thing at
         // night so the whole working day has had its chance to clock out honestly, and
         // late enough that an overnight shift started this evening is still inside its

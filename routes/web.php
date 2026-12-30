@@ -81,6 +81,7 @@ use App\Http\Controllers\ProbationController;
 use App\Http\Controllers\ProfileTestController;
 use App\Http\Controllers\ProgressionController;
 use App\Http\Controllers\ProjectController;
+use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\ReactionController;
 use App\Http\Controllers\RecruitmentController;
 use App\Http\Controllers\RecurringTaskController;
@@ -486,6 +487,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/notifications/read', [NotificationController::class, 'markRead'])->name('notifications.read');
         Route::post('/app/notifications/{notification}/read', [NotificationController::class, 'readOne'])->name('notifications.read-one');
         Route::get('/app/notifications/unseen', [NotificationController::class, 'unseen'])->middleware('throttle:120,1,notif-unseen')->name('notifications.unseen');
+        // Web Push: this browser's subscription, so a clock-out reminder reaches a closed app.
+        Route::post('/app/push-subscriptions', [PushSubscriptionController::class, 'store'])->middleware('throttle:10,1,push-sub')->name('push.subscribe');
+        Route::post('/app/push-subscriptions/delete', [PushSubscriptionController::class, 'destroy'])->middleware('throttle:10,1,push-sub')->name('push.unsubscribe');
         Route::get('/app/notifications/summary', [NotificationController::class, 'summary'])->middleware('throttle:120,1,notif-summary')->name('notifications.summary');
         // Roster (shift scheduling)
         Route::post('/app/roster', [RosterController::class, 'store'])->name('roster.store');
