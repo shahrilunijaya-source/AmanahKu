@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Concerns;
 
 use App\Attendance\ScheduleResolver;
+use App\Http\Middleware\EnsurePayrollFullScope;
 use App\Models\Claim;
 use App\Models\Employee;
 use App\Models\FixedTransaction;
@@ -476,7 +477,7 @@ trait BuildsWorkData
     {
         ['applyFor' => $applyFor, 'onBehalfStaff' => $onBehalfStaff] = $this->onBehalfData($request, $employee);
         // Who verified, approved or declined each claim, for the status timeline.
-        $actors = ['verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name'];
+        $actors = ['verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name', 'hrChangedBy:id,name'];
         $myClaims = $employee?->claims()->with($actors)->latest('date')->get() ?? collect();
         $payrollAllowed = app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'payroll');
 
@@ -556,6 +557,21 @@ trait BuildsWorkData
             if ($payrollAllowed) {
                 $data['claimPayroll'] += $ledger['payroll'];
             }
+        }
+
+        // HR corrects or cancels approved claims (ClaimCorrectionController). The dialog says
+        // when a draft payslip's claims figure HR typed will be cleared: claim id => that figure.
+        $data['hrCorrects'] = $this->hasTenantRole($request, ['hr']) && ! EnsurePayrollFullScope::limited($request);
+        $data['claimOverrides'] = [];
+        if ($data['hrCorrects']) {
+            Payslip::whereNotNull('claim_ids')->whereNotNull('claims_reimbursement_override')
+                ->whereHas('payrollRun', fn (Builder $q) => $q->where('status', '!=', 'finalized'))
+                ->get(['id', 'claim_ids', 'claims_reimbursement_override'])
+                ->each(function (Payslip $p) use (&$data) {
+                    foreach ($p->claim_ids ?? [] as $id) {
+                        $data['claimOverrides'][(int) $id] = (float) $p->claims_reimbursement_override;
+                    }
+                });
         }
 
         return $data;

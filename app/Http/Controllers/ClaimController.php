@@ -264,7 +264,8 @@ class ClaimController extends Controller
             $flipped = Claim::whereKey($claim->id)
                 ->whereIn('status', ['submitted', 'verified', 'approved'])
                 ->whereNull('paid_at')
-                ->update(['status' => 'cancelled']);
+                // An earlier HR correction no longer names the canceller; the audit log keeps it.
+                ->update(['status' => 'cancelled', 'hr_changed_by_id' => null, 'hr_changed_at' => null, 'hr_change_reason' => null]);
             abort_if($flipped === 0, 422, app()->isLocale('ms') ? 'Tuntutan yang sudah dibayar tidak boleh dibatalkan.' : 'A claim already paid cannot be cancelled.');
         });
 

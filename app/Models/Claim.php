@@ -15,6 +15,9 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $verified_at
  * @property Carbon|null $approved_at
  * @property Carbon|null $paid_at
+ * @property int|null $hr_changed_by_id
+ * @property Carbon|null $hr_changed_at
+ * @property string|null $hr_change_reason
  * @property float|null $mileage_rate RM per km this mileage claim was priced at; null = MILEAGE_RATES
  */
 class Claim extends Model
@@ -64,7 +67,7 @@ class Claim extends Model
 
     protected function casts(): array
     {
-        return ['date' => 'date', 'amount' => 'float', 'paid_at' => 'datetime', 'verified_at' => 'datetime', 'approved_at' => 'datetime', 'rejected_at' => 'datetime', 'distance_km' => 'float', 'toll' => 'float', 'parking' => 'float', 'mileage_rate' => 'float'];
+        return ['date' => 'date', 'amount' => 'float', 'paid_at' => 'datetime', 'verified_at' => 'datetime', 'approved_at' => 'datetime', 'rejected_at' => 'datetime', 'hr_changed_at' => 'datetime', 'distance_km' => 'float', 'toll' => 'float', 'parking' => 'float', 'mileage_rate' => 'float'];
     }
 
     /** @return BelongsTo<Employee, $this> */
@@ -84,6 +87,12 @@ class Claim extends Model
     public function approvedBy(): BelongsTo
     {
         return $this->belongsTo(Employee::class, 'approved_by_id');
+    }
+
+    /** HR who last corrected or cancelled it after approval (ClaimCorrectionController). */
+    public function hrChangedBy(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'hr_changed_by_id');
     }
 
     /** Whoever declined it — a verifier at step 1 or management at step 2. */
