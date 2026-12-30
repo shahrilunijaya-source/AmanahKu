@@ -582,6 +582,34 @@ class Employee extends Model
     }
 
     /**
+     * Why a medical claim for this person is refused, as [en, ms], or null when it may go ahead.
+     * Probation: none. Confirmed: only receipts dated on or after confirmed_at. Not on probation
+     * with no confirmed_at (older or imported records): allowed. The yearly cap and
+     * Claim::medicalLastDate() are checked apart. A null $receiptDate asks about medical as a
+     * whole; $short gives the note a verifier or approver sees.
+     *
+     * @return array{en: string, ms: string}|null
+     */
+    public function medicalClaimRefusal(?string $receiptDate = null, bool $short = false): ?array
+    {
+        if ($this->status === 'probation') {
+            return $short
+                ? ['en' => 'On probation', 'ms' => 'Dalam tempoh percubaan']
+                : ['en' => 'Medical claims open after your confirmation.', 'ms' => 'Tuntutan perubatan dibuka selepas anda disahkan dalam jawatan.'];
+        }
+
+        if ($receiptDate === null || $this->confirmed_at === null || Carbon::parse($receiptDate)->toDateString() >= $this->confirmed_at->toDateString()) {
+            return null;
+        }
+
+        $on = $this->confirmed_at->format('d/m/Y');
+
+        return $short
+            ? ['en' => 'Receipt dated before confirmation on '.$on, 'ms' => 'Resit bertarikh sebelum pengesahan pada '.$on]
+            : ['en' => 'Medical claims are only for receipts dated from your confirmation on '.$on.'.', 'ms' => 'Tuntutan perubatan hanya untuk resit bertarikh mulai pengesahan anda pada '.$on.'.'];
+    }
+
+    /**
      * Medical claims used up in a calendar year against the yearly cap: every medical
      * claim here that was not rejected or cancelled, plus what the old payroll system
      * already paid before this app took over (the take-on row's medical_claimed).

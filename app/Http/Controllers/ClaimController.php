@@ -72,6 +72,12 @@ class ClaimController extends Controller
             $data['amount'] = round(round($trip['distance_km'] * $trip['mileage_rate'], 2) + $trip['toll'] + $trip['parking'], 2);
         }
 
+        // Medical waits for confirmation, for the person the claim is for (Employee::medicalClaimRefusal).
+        $notOpen = $data['type'] === 'medical' ? $employee->medicalClaimRefusal($data['date']) : null;
+        if ($notOpen !== null) {
+            throw ValidationException::withMessages([$employee->status === 'probation' ? 'type' : 'date' => $notOpen[app()->isLocale('ms') ? 'ms' : 'en']]);
+        }
+
         // After the last receipt date staff use the medical panel. Goes by the receipt date, so
         // a receipt dated up to the last day can still be sent afterwards.
         $medicalLast = Claim::medicalLastDate(app(CurrentTenant::class)->get());
