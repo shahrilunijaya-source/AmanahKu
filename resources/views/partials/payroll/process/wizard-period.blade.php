@@ -13,6 +13,9 @@
         <input id="pw-period" name="period" type="month" x-model="period" required class="pw-input uj-field" />
         <div class="pw-err" x-show="errs.period" x-text="errs.period && t(...errs.period)"></div>
         @error('period')<div class="pw-err">{{ $message }}</div>@enderror
+        {{-- PcbRules::REVIEWED_THROUGH: the run's year is newer than the statutory rules in the code. Never blocks. --}}
+        <div role="status" data-test="tax-rules-stale" x-show="period && Number(period.slice(0, 4)) > {{ \App\Services\Payroll\PcbRules::REVIEWED_THROUGH }}" x-cloak style="margin-top:8px;background:var(--amber-tint,#fff7e6);border:1px solid var(--amber);color:var(--ink);font-size:12.5px;border-radius:8px;padding:9px 12px;"
+             x-text="t('The tax and statutory rules in AmanahKu were last checked for {{ \App\Services\Payroll\PcbRules::REVIEWED_THROUGH }}. PCB for ' + period.slice(0, 4) + ' will use the {{ \App\Services\Payroll\PcbRules::REVIEWED_THROUGH }} LHDN rules until they are updated. Ask your system administrator to check before you finalize.', 'Peraturan cukai dan berkanun dalam AmanahKu kali terakhir disemak untuk tahun {{ \App\Services\Payroll\PcbRules::REVIEWED_THROUGH }}. PCB bagi tahun ' + period.slice(0, 4) + ' akan menggunakan peraturan LHDN {{ \App\Services\Payroll\PcbRules::REVIEWED_THROUGH }} sehingga dikemas kini. Minta pentadbir sistem menyemak sebelum anda memuktamadkan.')"></div>
     </div>
 
     <div style="margin-bottom:18px;">
@@ -70,6 +73,10 @@
         <label class="pw-label" for="pw-paydate" x-text="t('Payment Date', 'Tarikh Bayaran')">Payment Date</label>
         <input id="pw-paydate" name="payment_date" type="date" x-model="paymentDate" class="pw-input uj-field" />
         @error('payment_date')<div class="pw-err">{{ $message }}</div>@enderror
+        {{-- ITA s.25(1) (LHDN MTD spec 2027 p.17): pay is taxed in the year it is received, but
+             PCB here follows the payroll month's year (PayrollController::pcbInputsFor). Never blocks. --}}
+        <div role="status" data-test="pay-date-next-year" x-show="period && paymentDate && paymentDate.slice(0, 4) > period.slice(0, 4)" x-cloak style="margin-top:8px;background:var(--amber-tint,#fff7e6);border:1px solid var(--amber);color:var(--ink);font-size:12.5px;border-radius:8px;padding:9px 12px;"
+             x-text="t('The pay date is in ' + (paymentDate || '').slice(0, 4) + ', after the ' + (period || '').slice(0, 4) + ' payroll month. LHDN taxes pay in the year it is received (Income Tax Act s.25(1)), but AmanahKu works out PCB as ' + (period || '').slice(0, 4) + ' pay. If you can, pay by 31 December; otherwise check the PCB with LHDN before you finalize.', 'Tarikh bayaran dalam tahun ' + (paymentDate || '').slice(0, 4) + ', selepas bulan gaji ' + (period || '').slice(0, 4) + '. LHDN mengenakan cukai ke atas gaji dalam tahun ia diterima (Akta Cukai Pendapatan s.25(1)), tetapi AmanahKu mengira PCB sebagai gaji ' + (period || '').slice(0, 4) + '. Jika boleh, bayar sebelum 31 Disember; jika tidak, semak PCB dengan LHDN sebelum anda memuktamadkan.')"></div>
     </div>
 
     {{-- What to include. Bonus and Mid Month pull nothing, so this is hidden for them. The master

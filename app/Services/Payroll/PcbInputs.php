@@ -7,7 +7,7 @@ namespace App\Services\Payroll;
 /**
  * Inputs for one month's LHDN PCB (Monthly Tax Deduction) calculation — resident
  * employee, normal-remuneration formula per docs/statutory/spesifikasi-kaedah-pengiraan-
- * berkomputer-pcb-2026.pdf, section D(b)(1) and D(b)(2), variable names match the PDF.
+ * berkomputer-pcb-2026.pdf (and the 2027 amendment), section D(b)(1) and D(b)(2), variable names match the PDF.
  *
  * The employer/payroll system is responsible for carrying the year-to-date figures
  * (∑Y, ∑K, X, Z, ∑LP) forward month to month — this object is a snapshot for one month.
@@ -39,6 +39,9 @@ final readonly class PcbInputs
      * @param  float  $currentAdditionalGrossYt  Yt — this month's additional remuneration
      *                                           (bonus, arrears, non-monthly commission, …), 0 if none.
      * @param  float  $currentAdditionalEpfKt  Kt — EPF/approved-scheme contribution on Yt.
+     * @param  int  $taxYear  The tax year whose relief and Table 1 apply (PcbRules). The
+     *                        payroll passes its period's year; the 2026 default keeps a
+     *                        caller that predates year keying on exactly the 2026 figures.
      */
     public function __construct(
         public int $category,
@@ -58,5 +61,6 @@ final readonly class PcbInputs
         public float $currentOptionalDeductions = 0.0,
         public float $currentAdditionalGrossYt = 0.0,
         public float $currentAdditionalEpfKt = 0.0,
+        public int $taxYear = 2026,
     ) {}
 }

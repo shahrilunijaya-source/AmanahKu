@@ -5,6 +5,23 @@
     $cycleLabels = ['monthly' => ['Month End', 'Akhir Bulan'], 'mid_month' => ['Mid Month', 'Pertengahan Bulan'], 'bonus' => ['Bonus', 'Bonus'], 'final' => ['Final pay', 'Gaji akhir']];
 @endphp
 @include('partials.payroll.process.wizard')
+@php
+    // Open runs whose year is newer than the statutory rules last reviewed (PcbRules). Never blocks.
+    $staleRuleYears = $runs->where('status', '!=', 'finalized')
+        ->map(fn ($r) => (int) substr((string) $r->period, 0, 4))
+        ->filter(fn (int $y) => \App\Services\Payroll\PcbRules::isNewerThanReviewed($y))
+        ->unique()->sort()->values();
+    $reviewedYear = \App\Services\Payroll\PcbRules::REVIEWED_THROUGH;
+@endphp
+@if ($staleRuleYears->isNotEmpty())
+    @php
+        $years = $staleRuleYears->implode(', ');
+        $staleEn = 'Open payroll runs for '.$years.' use the tax and statutory rules last checked for '.$reviewedYear.'. PCB may be wrong until the '.$years.' LHDN rules are added. Ask your system administrator to check before you finalize.';
+        $staleMs = 'Run gaji terbuka bagi tahun '.$years.' menggunakan peraturan cukai dan berkanun yang kali terakhir disemak untuk tahun '.$reviewedYear.'. PCB mungkin salah sehingga peraturan LHDN '.$years.' ditambah. Minta pentadbir sistem menyemak sebelum anda memuktamadkan.';
+    @endphp
+    <div role="status" data-test="tax-rules-stale-runs" style="margin-bottom:16px;background:var(--amber-tint,#fff7e6);border:1px solid var(--amber);color:var(--ink);font-size:12.5px;border-radius:8px;padding:9px 12px;"
+         x-text="$store.ui.lang==='en' ? @js($staleEn) : @js($staleMs)">{{ $staleEn }}</div>
+@endif
 <div class="uj-card" style="padding:0;overflow-x:auto;">
     <div class="uj-card-head"><h3 class="uj-card-title" x-text="$store.ui.lang==='en' ? 'Payroll runs' : 'Run gaji'">Payroll runs</h3></div>
     <table style="width:100%;border-collapse:collapse;font-size:12.5px;">

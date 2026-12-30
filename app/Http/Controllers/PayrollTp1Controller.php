@@ -29,11 +29,13 @@ class PayrollTp1Controller extends Controller
             'employee_id' => ['required', 'integer', Rule::exists('employees', 'id')->where('tenant_id', $tid)],
             'year' => ['required', 'integer', 'min:2020', 'max:2100'],
             'month' => ['required', 'integer', 'min:1', 'max:12'],
-            'relief_code' => ['nullable', 'string', Rule::in(array_keys(Tp1Reliefs::LIST))],
+            // The relief list for the claim's own year: 2027 has no separate breastfeeding
+            // relief, for example (it is inside Health and Wellness).
+            'relief_code' => ['nullable', 'string', Rule::in(array_keys(Tp1Reliefs::forYear($request->integer('year'))))],
             'amount' => ['nullable', 'numeric', 'min:0'],
             'zakat_amount' => ['nullable', 'numeric', 'min:0'],
             'note' => ['nullable', 'string', 'max:255'],
-        ]);
+        ], ['relief_code.in' => 'That relief is not on LHDN\'s TP1 list for '.$request->integer('year').'. Pick a relief from the list shown for that year.']);
 
         $period = sprintf('%04d-%02d', $data['year'], $data['month']);
         $this->assertPeriodOpen($tid, $period);
