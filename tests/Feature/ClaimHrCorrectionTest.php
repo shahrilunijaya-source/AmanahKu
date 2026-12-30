@@ -149,6 +149,17 @@ class ClaimHrCorrectionTest extends TestCase
         $this->as($this->manager)->get('/app/claims?tab=approvals')->assertOk()->assertDontSee('data-hr-correct=', false);
     }
 
+    public function test_hr_with_a_limited_data_scope_may_not_and_sees_no_buttons(): void
+    {
+        $claim = $this->claim();
+        $this->hr->user->tenants()->updateExistingPivot($this->tenant->id, ['data_scope' => 'department']);
+
+        $this->as($this->hr)->post("/app/claims/{$claim->id}/hr-cancel", ['hr_reason' => 'x'])->assertForbidden();
+        $this->as($this->hr)->post("/app/claims/{$claim->id}/hr-correct", ['amount' => 50, 'date' => '2026-12-05', 'hr_reason' => 'x'])->assertForbidden();
+        $this->assertSame('approved', $claim->fresh()->status);
+        $this->as($this->hr)->get('/app/claims?tab=approvals')->assertOk()->assertDontSee('data-hr-correct=', false);
+    }
+
     public function test_correct_lowers_amount_and_moves_date_but_never_raises_the_sum(): void
     {
         $claim = $this->claim(100);

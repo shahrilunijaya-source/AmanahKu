@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\EnsurePayrollFullScope;
 use App\Models\AppNotification;
 use App\Models\AuditLog;
 use App\Models\Claim;
@@ -89,6 +90,8 @@ class ClaimCorrectionController extends Controller
     {
         abort_unless($claim->tenant_id === app(CurrentTenant::class)->id(), 404);
         abort_unless($this->hasTenantRole($request, ['hr']), 403);
+        // It changes payroll, which needs access to all staff, the same gate as the payroll routes.
+        abort_if(EnsurePayrollFullScope::limited($request), 403, EnsurePayrollFullScope::MESSAGE);
         $actor = $request->attributes->get('employee');
         abort_unless($actor instanceof Employee && $actor->id !== $claim->employee_id, 403);
 

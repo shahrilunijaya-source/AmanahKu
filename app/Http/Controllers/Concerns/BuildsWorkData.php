@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Concerns;
 
 use App\Attendance\ScheduleResolver;
+use App\Http\Middleware\EnsurePayrollFullScope;
 use App\Models\Claim;
 use App\Models\Employee;
 use App\Models\FixedTransaction;
@@ -560,7 +561,7 @@ trait BuildsWorkData
 
         // HR corrects or cancels approved claims (ClaimCorrectionController). The dialog says
         // when a draft payslip's claims figure HR typed will be cleared: claim id => that figure.
-        $data['hrCorrects'] = $this->hasTenantRole($request, ['hr']);
+        $data['hrCorrects'] = $this->hasTenantRole($request, ['hr']) && ! EnsurePayrollFullScope::limited($request);
         $data['claimOverrides'] = [];
         if ($data['hrCorrects']) {
             Payslip::whereNotNull('claim_ids')->whereNotNull('claims_reimbursement_override')
