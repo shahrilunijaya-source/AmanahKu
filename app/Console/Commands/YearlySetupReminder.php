@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Models\AppNotification;
-use App\Models\Claim;
 use App\Models\PublicHoliday;
 use App\Models\Tenant;
 use App\Models\WorkDayRule;
@@ -15,7 +14,7 @@ use Illuminate\Support\Carbon;
 
 /**
  * From 1 November, tells HR what next year still needs before it starts: public
- * holidays, special work days (working Saturdays) and the medical claim last date.
+ * holidays and special work days (working Saturdays).
  * Holidays and one-month special days are entered per year, so they are easy to forget.
  *
  * One bell per gap per year (dedupe key), so HR is told once, not every morning.
@@ -25,7 +24,7 @@ class YearlySetupReminder extends Command
 {
     protected $signature = 'hr:yearly-setup-reminder';
 
-    protected $description = 'From 1 November, bell HR once about next year\'s missing holidays, special work days or a medical claim last date that ends before next year is out.';
+    protected $description = 'From 1 November, bell HR once about next year\'s missing public holidays or special work days.';
 
     public function handle(CurrentTenant $context): int
     {
@@ -91,18 +90,6 @@ class YearlySetupReminder extends Command
                 "No {$next} special work days yet · Hari bekerja khas {$next} belum ada",
                 'This year has working Saturdays (special days) but next year has none. · Tahun ini ada Sabtu bekerja (hari khas) tetapi tahun depan belum ada.',
                 route('app.screen', 'settings').'#work-week',
-            ];
-        }
-
-        $medical = Claim::medicalLastDate($tenant);
-        // Told once a year (dedupe key) whenever the last date stops before the end of next
-        // year, including 31 Dec this year. A company on a medical panel just ignores it.
-        if ($medical !== null && $medical < $next.'-12-31') {
-            $shown = Carbon::parse($medical)->format('d/m/Y');
-            $gaps['medical-date'] = [
-                "Medical claims do not cover {$next} · Tuntutan perubatan tidak meliputi {$next}",
-                "The last date is {$shown}. Change it if staff should claim medical in {$next}. · Tarikh akhir ialah {$shown}. Tukar jika staf patut boleh menuntut perubatan pada {$next}.",
-                route('app.screen', 'claims-settings').'#ucs-medical-last',
             ];
         }
 
