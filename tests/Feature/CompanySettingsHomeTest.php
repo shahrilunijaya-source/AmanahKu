@@ -665,4 +665,21 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertMatchesRegularExpression('/id="set-special"[^>]*data-k="[^"]*sabtu bekerja/u', $html);
         $this->assertMatchesRegularExpression('/id="set-special"[^>]*data-k="[^"]*saturday/u', $html);
     }
+
+    public function test_links_that_land_on_a_spot_skip_the_in_app_navigation_that_drops_it(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        $hr = $this->member('hr');
+        $html = $this->as($hr)->get('/app/setup')->getContent();
+
+        // In-app navigation fetches the page and loses the #fragment, so these load fully.
+        foreach (['security', 'special', 'payctl', 'journal'] as $id) {
+            $this->assertMatchesRegularExpression('/id="set-'.$id.'"[^>]*data-full-nav/', $html, $id);
+        }
+        $this->assertDoesNotMatchRegularExpression('/id="set-late"[^>]*data-full-nav/', $html);
+
+        $this->as($hr)->get(SettingsHome::url('holidays'))->assertOk()
+            ->assertSee('href="'.SettingsHome::homeUrl('holidays').'" class="uj-set-back" data-settings-back data-full-nav', false);
+    }
 }

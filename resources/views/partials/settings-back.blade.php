@@ -15,7 +15,8 @@
     @php
         [$settingsGroupEn, $settingsGroupMs] = \App\Support\SettingsHome::GROUPS[$settingsRow['group']];
     @endphp
-    <a href="{{ \App\Support\SettingsHome::homeUrl($settingsRow['id']) }}" class="uj-set-back" data-settings-back>
+    {{-- data-full-nav: the in-app navigation fetches the page and drops the #set-<row> spot. --}}
+    <a href="{{ \App\Support\SettingsHome::homeUrl($settingsRow['id']) }}" class="uj-set-back" data-settings-back data-full-nav>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
         <span x-text="$store.ui.lang==='en' ? @js('Settings · '.$settingsGroupEn) : @js('Tetapan · '.$settingsGroupMs)">Settings · {{ $settingsGroupEn }}</span>
     </a>

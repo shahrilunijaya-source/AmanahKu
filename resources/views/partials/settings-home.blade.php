@@ -95,7 +95,7 @@
                         <span class="t1" x-text="$store.ui.lang==='en' ? @js($card['title'][0]) : @js($card['title'][1])">{{ $card['title'][0] }}</span>
                         @if ($card['act'])<span class="st">{!! $warnIcon !!}<span x-text="$store.ui.lang==='en' ? 'Needs action' : 'Perlu tindakan'">Needs action</span></span>@endif
                         <span class="t2" x-text="$store.ui.lang==='en' ? @js($card['text'][0]) : @js($card['text'][1])">{{ $card['text'][0] }}</span>
-                        <a href="{{ \App\Support\SettingsHome::url($card['row']) }}" class="{{ $card['act'] ? 'uj-btn-primary' : 'uj-btn-ghost' }} uj-sh-btn" x-text="$store.ui.lang==='en' ? @js($card['button'][0]) : @js($card['button'][1])">{{ $card['button'][0] }}</a>
+                        <a href="{{ \App\Support\SettingsHome::url($card['row']) }}" @if (str_contains(\App\Support\SettingsHome::url($card['row']), '#')) data-full-nav @endif class="{{ $card['act'] ? 'uj-btn-primary' : 'uj-btn-ghost' }} uj-sh-btn" x-text="$store.ui.lang==='en' ? @js($card['button'][0]) : @js($card['button'][1])">{{ $card['button'][0] }}</a>
                     </div>
                 @endforeach
             </div>
@@ -115,7 +115,7 @@
                             $value = $settingsValues[$row['id']] ?? null;
                             $warn = (bool) ($value['warn'] ?? false);
                         @endphp
-                        <a class="uj-sh-row" id="set-{{ $row['id'] }}" href="{{ $row['url'] }}" title="{{ parse_url($row['url'], PHP_URL_PATH) }}" data-row="{{ $row['id'] }}" data-k="{{ $row['search'] }} {{ mb_strtolower(($value['en'] ?? '').' '.($value['ms'] ?? '')) }}">
+                        <a class="uj-sh-row" id="set-{{ $row['id'] }}" href="{{ $row['url'] }}" title="{{ parse_url($row['url'], PHP_URL_PATH) }}" data-row="{{ $row['id'] }}" @if (str_contains($row['url'], '#')) data-full-nav @endif data-k="{{ $row['search'] }} {{ mb_strtolower(($value['en'] ?? '').' '.($value['ms'] ?? '')) }}">
                             <div>
                                 <div class="t1"><span x-text="$store.ui.lang==='en' ? @js($row['en']) : @js($row['ms'])">{{ $row['en'] }}</span>@if (! empty($row['yearly']))<span class="uj-sh-yearly" x-text="$store.ui.lang==='en' ? 'Yearly' : 'Tahunan'">Yearly</span>@endif</div>
                                 <div class="t2" x-text="$store.ui.lang==='en' ? @js($row['den']) : @js($row['dms'])">{{ $row['den'] }}</div>
