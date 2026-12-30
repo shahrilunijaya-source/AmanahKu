@@ -206,7 +206,7 @@
                 || (($screen ?? null) === 'claims-all' && in_array(request()->query('tab'), [null, 'all'], true))
                 || ($screen ?? null) === 'claims-settings');
         @endphp
-        <main class="uj-main {{ $embed ? '' : 'uj-measured' }} {{ $isWide ? 'uj-main--wide' : '' }} {{ $hasPins ? 'uj-main--pinned' : '' }}" style="{{ $embed ? 'padding:16px 18px 24px;' : 'flex:1;overflow-y:auto;padding:0 28px 48px;' }}">
+        <main class="uj-main {{ $embed ? '' : 'uj-measured' }} {{ $isWide ? 'uj-main--wide' : '' }} {{ ! $embed && ($screen ?? null) === 'setup' ? 'uj-main--wide uj-main--full' : '' }} {{ $hasPins ? 'uj-main--pinned' : '' }}" style="{{ $embed ? 'padding:16px 18px 24px;' : 'flex:1;overflow-y:auto;padding:0 28px 48px;' }}">
             @unless ($embed)
                 @yield('hero')
             @endunless

@@ -6,7 +6,10 @@ namespace App\Support;
 
 use App\Models\CompanySetupProgress;
 use App\Models\PublicHoliday;
+use App\Services\FeatureManager;
+use App\Tenancy\CurrentTenant;
 use Carbon\CarbonInterface;
+use Illuminate\Http\Request;
 
 /**
  * The Settings home that /app/setup becomes once setup is finished: every company setting
@@ -134,6 +137,50 @@ final class SettingsHome
         $today ??= now();
 
         return $today->month >= 10 && ! PublicHoliday::whereYear('date', $today->year + 1)->exists();
+    }
+
+    /**
+     * The rows this viewer gets, as rows of two group cards. A row is listed when its screen
+     * is switched on for the company (a module that is off reads as absent, as in the
+     * sidebar); payroll rows only for the pay roles while payroll is on (Adri, 29 Dec).
+     *
+     * @return list<list<array{key:string,en:string,ms:string,rows:list<array<string,mixed>>}>>
+     */
+    public static function groups(Request $request): array
+    {
+        $tenant = app(CurrentTenant::class)->get();
+        $features = app(FeatureManager::class);
+        $seesPay = Permissions::canSeePay($request->attributes->get('tenantRole'))
+            || (bool) $request->user()?->isSuperAdmin();
+        $payRows = $seesPay && $features->screenAllowed($tenant, 'payroll');
+
+        $byGroup = [];
+        foreach (self::ROWS as $id => $row) {
+            if ((! empty($row['pay']) && ! $payRows) || ! $features->screenAllowed($tenant, $row['screen'])) {
+                continue;
+            }
+            $byGroup[$row['group']][] = $row + [
+                'id' => $id,
+                'url' => self::url($id),
+                // Search reads both languages, the sub-lines and the extra words.
+                'search' => mb_strtolower(implode(' ', [$row['en'], $row['ms'], $row['den'], $row['dms'], $row['kw']])),
+            ];
+        }
+
+        $pairs = [];
+        foreach ($payRows ? self::PAIRS_FULL : self::PAIRS_REDUCED as $pair) {
+            $cards = [];
+            foreach ($pair as $key) {
+                if (! empty($byGroup[$key])) {
+                    $cards[] = ['key' => $key, 'en' => self::GROUPS[$key][0], 'ms' => self::GROUPS[$key][1], 'rows' => $byGroup[$key], 'payNote' => $key === 'pay' && $payRows];
+                }
+            }
+            if ($cards !== []) {
+                $pairs[] = $cards;
+            }
+        }
+
+        return $pairs;
     }
 
     /** The row a ?from_settings value names, or null for anything else. */

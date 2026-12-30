@@ -20,6 +20,7 @@ use App\Models\StaffLevel;
 use App\Models\TimesheetCategory;
 use App\Services\FeatureManager;
 use App\Services\Payroll\PayrollReadiness;
+use App\Support\SettingsHome;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -245,12 +246,44 @@ class SetupController extends Controller
         ];
     }
 
-    /** Data for the setup wizard screen. */
+    /**
+     * What /app/setup shows. Finished (completed_at set): Settings, or the steps again with
+     * ?view=steps ("Open setup guide"). Not finished: the steps, or Settings with
+     * ?view=settings ("All settings"). Finished is completed_at and nothing else, so a
+     * company that finished keeps Settings whatever its step count is today.
+     *
+     * @return 'settings'|'steps'|'guide'
+     */
+    public function mode(Request $request): string
+    {
+        $view = $request->query('view');
+
+        if (CompanySetupProgress::forCurrentTenant()->completed_at !== null) {
+            return $view === 'steps' ? 'guide' : 'settings';
+        }
+
+        return $view === 'settings' ? 'settings' : 'steps';
+    }
+
+    /** Data for the setup wizard screen, or for Settings once setup is finished. */
     public function screenData(Request $request): array
     {
+        $mode = $this->mode($request);
+        $progress = CompanySetupProgress::forCurrentTenant();
+
+        if ($mode === 'settings') {
+            return [
+                'setupMode' => $mode,
+                'setupComplete' => $progress->completed_at !== null,
+                'setupCompletedAt' => $progress->completed_at,
+                'settingsGroups' => SettingsHome::groups($request),
+            ];
+        }
+
         $c = $this->compute();
 
         return [
+            'setupMode' => $mode,
             'setupDomains' => $c['domains'],
             'setupSteps' => $c['rows'],
             'setupDone' => $c['done'],

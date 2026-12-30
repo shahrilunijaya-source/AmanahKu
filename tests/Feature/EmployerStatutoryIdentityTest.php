@@ -12,6 +12,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\FeatureManager;
 use App\Services\Payroll\FormEData;
+use App\Support\SettingsHome;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -129,9 +130,10 @@ class EmployerStatutoryIdentityTest extends TestCase
     {
         CompanySetupProgress::forceCreate(['tenant_id' => $this->tenant->id, 'completed_at' => now()]);
 
+        // Finished setup makes the page Settings; its Statutory and tax row opens that card.
         $this->get(route('app.screen', 'setup'))->assertOk()
-            ->assertSee('data-testid="company-settings-card"', false)
-            ->assertSee(route('app.screen', ['screen' => 'settings', 'section' => 'statutory']), false);
+            ->assertSee('data-settings-home', false)
+            ->assertSee(e(SettingsHome::url('statutory')), false);
         $this->get(route('app.screen', ['screen' => 'settings', 'section' => 'statutory']))->assertOk()
             ->assertSee('Save statutory details');
     }

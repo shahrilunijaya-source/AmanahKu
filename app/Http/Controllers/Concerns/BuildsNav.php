@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Concerns;
 
 use App\Models\Claim;
 use App\Models\CompanyEvent;
+use App\Models\CompanySetupProgress;
 use App\Models\Employee;
 use App\Models\EventRsvp;
 use App\Models\KnowledgeContribution;
@@ -88,6 +89,11 @@ trait BuildsNav
 
             return ($allowed($item['id']) && $roleOk($item)) ? $item : null;
         }, $items)));
+
+        // After setup is finished the Company Setup row opens Settings, and says so.
+        if ($tenant !== null && in_array($role, ['management', 'hr'], true) && CompanySetupProgress::forCurrentTenant()->completed_at !== null) {
+            $items = array_map(fn (array $item) => $item['id'] === 'setup' ? array_merge($item, ['label' => 'Settings', 'label_ms' => 'Tetapan']) : $item, $items);
+        }
 
         // Children may deep-link with a query (e.g. board ?type=core|adhoc). A child is
         // active only when both screen id AND its query type match the current request.

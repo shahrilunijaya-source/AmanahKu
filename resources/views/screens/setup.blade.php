@@ -1,11 +1,15 @@
 @extends('layouts.app')
 
 @php
+    $setupDomains ??= [];
     $firstOpen = collect($setupDomains)->firstWhere('complete', false)['key'] ?? ($setupDomains[0]['key'] ?? '');
     $guided = request()->boolean('guided');
 @endphp
 
 @section('screen')
+@if ($setupMode === 'settings')
+    @include('partials.settings-home')
+@else
 @include('partials.guide', [
     'key' => 'setup',
     'en'  => [
@@ -199,4 +203,5 @@
         </form>
     </div>
 @endunless
+@endif
 @endsection

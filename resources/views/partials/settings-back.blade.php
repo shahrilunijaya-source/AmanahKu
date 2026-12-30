@@ -3,7 +3,8 @@
 @php
     $settingsRow = \App\Support\SettingsHome::row(request()->query(\App\Support\SettingsHome::FROM));
 @endphp
-@if ($settingsRow && in_array($role ?? null, ['hr', 'management'], true))
+{{-- The role comes from the request, not $role: a screen's own loop variable can shadow it. --}}
+@if ($settingsRow && in_array(\App\Support\Permissions::effectiveRole((string) request()->attributes->get('tenantRole', 'employee')), ['hr', 'management'], true))
     @php
         [$settingsGroupEn, $settingsGroupMs] = \App\Support\SettingsHome::GROUPS[$settingsRow['group']];
     @endphp

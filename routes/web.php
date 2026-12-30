@@ -118,6 +118,7 @@ use App\Http\Controllers\WorkforceController;
 use App\Http\Controllers\WorkItemController;
 use App\Http\Controllers\WorkRecordController;
 use App\Http\Controllers\WrappedController;
+use App\Http\Middleware\ReturnToSettings;
 use App\Support\Changelog;
 use App\Support\ExperienceOptions;
 use Illuminate\Http\Request;
@@ -248,7 +249,8 @@ Route::middleware('auth')->group(function () {
     // Everything inside the shell is tenant-scoped. company.active blocks suspended/
     // expired companies; module.enabled 404s any /app/* path (screen OR write route)
     // whose owning module is disabled for the tenant.
-    Route::middleware(['tenant', 'company.active', 'not.archived', 'module.enabled'])->group(function () {
+    // ReturnToSettings: a setting saved from a screen opened by a Settings row lands back on Settings.
+    Route::middleware(['tenant', 'company.active', 'not.archived', 'module.enabled', ReturnToSettings::class])->group(function () {
         // Write-paths (state-changing) — defined before the catch-all screen route.
         Route::post('/app/dashboard/prefs', [AppController::class, 'updateDashboardPrefs'])->name('dashboard.prefs.update');
         Route::get('/app/audit/export', [AppController::class, 'auditExport'])->name('audit.export');
