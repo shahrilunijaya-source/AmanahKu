@@ -411,6 +411,21 @@ class PayrollExportTest extends TestCase
         $this->actingHr()->get("/app/payroll/runs/{$run->id}/register")->assertDownload('payroll-register-2026-06-monthly-'.$run->id.'.csv');
     }
 
+    public function test_register_csv_keeps_a_remark_with_a_backslash_quote_in_one_text_cell(): void
+    {
+        $run = $this->finalizedRun();
+        Payslip::where('payroll_run_id', $run->id)->update(['notes' => 'paid \\",=1+1']);
+
+        $csv = $this->actingHr()->get("/app/payroll/runs/{$run->id}/register")->assertOk()->streamedContent();
+        $lines = array_map(fn (string $l) => str_getcsv($l, ',', '"', ''), explode("\n", trim($csv)));
+
+        $this->assertCount(count($lines[0]), $lines[1]);
+        $this->assertSame('paid \\",=1+1', $lines[1][array_search('Remarks', $lines[0], true)]);
+        foreach ($lines[1] as $cell) {
+            $this->assertDoesNotMatchRegularExpression('/^=/', $cell);
+        }
+    }
+
     // ── Payroll summary ───────────────────────────────────────────
 
     public function test_summary_adds_months_without_counting_the_mid_month_advance_twice(): void

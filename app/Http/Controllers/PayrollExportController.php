@@ -139,7 +139,9 @@ class PayrollExportController extends Controller
 
         return response()->streamDownload(function () use ($payslips, $rows, $money, $labels) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Staff ID', 'Employee', 'Department', ...$labels, 'HRDF levy', 'Total employer cost', 'Remarks']);
+            // escape '' keeps plain RFC 4180 quoting: with PHP's default backslash escape a remark
+            // like `\",=1+1` would close the quote early and push `=1+1` into a cell of its own.
+            fputcsv($out, ['Staff ID', 'Employee', 'Department', ...$labels, 'HRDF levy', 'Total employer cost', 'Remarks'], ',', '"', '');
             $fmt = fn (float $v) => number_format($v, 2, '.', '');
             foreach ($payslips as $i => $p) {
                 // Only the text columns are user-controlled; the figures are ours, and a
@@ -148,9 +150,9 @@ class PayrollExportController extends Controller
                     ...Csv::safeRow([$p->employee?->staff_id, $p->employee?->name, $p->employee?->department?->name]),
                     ...array_map(fn (string $k) => $fmt($rows[$i][$k]), $money),
                     ...Csv::safeRow([(string) $p->notes]),
-                ]);
+                ], ',', '"', '');
             }
-            fputcsv($out, ['TOTAL', '', '', ...array_map(fn ($k) => $fmt((float) $rows->sum($k)), $money), '']);
+            fputcsv($out, ['TOTAL', '', '', ...array_map(fn ($k) => $fmt((float) $rows->sum($k)), $money), ''], ',', '"', '');
             fclose($out);
         }, 'payroll-register-'.$run->period.'-'.$run->kind.'-'.$run->id.'.csv', ['Content-Type' => 'text/csv']);
     }
