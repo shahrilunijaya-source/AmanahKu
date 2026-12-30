@@ -336,7 +336,7 @@ final class ClaimLedger
             ->pluck('claim_ids')->flatten()->map(fn ($id) => (int) $id)->unique()->values()->all();
         $claims = Claim::with([
             'employee.department:id,name', 'employee.reportsTo:id,name,nickname',
-            'verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name',
+            'verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name', 'hrChangedBy:id,name',
         ])
             ->where(fn ($q) => $q->where('created_at', '>=', ClaimPayroll::firstMomentAfter($month($earliest, -1)))
                 ->orWhereIn('status', self::OPEN)

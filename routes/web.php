@@ -22,6 +22,7 @@ use App\Http\Controllers\CalendarNoteController;
 use App\Http\Controllers\CalendarSyncController;
 use App\Http\Controllers\CaseController;
 use App\Http\Controllers\ClaimController;
+use App\Http\Controllers\ClaimCorrectionController;
 use App\Http\Controllers\CompanySignupController;
 use App\Http\Controllers\ComplianceController;
 use App\Http\Controllers\DocumentController;
@@ -328,6 +329,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/claims/{claim}/approve', [ClaimController::class, 'approve'])->name('claims.approve');
         Route::post('/app/claims/{claim}/reject', [ClaimController::class, 'reject'])->name('claims.reject');
         Route::post('/app/claims/{claim}/cancel', [ClaimController::class, 'cancel'])->name('claims.cancel');
+        // HR corrects or cancels someone else's approved claim; payroll follows (ClaimCorrectionController).
+        Route::post('/app/claims/{claim}/hr-cancel', [ClaimCorrectionController::class, 'cancel'])->name('claims.hr.cancel');
+        Route::post('/app/claims/{claim}/hr-correct', [ClaimCorrectionController::class, 'correct'])->name('claims.hr.correct');
         // The All claims ledger as CSV, same filters and columns as the screen (management/hr).
         Route::get('/app/claims/export', [ClaimController::class, 'export'])->name('claims.export');
         Route::get('/app/claims/{claim}/receipt', [ClaimController::class, 'receipt'])->name('claims.receipt');

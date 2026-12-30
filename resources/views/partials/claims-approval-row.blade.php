@@ -88,6 +88,7 @@
         <div><div class="uj-lv-rw-in uj-ap-in">
             @if ($c->reason)<div class="uj-lv-quote">“{{ $c->reason }}”</div>@endif
             @include('partials.claims-timeline', ['c' => $c, 'finalPayAware' => true])
+            @include('partials.claims-hr-correct', ['c' => $c])
         </div></div>
     </div>
 </div>
