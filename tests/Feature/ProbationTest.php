@@ -218,7 +218,8 @@ class ProbationTest extends TestCase
         $e = $this->employee->fresh();
         $this->assertSame(['active', now()->toDateString()], [$e->status, $e->confirmed_at?->toDateString()]);
         $row = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')->sole();
-        $this->assertSame([now()->toDateString(), 'Good work.', Employee::where('name', 'Boss')->value('id')], [$row->effective_on->toDateString(), $row->remark, $row->recorded_by_employee_id]);
+        $this->assertSame([now()->toDateString(), null, Employee::where('name', 'Boss')->value('id')], [$row->effective_on->toDateString(), $row->remark, $row->recorded_by_employee_id], 'the private decision note never reaches the Timeline');
+        $this->assertSame('Good work.', $review->fresh()->decision_note);
         $this->assertSame(1, AuditLog::where('action', 'Confirmed employee')->count());
         $this->assertSame(1, AuditLog::where('action', 'Confirmed probation')->count());
     }

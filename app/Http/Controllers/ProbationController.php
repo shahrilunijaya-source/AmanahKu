@@ -182,12 +182,12 @@ class ProbationController extends Controller
             $update['status'] = 'confirmed';
             $employee = $review->employee;
             try {
-                DB::transaction(function () use ($review, $update, $employee, $data, $decider) {
+                DB::transaction(function () use ($review, $update, $employee, $decider) {
                     $review->update($update);
                     // Same path as Progression > Confirmation: the date, the Confirmed row and status active.
-                    // Someone no longer on probation (already confirmed there) only gets the review closed.
+                    // Someone no longer on probation only gets the review closed. The decision note stays on the review: the Timeline is seen by the employee.
                     if ($employee?->status === 'probation') {
-                        app(EmploymentRecordService::class)->confirm($employee, $update['decided_at']->toDateString(), [], $data['decision_note'] ?? null, $decider);
+                        app(EmploymentRecordService::class)->confirm($employee, $update['decided_at']->toDateString(), [], null, $decider);
                     }
                 });
             } catch (EmploymentTransitionException $ex) {
