@@ -7,6 +7,7 @@ namespace App\Support;
 use App\Http\Controllers\PayrollExportController;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
 /**
@@ -71,13 +72,23 @@ final class SalaryListing
     /**
      * The run's payslips sorted by name, each with its register line keyed by column.
      *
-     * @return array{0: Collection<int, Payslip>, 1: Collection<int, array<string, float>>}
+     * @return array{0: EloquentCollection<int, Payslip>, 1: Collection<int, array<string, float>>}
      */
     public static function lines(PayrollRun $run): array
     {
         $payslips = $run->payslips->sortBy(fn (Payslip $p) => $p->employee?->name)->values();
 
-        return [$payslips, $payslips->map(fn (Payslip $p) => array_combine(PayrollExportController::REGISTER_KEYS, PayrollExportController::registerLine($p)))];
+        return [$payslips, $payslips->toBase()->map(fn (Payslip $p) => self::line($p))];
+    }
+
+    /**
+     * One payslip's register figures keyed by column.
+     *
+     * @return array<string, float>
+     */
+    private static function line(Payslip $payslip): array
+    {
+        return array_combine(PayrollExportController::REGISTER_KEYS, PayrollExportController::registerLine($payslip));
     }
 
     /** EN or MS label. */
