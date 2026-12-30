@@ -25,7 +25,11 @@ class ProbationReview extends Model
         ];
     }
 
-    /** The new hire on probation. */
+    /**
+     * The new hire on probation.
+     *
+     * @return BelongsTo<Employee, $this>
+     */
     public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);

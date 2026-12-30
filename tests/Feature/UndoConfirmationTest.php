@@ -333,4 +333,79 @@ class UndoConfirmationTest extends TestCase
             ->assertSessionHasErrors(['confirmed_at' => 'The confirmation date cannot be cleared here. If this person is not confirmed yet, use Undo confirmation under Progression > Confirmation.']);
         $this->assertSame('2019-07-01', $e->refresh()->confirmed_at->toDateString());
     }
+
+    /** The date was cleared outside the app: probation, no confirmed_at, a Confirmed row still standing. */
+    private function oldRecordOnly(): Employee
+    {
+        $e = $this->confirmed();
+        $e->forceFill(['confirmed_at' => null, 'status' => 'probation'])->saveQuietly();
+
+        return $e->refresh();
+    }
+
+    public function test_old_confirmation_record_without_a_date_shows_the_card_and_is_taken_back(): void
+    {
+        $this->login('hr');
+        $e = $this->oldRecordOnly();
+        $old = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')->sole();
+
+        $this->get("/app/progression?emp={$e->id}&action=confirmation")->assertOk()
+            ->assertSee('data-undo-card', false)->assertSee('Old confirmation record')->assertSee('Rekod pengesahan lama')
+            ->assertSee('05/07/2026', false)->assertSee('Taken back')->assertDontSee('data-undo-status', false)
+            ->assertSee(route('progression.undo-confirmation', $e), false)->assertSee('data-undo-submit', false);
+
+        $this->undo($e, ['remark' => 'Script cleared the date'])->assertSessionHasNoErrors()->assertSessionHas('ok', 'Adibah Zain · Confirmation undone.');
+        $e->refresh();
+        $this->assertSame(['probation', null, 3000.0], [$e->status, $e->confirmed_at, (float) $e->salary]);
+        $row = EmployeeProgression::where('employee_id', $e->id)->where('type', 'unconfirmed')->sole();
+        $this->assertSame(['2026-07-05', []], [$row->snapshot['confirmed_on'], $row->changed_fields]);
+        $this->assertSame([$old->id], EmployeeProgression::takenBackIds($e->id));
+        $this->assertSame(0, AuditLog::where('field', 'confirmed_at')->count(), 'no date to clear');
+        $this->assertSame(1, AuditLog::where('action', 'Undid confirmation')->count());
+
+        // Card gone, the Confirm form stays; a second undo is refused.
+        $this->get("/app/progression?emp={$e->id}&action=confirmation")->assertOk()->assertDontSee('data-undo-card', false)->assertSee(route('progression.confirm', $e), false);
+        $this->undo($e)->assertSessionHasErrors('undo');
+    }
+
+    public function test_editing_a_confirmed_record_date_never_gives_a_person_on_probation_a_date(): void
+    {
+        $this->login('hr');
+        $e = $this->oldRecordOnly();
+        $old = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')->sole();
+
+        // Not taken back yet.
+        $this->post(route('progression.record.update', $old), ['effective_on' => '2026-07-08'])->assertSessionHasNoErrors();
+        $this->assertSame(['probation', null, '2026-07-08'], [$e->refresh()->status, $e->confirmed_at, $old->fresh()->effective_on->toDateString()]);
+
+        // Taken back.
+        $this->undo($e)->assertSessionHasNoErrors();
+        $this->post(route('progression.record.update', $old), ['effective_on' => '2026-07-09'])->assertSessionHasNoErrors();
+        $this->assertSame(['probation', null], [$e->refresh()->status, $e->confirmed_at]);
+    }
+
+    public function test_a_new_real_confirmation_after_an_old_record_was_taken_back(): void
+    {
+        $this->login('hr');
+        $e = $this->oldRecordOnly();
+        $old = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')->sole();
+        $this->undo($e)->assertSessionHasNoErrors();
+
+        $this->post(route('progression.confirm', $e), ['confirmed_on' => '2026-12-01'])->assertSessionHasNoErrors();
+        $this->assertSame(['active', '2026-12-01'], [$e->refresh()->status, $e->confirmed_at->toDateString()]);
+        $new = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')->orderByDesc('id')->first();
+        $this->assertNotSame($old->id, $new->id);
+        $this->assertSame([$old->id], EmployeeProgression::takenBackIds($e->id));
+        $this->get("/app/progression?emp={$e->id}&action=confirmation")->assertOk()->assertSee('Confirmation date on record')->assertSee('01/12/2026')->assertDontSee('Old confirmation record');
+    }
+
+    public function test_undo_dialog_locks_against_double_submit_and_returns_focus(): void
+    {
+        $this->login('hr');
+        $e = $this->confirmed();
+
+        $this->get("/app/progression?emp={$e->id}&action=confirmation")->assertOk()
+            ->assertSee('sending ? $event.preventDefault() : (sending = true)', false)->assertSee(':disabled="sending"', false)
+            ->assertSee('x-ref="opener"', false)->assertSee('$refs.opener.focus()', false);
+    }
 }

@@ -7,10 +7,13 @@ namespace App\Http\Controllers;
 use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\ProbationReview;
+use App\Services\EmploymentRecordService;
+use App\Services\EmploymentTransitionException;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /**
@@ -19,7 +22,7 @@ use Illuminate\Validation\Rule;
  * Managers, management and HR track new hires through their probation: a review
  * (start/end dates + length), scheduled check-ins (note + rating), and a final
  * decision (confirm | extend | terminate) with sign-off. Confirming a probation
- * flips the employee's status from 'probation' to 'active'.
+ * goes through EmploymentRecordService::confirm: status active, confirmed_at and a Confirmed row.
  *
  * Access is gated at the data layer (screenData returns an empty shape for
  * non-privileged roles — no probation data leaks) AND at every write endpoint
@@ -177,10 +180,20 @@ class ProbationController extends Controller
 
         if ($data['decision'] === 'confirm') {
             $update['status'] = 'confirmed';
-            $review->update($update);
-            // Confirming probation activates the employee.
-            $review->employee?->update(['status' => 'active']);
-            AuditLog::record('Confirmed probation', $review->employee?->name);
+            $employee = $review->employee;
+            try {
+                DB::transaction(function () use ($review, $update, $employee, $data, $decider) {
+                    $review->update($update);
+                    // Same path as Progression > Confirmation: the date, the Confirmed row and status active.
+                    // Someone no longer on probation (already confirmed there) only gets the review closed.
+                    if ($employee?->status === 'probation') {
+                        app(EmploymentRecordService::class)->confirm($employee, $update['decided_at']->toDateString(), [], $data['decision_note'] ?? null, $decider);
+                    }
+                });
+            } catch (EmploymentTransitionException $ex) {
+                return back()->withErrors(['decision' => $ex->getMessage()]);
+            }
+            AuditLog::record('Confirmed probation', $employee?->name);
 
             return back()->with('ok', 'Probation confirmed — '.($review->employee?->name ?? 'employee').' is now active.');
         }

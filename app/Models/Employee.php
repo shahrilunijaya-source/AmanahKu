@@ -612,7 +612,7 @@ class Employee extends Model
 
     /**
      * The confirmation date (Y-m-d) medical receipts count from, or null when none is known.
-     * Confirming on the Probation screen leaves confirmed_at empty, so its decision date stands in.
+     * Probation-screen confirmations made before 30 Dec 2026 left confirmed_at empty, so their decision date stands in.
      */
     public function medicalConfirmedOn(): ?string
     {

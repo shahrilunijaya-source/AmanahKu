@@ -259,7 +259,9 @@ class ProgressionController extends EmploymentRecordController
         }
         $latest = EmployeeProgression::where('employee_id', $employee->id)->where('type', $row->type)->orderByDesc('id')->first();
         $takenBack = $row->type === 'confirmed' && in_array($row->id, EmployeeProgression::takenBackIds($employee->id), true);
-        if ($latest?->id === $row->id && ! $this->undoneByRehire($row) && ! $takenBack) {
+        // Someone on probation is not confirmed: only a real confirmation gives them a date.
+        $onProbation = $column === 'confirmed_at' && $employee->status === 'probation';
+        if ($latest?->id === $row->id && ! $this->undoneByRehire($row) && ! $takenBack && ! $onProbation) {
             $employee->forceFill([$column => $on])->save();
         }
     }

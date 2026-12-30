@@ -2,10 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\Employee;
+use App\Models\EmployeeProgression;
 use App\Models\ProbationReview;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\EmploymentRecordService;
+use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
@@ -200,5 +204,50 @@ class ProbationTest extends TestCase
         $response->assertForbidden();
         $this->assertSame('active', $review->fresh()->status);
         $this->assertSame('probation', $this->employee->fresh()->status);
+    }
+
+    public function test_confirm_decision_records_the_date_and_one_confirmed_row_like_progression(): void
+    {
+        $hr = $this->hrActor();
+        $this->employee->update(['joined_at' => '2026-06-01']);
+        $review = $this->makeReview();
+
+        $this->actingAs($hr)->withSession(['current_tenant' => $this->tenant->id])
+            ->post("/app/probation/{$review->id}/decide", ['decision' => 'confirm', 'decision_note' => 'Good work.'])->assertSessionHasNoErrors();
+
+        $e = $this->employee->fresh();
+        $this->assertSame(['active', now()->toDateString()], [$e->status, $e->confirmed_at?->toDateString()]);
+        $row = EmployeeProgression::where('employee_id', $e->id)->where('type', 'confirmed')->sole();
+        $this->assertSame([now()->toDateString(), 'Good work.', Employee::where('name', 'Boss')->value('id')], [$row->effective_on->toDateString(), $row->remark, $row->recorded_by_employee_id]);
+        $this->assertSame(1, AuditLog::where('action', 'Confirmed employee')->count());
+        $this->assertSame(1, AuditLog::where('action', 'Confirmed probation')->count());
+    }
+
+    public function test_confirm_decision_after_a_progression_confirmation_adds_no_second_row(): void
+    {
+        $hr = $this->hrActor();
+        $this->employee->update(['joined_at' => '2026-06-01']);
+        app(CurrentTenant::class)->set($this->tenant);
+        app(EmploymentRecordService::class)->confirm($this->employee, '2026-09-01', [], null, null);
+        $review = $this->makeReview();
+
+        $this->actingAs($hr)->withSession(['current_tenant' => $this->tenant->id])
+            ->post("/app/probation/{$review->id}/decide", ['decision' => 'confirm'])->assertSessionHasNoErrors();
+
+        $this->assertSame('confirmed', $review->fresh()->status);
+        $this->assertSame('2026-09-01', $this->employee->fresh()->confirmed_at->toDateString());
+        $this->assertSame(1, EmployeeProgression::where('employee_id', $this->employee->id)->where('type', 'confirmed')->count());
+    }
+
+    public function test_confirm_decision_refused_before_the_hire_date_leaves_the_review_open(): void
+    {
+        $hr = $this->hrActor();
+        $this->employee->update(['joined_at' => now()->addMonth()->toDateString()]);
+        $review = $this->makeReview();
+
+        $this->actingAs($hr)->withSession(['current_tenant' => $this->tenant->id])
+            ->post("/app/probation/{$review->id}/decide", ['decision' => 'confirm'])->assertSessionHasErrors('decision');
+
+        $this->assertSame(['active', 'probation', null], [$review->fresh()->status, $this->employee->fresh()->status, $this->employee->fresh()->confirmed_at]);
     }
 }
