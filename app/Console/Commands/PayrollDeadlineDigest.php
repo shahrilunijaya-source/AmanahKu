@@ -8,6 +8,7 @@ use App\Models\PayrollSubmission;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Notifications\PayrollDeadlineDigest as PayrollDeadlineDigestNotification;
+use App\Support\Permissions;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
@@ -26,10 +27,10 @@ class PayrollDeadlineDigest extends Command
 {
     protected $signature = 'payroll:deadline-digest';
 
-    protected $description = "Email each tenant's HR/management users the statutory filings still due.";
+    protected $description = "Email each tenant's pay roles (director, HR) the statutory filings still due.";
 
-    /** Roles that receive the digest. */
-    private const RECIPIENT_ROLES = ['management', 'hr'];
+    /** Roles that receive the digest: the pay roles, the only ones who can open the payroll screens it links to. */
+    private const RECIPIENT_ROLES = Permissions::PAY_ROLES;
 
     public function handle(CurrentTenant $context): int
     {

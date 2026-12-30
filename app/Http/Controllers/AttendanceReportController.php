@@ -6,12 +6,12 @@ namespace App\Http\Controllers;
 
 use App\Attendance\LedgerBuilder;
 use App\Attendance\LedgerTotals;
+use App\Attendance\ReportLedger;
 use App\Attendance\ReportPeriod;
 use App\Models\AttendanceRecord;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
-use App\Models\PublicHoliday;
 use App\Services\DataScope;
 use App\Support\Permissions;
 use Carbon\CarbonImmutable;
@@ -82,49 +82,9 @@ class AttendanceReportController extends Controller
         $self = $request->attributes->get('employee');
         $visibleIds = app(DataScope::class)->visibleEmployeeIds($scope, $self);
 
-        // active() only clears the archive, so leavers still need excluding by hand: a leaver
-        // shows for any period that includes their last working day or earlier, never after.
-        $employees = Employee::active()->attendanceTracked()
-            ->when($visibleIds !== null, fn ($b) => $b->whereIn('id', $visibleIds))
-            ->when($dept, fn ($b) => $b->whereHas('department', fn ($d) => $d->where('name', $dept)))
-            ->when($q !== '', fn ($b) => $b->where('name', 'like', '%'.$q.'%'))
-            ->where(fn ($b) => $b->whereDate('last_working_day', '>=', $period->from->toDateString())
-                ->orWhere(fn ($b) => $b->whereNull('last_working_day')->where('status', '!=', 'resigned')))
-            ->with(['department:id,name', 'employmentType'])
-            ->get();
-
-        $employeeIds = $employees->pluck('id')->all();
+        ['rows' => $scoped, 'workingDays' => $workingDays] = app(ReportLedger::class)->build($period, $today, $visibleIds, $dept, $q);
         $from = $period->from->toDateString();
         $to = $period->to->toDateString();
-
-        // Half-open upper bound, never `<= $to`: sqlite stores a date cast with a
-        // 00:00:00 time part, so '2026-07-14 00:00:00' sorts AFTER '2026-07-14' and a
-        // plain BETWEEN silently drops every record on the window's last day. Same
-        // reasoning as AttendanceRecord::scopeOnDate().
-        $dayAfter = $period->to->addDay()->toDateString();
-
-        // Tenant scope is automatic (BelongsToTenant).
-        $records = AttendanceRecord::query()
-            ->whereIn('employee_id', $employeeIds)
-            ->where('date', '>=', $from)
-            ->where('date', '<', $dayAfter)
-            ->orderBy('date')
-            ->get();
-
-        $leaveRequests = LeaveRequest::query()
-            ->where('status', 'approved')
-            ->whereIn('employee_id', $employeeIds)
-            ->where('date_from', '<', $dayAfter)
-            ->where('date_to', '>=', $from)
-            ->with('leaveType:id,name')
-            ->get();
-
-        $workingDays = $period->workingDays(
-            $records->map(fn ($r) => $r->date->toDateString())->unique()->values()->all()
-        );
-
-        $scoped = app(LedgerBuilder::class)
-            ->build($employees, $records, $leaveRequests, $workingDays, $today, $this->holidays($from, $dayAfter));
 
         $canSeeLocation = $this->canSeeLocation($request);
 
@@ -320,23 +280,6 @@ class AttendanceReportController extends Controller
      * @param  list<int>|null  $visibleIds
      * @return array<string, mixed>|null
      */
-    /**
-     * Tenant public holidays inside the window. A day off is not a missed punch, so the
-     * ledger names it rather than counting it against anyone.
-     *
-     * @return list<string> Y-m-d
-     */
-    private function holidays(string $from, string $dayAfter): array
-    {
-        return PublicHoliday::query()
-            ->where('date', '>=', $from)
-            ->where('date', '<', $dayAfter)
-            ->pluck('date')
-            ->map(fn ($d) => $d->toDateString())
-            ->values()
-            ->all();
-    }
-
     public function personDetail(Request $request, int $id, ReportPeriod $period, ?array $visibleIds): ?array
     {
         if ($visibleIds !== null && ! in_array($id, $visibleIds, true)) {
@@ -375,7 +318,7 @@ class AttendanceReportController extends Controller
 
         $scoped = app(LedgerBuilder::class)->build(
             collect([$employee]), $records, $leaveRequests, $workingDays,
-            CarbonImmutable::now()->startOfDay(), $this->holidays($from, $dayAfter),
+            CarbonImmutable::now()->startOfDay(), ReportLedger::holidays($from, $dayAfter),
         );
 
         if (! $this->canSeeLocation($request)) {

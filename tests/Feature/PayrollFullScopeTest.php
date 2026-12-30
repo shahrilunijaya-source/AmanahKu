@@ -115,10 +115,10 @@ class PayrollFullScopeTest extends TestCase
         $this->assertSame($before, $this->snapshot());
     }
 
-    public function test_hr_management_and_director_on_the_default_scope_process_as_today_with_identical_money(): void
+    public function test_hr_and_director_on_the_default_scope_process_as_today_with_identical_money(): void
     {
         $nets = [];
-        foreach (['hr', 'management', 'director'] as $role) {
+        foreach (['hr', 'director'] as $role) {
             $this->member($role)->post(route('payroll.runs.create'), ['period' => '2026-12', 'kind' => 'monthly', 'payment_date' => '2026-12-31'])->assertSessionHasNoErrors();
             $run = PayrollRun::query()->latest('id')->firstOrFail();
             $nets[$role] = Payslip::query()->where('payroll_run_id', $run->id)->orderBy('employee_id')->get(['employee_id', 'gross_pay', 'net_pay', 'pcb', 'epf_employee'])
@@ -126,8 +126,9 @@ class PayrollFullScopeTest extends TestCase
             $this->post(route('payroll.runs.approve', $run))->assertSessionHasNoErrors();
             $this->post(route('payroll.runs.delete', $run));
         }
-        $this->assertSame($nets['hr'], $nets['management']);
         $this->assertSame($nets['hr'], $nets['director']);
+        // Management runs no payroll at all (Permissions::PAY_ROLES, Adri 29 Dec 22:41).
+        $this->member('management')->post(route('payroll.runs.create'), ['period' => '2026-11', 'kind' => 'monthly', 'payment_date' => '2026-11-30'])->assertForbidden();
         $this->assertNotEmpty($nets['hr']);
     }
 
@@ -161,7 +162,7 @@ class PayrollFullScopeTest extends TestCase
         $this->member('hr')->get($review)->assertOk()->assertSee($slipActions)->assertSee('Save & recalculate', false);
 
         foreach (['own', 'team', 'department', 'branch'] as $scope) {
-            $page = $this->member('management', $scope)->get($payment)->assertOk()->assertSee('Payroll needs access to all staff')->assertSee($run->label);
+            $page = $this->member('director', $scope)->get($payment)->assertOk()->assertSee('Payroll needs access to all staff')->assertSee($run->label);
             foreach ($draftActions as $url) {
                 $page->assertDontSee($url);
             }

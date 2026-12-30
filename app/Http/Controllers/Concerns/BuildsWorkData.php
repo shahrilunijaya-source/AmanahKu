@@ -28,6 +28,7 @@ use App\Services\FeatureManager;
 use App\Services\GoogleCalendarClient;
 use App\Services\LeaveLedger;
 use App\Services\Payroll\AbsentDays;
+use App\Services\Payroll\FinaliseCheck;
 use App\Services\Payroll\PayrollReadiness;
 use App\Services\Payroll\PcbMissingPay;
 use App\Support\Calendar\CalendarSyncStatus;
@@ -663,7 +664,7 @@ trait BuildsWorkData
 
     private function payrollData(Request $request, ?Employee $employee): array
     {
-        $privileged = $this->hasTenantRole($request, ['management', 'hr']);
+        $privileged = $this->canSeePay($request);
 
         // Employee's own issued payslips — published runs only (spec F13).
         $myPayslips = $employee
@@ -736,9 +737,9 @@ trait BuildsWorkData
             'readinessCompanyWarnings' => $readinessCompanyWarnings,
             'readinessRows' => $readinessRows,
             'readinessBlockingCount' => count($readinessEmployer) + count(array_filter($readinessRows, fn (array $r) => $r['blocking'] !== [])),
-            // Deleting a FINALIZED run is a step above the usual HR/management payroll
-            // gate — see PayrollController::destroyRun() and Permissions::MANAGEMENT_TIER.
-            'isManagementTier' => $this->hasTenantRole($request, Permissions::MANAGEMENT_TIER),
+            // Deleting or unlocking a FINALIZED run: the pay roles, same as every payroll
+            // gate (PayrollController::destroyRun()). Key name kept for the views.
+            'isManagementTier' => $this->canSeePay($request),
             'myPayslips' => $myPayslips,
             'myEaYears' => $myEaYears,
             'selectedPayslip' => $selectedPayslip,
@@ -749,6 +750,11 @@ trait BuildsWorkData
             // Confirmed days without clock in that would no longer be absent: a check per open run that has any, never per person.
             'payoutAbsentStale' => $payoutRuns->filter(fn (PayrollRun $r) => $r->isEditable() && $r->payslips->contains(fn (Payslip $p) => ! empty($p->absent_dates)))
                 ->mapWithKeys(fn (PayrollRun $r) => [$r->id => app(AbsentDays::class)->staleForRun($r)])->all(),
+            // "Before you finalise" per open monthly run, read only; the Payment screen only.
+            'payoutChecks' => $request->route('screen') === 'payroll-payment'
+                ? $payoutRuns->filter(fn (PayrollRun $r) => $r->kind === 'monthly' && in_array($r->status, ['draft', 'approved'], true))
+                    ->mapWithKeys(fn (PayrollRun $r) => [$r->id => app(FinaliseCheck::class)->forRun($r)])->all()
+                : [],
             'activeRun' => $activeRun,
             // Four-eyes on: a draft can't be finalized until someone approves it.
             'payoutFourEyes' => app(FeatureManager::class)->enabled(app(CurrentTenant::class)->get(), 'payroll.four_eyes'),
@@ -845,7 +851,7 @@ trait BuildsWorkData
      *
      * @param  list<array{employee: Employee, blocking: list<string>, warnings: list<string>}>  $readinessRows
      * @param  EloquentCollection<int, Employee>  $finalPayCandidates
-     * @return array{company: ?string, defaultPeriod: string, people: list<array<string, mixed>>, outside: list<array{name: string, blocking: list<string>}>, bonusByPeriod: array<string, list<int>>, pcbByPeriod: array<string, list<array<string, mixed>>>, leavers: list<array<string, mixed>>}
+     * @return array{company: ?string, defaultPeriod: string, monthlyRunPeriods: list<string>, people: list<array<string, mixed>>, outside: list<array{name: string, blocking: list<string>}>, bonusByPeriod: array<string, list<int>>, pcbByPeriod: array<string, list<array<string, mixed>>>, leavers: list<array<string, mixed>>}
      */
     private function payrollWizardData(array $readinessRows, EloquentCollection $finalPayCandidates, PayrollReadiness $readiness, ?string $company): array
     {
@@ -897,6 +903,8 @@ trait BuildsWorkData
         return [
             'company' => $company,
             'defaultPeriod' => $defaultPeriod,
+            // A month with a Month End run is processed: the wizard drops its saved review and offers no Continue.
+            'monthlyRunPeriods' => PayrollRun::where('kind', 'monthly')->distinct()->pluck('period')->all(),
             'people' => array_map(fn (array $r) => $person($r['employee'], $r), $rows),
             // PCB reminder per period of the default year; the wizard shows the chosen period's list.
             'pcbByPeriod' => app(PcbMissingPay::class)->forYear((int) substr($defaultPeriod, 0, 4)),

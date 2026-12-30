@@ -152,15 +152,13 @@
         @endforeach
         </div>
     @endif
-    {{-- CR-32/CR-17: the management slot — lateness today + overdue by Primary Owner,
-         text only, for FINAL_APPROVAL_ROLES every day. --}}
+    {{-- CR-32/CR-17: the management slot, "Late today" for FINAL_APPROVAL_ROLES every
+         day. A plain card in both modes, like the attendance report: it is a working list,
+         not a celebration, and "Keep it plain" already drew it this way for most viewers.
+         uj-surface keeps the ink dark on a dark wallpaper. --}}
     @if ($bands['management'] ?? null)
         @php $mgmt = $bands['management']; @endphp
-        <section class="uj-db-band uj-db-management" data-band="management" data-tone="need" aria-label="{{ $mgmt['title']['en'] }}">
-            @if (! $plain)<span class="uj-db-fold" aria-hidden="true"></span>@include('partials.dash.band-art', ['art' => 'mailbox'])@endif
-            <span class="uj-db-k" x-text="$store.ui.lang==='en' ? @js($mgmt['kicker']['en']) : @js($mgmt['kicker']['ms'])">{{ $mgmt['kicker']['en'] }}</span>
-            <span class="uj-db-t" x-text="$store.ui.lang==='en' ? @js($mgmt['title']['en']) : @js($mgmt['title']['ms'])">{{ $mgmt['title']['en'] }}</span>
-            <span class="uj-db-s" x-text="$store.ui.lang==='en' ? @js($mgmt['sub']['en']) : @js($mgmt['sub']['ms'])">{{ $mgmt['sub']['en'] }}</span>
+        <section class="uj-db-band uj-db-management uj-surface" data-band="management" aria-label="{{ $mgmt['title']['en'] }}">
             @include('partials.dash.management-panels', ['mgmt' => $mgmt, 'compact' => true])
         </section>
     @endif

@@ -14,12 +14,9 @@ use Illuminate\Support\Facades\Auth;
 /** Spec F12: HR records that a statutory filing actually went in, with its receipt. */
 class PayrollSubmissionController extends Controller
 {
-    /** @var list<string> */
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     public function submit(Request $request, PayrollSubmission $submission): RedirectResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         // Route-model binding resolves across tenants — check ownership explicitly.
         abort_unless($submission->tenant_id === app(CurrentTenant::class)->id(), 403);
 

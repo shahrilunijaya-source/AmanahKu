@@ -27,7 +27,7 @@ class PayrollAbsentController extends Controller
 {
     public function candidates(Request $request, AbsentDays $absentDays): JsonResponse
     {
-        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $this->authorizePay($request);
         $data = $request->validate([
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'kind' => ['required', Rule::in(['monthly', 'final'])],
@@ -65,14 +65,14 @@ class PayrollAbsentController extends Controller
     }
 
     /**
-     * The Review step's reading tabs next to the absent list: late, short hours, no clock-out and with
+     * The Review step's lens filters in the absent list: late, short hours, no clock-out and with
      * remark, straight from the attendance report's ledger and lenses (AbsentDays::ledgerRows,
-     * LedgerTotals::applyLens). Counts per person for every lens, rows only for the lens asked, so a tab
-     * loads its rows when opened. Nothing here cuts pay or blocks the run. No location data.
+     * LedgerTotals::applyLens). Counts per person for every lens and the people in any lens, from one
+     * set of queries; rows only for the lens asked. Nothing here cuts pay or blocks the run. No location data.
      */
     public function attendance(Request $request, AbsentDays $absentDays): JsonResponse
     {
-        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $this->authorizePay($request);
         $data = $request->validate([
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'kind' => ['required', Rule::in(['monthly', 'final'])],
@@ -85,9 +85,19 @@ class PayrollAbsentController extends Controller
         $staffIds = $employees->pluck('staff_id', 'id');
         $last = $absentDays->lastDayCounted($data['period']);
 
+        $counts = collect(self::READING_LENSES)->mapWithKeys(fn (string $lens) => [$lens => LedgerTotals::applyLens($rows, $lens)->countBy('employeeId')->all()]);
+        $inALens = $counts->flatMap(fn (array $by) => array_keys($by))->unique()->all();
+
         return response()->json([
             // Per lens, per person, so the screen can leave out people switched off in the run.
-            'counts' => collect(self::READING_LENSES)->mapWithKeys(fn (string $lens) => [$lens => (object) LedgerTotals::applyLens($rows, $lens)->countBy('employeeId')->all()]),
+            'counts' => $counts->map(fn (array $by) => (object) $by),
+            // Everyone with a day in some lens, so the list can show those without an absent day "for reference" (one call, no per-person query).
+            'people' => $rows->whereIn('employeeId', $inALens)->unique('employeeId')->sortBy('name')->map(fn (array $r) => [
+                'id' => $r['employeeId'],
+                'name' => $r['name'],
+                'staff_id' => $staffIds[$r['employeeId']] ?? null,
+                'department' => $r['dept'],
+            ])->values(),
             'rows' => isset($data['lens']) ? LedgerTotals::applyLens($rows, $data['lens'])->sortBy([['name', 'asc'], ['date', 'asc']])->map(fn (array $r) => [
                 'id' => $r['employeeId'],
                 'name' => $r['name'],
@@ -108,7 +118,7 @@ class PayrollAbsentController extends Controller
         ]);
     }
 
-    /** The attendance report lenses shown as reading tabs beside the absent list. */
+    /** The attendance report lenses shown in the absent list's filter menu and as calendar marks. */
     private const READING_LENSES = ['late', 'short', 'miss', 'remark'];
 
     /**
@@ -142,10 +152,13 @@ class PayrollAbsentController extends Controller
      * Save HR's decision on the chosen days at once: Unpaid, Paid with a remark, or clear.
      * Only days AbsentDays lists now; a day under leave waiting for a decision cannot be Unpaid.
      * Not attendance and not leave: nothing else changes. One audit line per action.
+     * A day that already has a different decision changes only when it was opened with Change
+     * (`change`) and the decision HR saw there (`seen`) is still the saved one; otherwise it is
+     * skipped, the other days are saved, and `skipped` names it with the decision it now has.
      */
     public function decide(Request $request, AbsentDays $absentDays): JsonResponse
     {
-        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $this->authorizePay($request);
         $data = $request->validate([
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'decision' => ['required', Rule::in([...PayrollAbsentDecision::DECISIONS, 'clear'])],
@@ -153,6 +166,10 @@ class PayrollAbsentController extends Controller
             'days' => ['required', 'array', 'max:3000'],
             'days.*.employee_id' => ['required', 'integer'],
             'days.*.date' => ['required', 'date_format:Y-m-d'],
+            'days.*.change' => ['sometimes', 'boolean'],
+            'days.*.seen' => ['nullable', 'array'],
+            'days.*.seen.decision' => ['nullable', Rule::in(PayrollAbsentDecision::DECISIONS)],
+            'days.*.seen.remark' => ['nullable', 'string', 'max:200'],
         ]);
 
         // Tenant-scoped: someone from another company is simply not found.
@@ -162,7 +179,8 @@ class PayrollAbsentController extends Controller
         abort_if($this->inScope($request, $employees)->count() !== $employees->count(), 403);
         $candidates = $absentDays->candidates($employees, $data['period']);
 
-        $days = collect($data['days'])->map(fn (array $d) => ['employee_id' => (int) $d['employee_id'], 'date' => (string) $d['date']])->unique(fn (array $d) => $d['employee_id'].'|'.$d['date']);
+        $days = collect($data['days'])->map(fn (array $d) => ['employee_id' => (int) $d['employee_id'], 'date' => (string) $d['date'],
+            'change' => (bool) ($d['change'] ?? false), 'seen' => $d['seen'] ?? null])->unique(fn (array $d) => $d['employee_id'].'|'.$d['date']);
         // A day already held on a payslip of a run not yet finalized can still change (recalculation then follows it).
         $heldOnDraft = Payslip::query()->whereIn('employee_id', $ids)->whereNotNull('absent_dates')
             ->whereHas('payrollRun', fn ($q) => $q->where('status', '!=', 'finalized'))->get(['employee_id', 'absent_dates'])
@@ -182,43 +200,67 @@ class PayrollAbsentController extends Controller
             }
         }
 
-        $save = function () use ($days, $data, $request) {
+        $remark = $data['decision'] === 'paid' ? trim((string) $data['remark']) : null;
+        $skipped = [];
+        $changed = [];
+        $save = function () use ($days, $data, $remark, $request, &$skipped, &$changed) {
+            $skipped = [];
+            $changed = [];
             foreach ($days as $d) {
-                $match = ['employee_id' => $d['employee_id'], 'date' => $d['date']];
-                if ($data['decision'] === 'clear') {
-                    PayrollAbsentDecision::query()->where('employee_id', $d['employee_id'])->whereDate('date', $d['date'])->delete();
+                // Locked, so a save of the same day running at once waits and then sees this one's decision.
+                $row = PayrollAbsentDecision::query()->where('employee_id', $d['employee_id'])->whereDate('date', $d['date'])->lockForUpdate()->first();
+                if ($row !== null && $row->decision === $data['decision'] && (string) $row->remark === (string) $remark) {
+                    continue; // The same decision again: nothing to change, and not a conflict.
+                }
+                if ($row !== null && ! ($d['change'] && is_array($d['seen'])
+                    && ($d['seen']['decision'] ?? null) === $row->decision && (string) ($d['seen']['remark'] ?? '') === (string) $row->remark)) {
+                    $skipped[] = ['employee_id' => $d['employee_id'], 'date' => $d['date'], 'decision' => $row->decision, 'remark' => $row->remark];
 
                     continue;
                 }
-                $row = PayrollAbsentDecision::query()->where('employee_id', $d['employee_id'])->whereDate('date', $d['date'])->first() ?? new PayrollAbsentDecision($match);
-                $row->fill([
+                if ($data['decision'] === 'clear') {
+                    if ($row !== null) {
+                        $row->delete();
+                        $changed[] = $d['employee_id'];
+                    }
+
+                    continue;
+                }
+                ($row ?? new PayrollAbsentDecision(['employee_id' => $d['employee_id'], 'date' => $d['date']]))->fill([
                     'decision' => $data['decision'],
-                    'remark' => $data['decision'] === 'paid' ? trim((string) $data['remark']) : null,
+                    'remark' => $remark,
                     'decided_by_id' => $request->user()?->id,
                 ])->save();
+                $changed[] = $d['employee_id'];
             }
         };
         try {
-            DB::transaction($save);
+            DB::transaction($save, 3);
         } catch (UniqueConstraintViolationException) {
-            // Another save of the same day won the insert: run again, which now updates that row.
-            DB::transaction($save);
+            // Another save of the same day won the insert: run again, which now sees that row and skips it unless it matches.
+            DB::transaction($save, 3);
         }
 
-        $label = ['unpaid' => 'Unpaid', 'paid' => 'Paid', 'clear' => 'Cleared'][$data['decision']];
-        AuditLog::record('Decided days without clock in', $label.' · '.$days->count().' days for '.$days->pluck('employee_id')->unique()->count().' staff · '.$data['period']
-            .($data['decision'] === 'paid' ? ' · with remark' : ''));
+        // Only days that really changed are counted; the same decision again changes nothing and logs nothing.
+        if ($changed !== [] || $skipped !== []) {
+            $label = ['unpaid' => 'Unpaid', 'paid' => 'Paid', 'clear' => 'Cleared'][$data['decision']];
+            AuditLog::record('Decided days without clock in', $label.' · '.count($changed).(count($changed) === 1 ? ' day for ' : ' days for ').count(array_unique($changed)).' staff · '.$data['period']
+                .($data['decision'] === 'paid' ? ' · with remark' : '').($skipped !== [] ? ' · '.count($skipped).' skipped, decided by someone else' : ''));
+        }
 
-        return response()->json(['decisions' => (object) collect(PayrollAbsentDecision::forMonth($ids->all(), $data['period']))->map(fn (array $d) => (object) $d)->all()]);
+        return response()->json([
+            'decisions' => (object) collect(PayrollAbsentDecision::forMonth($ids->all(), $data['period']))->map(fn (array $d) => (object) $d)->all(),
+            'skipped' => $skipped,
+        ]);
     }
 
     /**
      * The popup behind a name in the absent list: this person's leave requests in the payroll
-     * month, then the rest of that year. Read only; attachments are never sent.
+     * month, then the rest of that year, and the month day by day for the calendar on Review. Read only; attachments are never sent.
      */
-    public function leave(Request $request, int $employee): JsonResponse
+    public function leave(Request $request, int $employee, AbsentDays $absentDays): JsonResponse
     {
-        $this->authorizeTenantRole($request, ['management', 'hr']);
+        $this->authorizePay($request);
         // Resolved here, not by route binding, so the tenant scope is on: another company's person is a 404.
         $employee = Employee::query()->findOrFail($employee);
         abort_if($this->inScope($request, new Collection([$employee]))->isEmpty(), 403);
@@ -256,6 +298,8 @@ class PayrollAbsentController extends Controller
             'month' => $rows->where('in_month', true)->values(),
             'year' => $rows->where('in_month', false)->values(),
             'approvals_url' => url('/app/leave').'?'.http_build_query(['tab' => 'approvals', 'q' => $employee->staff_id ?: $employee->name]),
+            // The month day by day for the calendar on Review, loaded when the person's row opens.
+            'calendar' => $absentDays->calendar($employee, $period),
         ]);
     }
 

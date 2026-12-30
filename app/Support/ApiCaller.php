@@ -46,6 +46,17 @@ class ApiCaller
             || in_array($request->attributes->get('tenantRole', 'employee'), self::PRIVILEGED, true);
     }
 
+    /**
+     * Whether the caller may read the pay of everyone (payslips). A person-token follows
+     * Permissions::PAY_ROLES on the raw tenant role, so management reads only its own. A
+     * machine caller is judged as in isPrivileged(); no app key can hold payslips:read today.
+     */
+    public static function seesPay(Request $request): bool
+    {
+        return $request->attributes->get('apiClient') !== null
+            || Permissions::canSeePay($request->attributes->get('tenantRole'));
+    }
+
     public static function employee(Request $request): ?Employee
     {
         return $request->attributes->get('employee');

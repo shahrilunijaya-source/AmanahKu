@@ -3,6 +3,7 @@
 namespace App\Services\Payroll;
 
 use App\Attendance\LedgerBuilder;
+use App\Attendance\LedgerTotals;
 use App\Attendance\ReportPeriod;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
@@ -249,6 +250,52 @@ final class AbsentDays
     public static function mayAddCut(Payslip $slip, PayrollRun $run): bool
     {
         return $slip->locked_at === null && $run->status === 'draft';
+    }
+
+    /** Report lenses shown as marks in the calendar. */
+    public const MARK_LENSES = ['late', 'short', 'miss', 'remark'];
+
+    /**
+     * One person's payroll month for the calendar on Review: what each day was, from the attendance report's own rows
+     * (present, late, missing clock-out, half day, approved leave, holiday, no clock in), plus public holiday names, days
+     * off and days not counted yet. Three queries for the month, whatever its length.
+     *
+     * @return list<array{date: string, s: string, t: string|null, k?: list<string>, m?: int|null, in?: string|null, out?: string|null, h?: float|null, note?: string|null, note_out?: string|null}>
+     */
+    public function calendar(Employee $employee, string $period, ?CarbonImmutable $today = null): array
+    {
+        $monthStart = CarbonImmutable::parse($period.'-01');
+        $last = $this->lastDayCounted($period, $today);
+        $rows = $this->ledgerRows(new EloquentCollection([$employee]), $period, $today)->keyBy('date');
+        $holidays = PublicHoliday::query()->whereBetween('date', [$monthStart->toDateString(), $monthStart->endOfMonth()->toDateString()])
+            ->get(['date', 'name'])->mapWithKeys(fn (PublicHoliday $h) => [$h->date->toDateString() => $h->name]);
+        $workWeek = WorkWeek::for();
+        // The same lens rules as the attendance report and the list's counts, so a mark and a count never disagree.
+        $lensDates = collect(self::MARK_LENSES)->mapWithKeys(fn (string $lens) => [$lens => LedgerTotals::applyLens($rows, $lens)->keyBy('date')]);
+        $joined = $employee->joined_at?->toDateString();
+        $out = [];
+        for ($day = $monthStart; $day->month === $monthStart->month; $day = $day->addDay()) {
+            $date = $day->toDateString();
+            $row = $rows->get($date);
+            [$status, $text] = match (true) {
+                $row !== null => [$row['status'] === 'pending' ? 'future' : $row['status'], $row['status'] === 'leave' ? $row['leaveType'] : ($row['status'] === 'holiday' ? $holidays->get($date) : null)],
+                $holidays->has($date) => ['holiday', $holidays->get($date)],
+                ($joined !== null && $date < $joined) => ['none', null],
+                ! $workWeek->isWorkingDay($day) => ['off', null],
+                $last === null || $date > $last->toDateString() => ['future', null],
+                default => ['none', null],
+            };
+            $entry = ['date' => $date, 's' => $status, 't' => $text];
+            // A day in a report lens (late, short hours, no clock-out, remark) carries the lenses and what the report shows for them.
+            // Never a decision, never a cut.
+            $lenses = array_values(array_filter(self::MARK_LENSES, fn (string $lens) => $lensDates[$lens]->has($date)));
+            if ($lenses !== []) {
+                $entry += ['k' => $lenses, 'm' => $row['status'] === 'late' ? ($row['lateMinutes'] ?? null) : null, 'in' => $row['in'], 'out' => $row['out'], 'h' => $row['hours'], 'note' => $row['noteIn'], 'note_out' => $row['noteOut']];
+            }
+            $out[] = $entry;
+        }
+
+        return $out;
     }
 
     /** The last day of $period that can be counted (yesterday at the latest), or null if none can. */

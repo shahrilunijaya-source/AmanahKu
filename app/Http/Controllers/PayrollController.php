@@ -41,7 +41,6 @@ use App\Services\Payroll\StatutoryCalendar;
 use App\Services\Payroll\TakeOnImport;
 use App\Support\ClaimPayroll;
 use App\Support\CsvImport;
-use App\Support\Permissions;
 use App\Support\StatutoryOptions;
 use App\Tenancy\CurrentTenant;
 use Carbon\CarbonImmutable;
@@ -60,9 +59,6 @@ use Illuminate\Validation\ValidationException;
 
 class PayrollController extends Controller
 {
-    /** Payroll administration is restricted to senior management + HR. */
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     /**
      * Payroll Item codes a Fixed Transaction or Individual Transaction must never target —
      * each already has its own automatic source (basic salary from the salary structure,
@@ -2343,9 +2339,26 @@ class PayrollController extends Controller
         // a negative net is not payable until HR carries the shortfall forward.
         $slips = $run->payslips()->with('employee')->get();
         $unconsented = $slips->filter(fn (Payslip $p) => $p->deduction_cap_exceeded && ! $p->deduction_consent_confirmed);
-        abort_if($unconsented->isNotEmpty(), 422, 'Deductions exceed 50% of wages (EA s.24) without recorded consent for: '.$unconsented->map(fn (Payslip $p) => $p->employee->name)->implode(', ').'.');
+        if ($unconsented->isNotEmpty()) {
+            $names = $unconsented->map(fn (Payslip $p) => $p->employee->name)->implode(', ');
+
+            return $this->finalizeBlocked($run, $unconsented, app()->isLocale('ms')
+                ? 'Belum difinalize. Potongan melebihi 50% gaji (Akta Kerja s.24) tanpa kebenaran bertulis direkod untuk: '.$names.'. Buka slip gaji setiap seorang di Semakan Gaji dan tekan "Pekerja beri kebenaran bertulis" selepas anda terima kebenaran bertulis mereka, atau kurangkan potongan.'
+                : 'Not finalized. Deductions are over 50% of wages (Employment Act s.24) with no written consent recorded for: '.$names.'. Open each payslip in Payroll Review and press "Employee consented in writing" once you hold their written consent, or lower the deductions.');
+        }
         $negative = $slips->filter(fn (Payslip $p) => $p->net_pay < 0);
-        abort_if($negative->isNotEmpty(), 422, 'Net pay is negative for: '.$negative->map(fn (Payslip $p) => $p->employee->name)->implode(', ').'. Carry the shortfall to next month first.');
+        if ($negative->isNotEmpty()) {
+            $names = $negative->map(fn (Payslip $p) => $p->employee->name)->implode(', ');
+            $ms = app()->isLocale('ms');
+
+            // A final pay run has no next month, so Carry to next month is refused there (carryForward).
+            return $this->finalizeBlocked($run, $negative, match (true) {
+                $run->isFinal() && $ms => 'Belum difinalize. Gaji bersih di bawah sifar untuk: '.$names.'. Run gaji akhir tiada bulan depan, jadi kurangkan potongan pada slip gaji itu di Semakan Gaji sehingga gaji bersih sifar atau lebih, dan tuntut bakinya terus daripada pekerja.',
+                $run->isFinal() => 'Not finalized. Net pay is below zero for: '.$names.'. A final pay run has no next month, so lower the deductions on that payslip in Payroll Review until net pay is zero or more, and recover the rest from the employee directly.',
+                $ms => 'Belum difinalize. Gaji bersih di bawah sifar untuk: '.$names.'. Buka slip gaji setiap seorang di Semakan Gaji dan tekan "Bawa ke bulan depan" supaya kekurangan itu dipotong daripada gaji bulan depan.',
+                default => 'Not finalized. Net pay is below zero for: '.$names.'. Open each payslip in Payroll Review and press "Carry to next month" so the shortfall is taken from next month\'s pay.',
+            });
+        }
 
         DB::transaction(function () use ($run, $finalizable, $payDate, $late, $overrideReason) {
             // Checked again on the locked row: a second finalize or a delete at the same moment sees the committed status.
@@ -2430,6 +2443,22 @@ class PayrollController extends Controller
         }
 
         return redirect()->route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => substr($run->period, 0, 4), 'run' => $run->id])->with('ok', $run->label.' payroll finalized. Publish it when staff should see their payslips.');
+    }
+
+    /**
+     * Finalize refused over named payslips: back to the payout screen with the reason and a
+     * link to each payslip in Payroll Review, where the fix (consent, carry forward) is made.
+     *
+     * @param  EloquentCollection<int, Payslip>  $slips
+     */
+    private function finalizeBlocked(PayrollRun $run, EloquentCollection $slips, string $message): RedirectResponse
+    {
+        return back()->withErrors(['finalize' => $message])->withInput()->with('finalizeSlips', [
+            $run->id => $slips->map(fn (Payslip $p) => [
+                'name' => $p->employee->name,
+                'url' => route('app.screen', ['screen' => 'payroll-review', 'tab' => 'individual', 'run' => $run->id, 'payslip' => $p->id]),
+            ])->values()->all(),
+        ]);
     }
 
     /**
@@ -2534,7 +2563,7 @@ class PayrollController extends Controller
         $wasFinalized = $run->status === 'finalized';
 
         if ($wasFinalized) {
-            $this->authorizeTenantRole($request, array_unique([...self::ADMIN_ROLES, ...Permissions::MANAGEMENT_TIER]));
+            $this->authorizePay($request);
             $data = $request->validate(['confirm_period' => ['required', 'string']]);
             abort_unless($data['confirm_period'] === $run->period, 422, 'Type the period exactly ('.$run->period.') to confirm deleting a finalized run.');
         } else {
@@ -2560,6 +2589,11 @@ class PayrollController extends Controller
 
             if ($wasFinalized) {
                 $this->releaseConsumedRecords($payslips);
+            } elseif (! PayrollRun::where('tenant_id', $run->tenant_id)->where('period', $nextPeriod = $this->periodStart($run->period)->addMonth()->format('Y-m'))->exists()) {
+                // The shortfall this draft carried forward goes with it (same remark tag syncCarriedForward() uses), or a redo deducts it again.
+                // Left alone once next month has a run: that run's payslip already holds it.
+                IndividualTransaction::whereIn('employee_id', $payslips->where('carried_forward_amount', '>', 0)->pluck('employee_id'))
+                    ->forPeriod($nextPeriod)->where('remarks', 'Carried forward from '.$run->label)->delete();
             }
 
             foreach ($payslips as $payslip) {
@@ -2595,7 +2629,7 @@ class PayrollController extends Controller
     public function unlockRun(Request $request, PayrollRun $run): RedirectResponse
     {
         $this->assertTenant($run);
-        $this->authorizeTenantRole($request, array_unique([...self::ADMIN_ROLES, ...Permissions::MANAGEMENT_TIER]));
+        $this->authorizePay($request);
         $data = $request->validate(['reason' => ['required', 'string', 'max:240']]);
 
         abort_unless($run->status === 'finalized', 422, 'Only a finalized run can be unlocked.');
@@ -2661,7 +2695,7 @@ class PayrollController extends Controller
 
     private function authorizeAdmin(Request $request): void
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
     }
 
     /**

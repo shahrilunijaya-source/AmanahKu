@@ -107,7 +107,7 @@ class ClockExemptEmploymentTypeTest extends TestCase
         $regular = $this->staff('Aina');
         $this->staff('Faris', $this->freelance());
 
-        $this->assertSame([$regular->id], array_column(app(ManagementExceptions::class)->lateness(null), 'employee_id'));
+        $this->assertSame([$regular->id], array_column(app(ManagementExceptions::class)->lateness(null)['not_in'], 'employee_id'));
     }
 
     public function test_a_late_punch_by_clock_exempt_staff_is_on_time_and_carries_no_shift(): void

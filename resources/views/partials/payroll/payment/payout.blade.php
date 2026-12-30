@@ -73,6 +73,9 @@
             @if (! $canProcess)
             @elseif ($open)
                 @php $payDefault = old('payment_date', $r->payment_date?->toDateString() ?? $payBy->subDays(7)->toDateString()); $blocked = $fourEyes && $r->status === 'draft'; @endphp
+                @isset($payoutChecks[$r->id])
+                    @include('partials.payroll.payment.finalise-check', ['points' => $payoutChecks[$r->id], 'runId' => $r->id])
+                @endisset
                 <div class="uj-payout-actions">
                     <form method="post" action="{{ route('payroll.runs.delete', $r) }}" class="uj-payout-delete-form" onsubmit="return ujAsk(this, window.Alpine && Alpine.store('ui').lang==='ms' ? @js('Padam draft run '.$r->label.'? Semua payslip draf dalamnya turut dipadam. Tindakan ini tidak boleh dibatalkan.') : @js('Delete draft run '.$r->label.'? Every draft payslip in it is deleted too. This cannot be undone.'))">@csrf
                         <button class="uj-payout-delete" data-tip-start data-tip-wrap :data-tip="{{ $tip('Removes this draft and its payslips. Nothing has been paid or issued yet.', 'Buang draf ini dan payslipnya. Belum ada apa-apa dibayar atau dikeluarkan.') }}" x-text="$store.ui.lang==='en' ? 'Delete run' : 'Padam run'">Delete run</button>
@@ -102,6 +105,17 @@
                             : $tip('Locks the payslips, marks reimbursed claims paid, and opens the bank and statutory files.', 'Kunci payslip, tanda tuntutan sebagai dibayar, dan buka fail bank serta statutori.') }}" x-text="$store.ui.lang==='en' ? 'Finalize & issue' : 'Finalize & keluarkan'">Finalize & issue</button>
                     </form>
                     @error('payment_date')<div style="flex-basis:100%;font-size:12px;color:var(--error-ink);">{{ $message }}</div>@enderror
+                    {{-- Finalize refused over named payslips (s.24 consent, negative net): link each one to where it is fixed. --}}
+                    @if ($errors->has('finalize') && ($finalizeSlips = session('finalizeSlips')[$r->id] ?? []) !== [])
+                        <div role="alert" style="flex-basis:100%;padding:10px 12px;background:var(--red-tint);border:1px solid var(--red);border-radius:8px;font-size:12.5px;color:var(--ink);">
+                            <div style="color:var(--error-ink);">{{ $errors->first('finalize') }}</div>
+                            <ul style="margin:6px 0 0;padding-left:18px;">
+                                @foreach ($finalizeSlips as $slip)
+                                    <li><a href="{{ $slip['url'] }}" style="color:var(--ink);font-weight:600;">{{ $slip['name'] }}</a> · <a href="{{ $slip['url'] }}" style="color:var(--error-ink);text-decoration:underline;" x-text="$store.ui.lang==='en' ? 'Open payslip' : 'Buka slip gaji'">Open payslip</a></li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @endif
                 </div>
                 {{-- Confirmed days without clock in that would no longer be absent: finalize refuses until these payslips are recalculated. --}}
                 @php $absentStale = session('absentStale')[$r->id] ?? ($payoutAbsentStale[$r->id] ?? []); @endphp

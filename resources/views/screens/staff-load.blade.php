@@ -113,7 +113,7 @@
             @foreach ($importColumns as [$en, $ms, $cols])
                 <div><div style="font-size:11.5px;font-weight:600;color:var(--muted);margin-bottom:4px;" x-text="$store.ui.lang==='en' ? @js($en) : @js($ms)">{{ $en }}</div>@foreach ($cols as $c)<code>{{ $c }}</code>@endforeach</div>
             @endforeach
-            <div style="font-size:12px;color:var(--muted);max-width:75ch;" x-text="$store.ui.lang==='en' ? 'bank_name must match a bank on the profile\'s Bank list, such as Maybank or CIMB Bank. Pay columns only save for HR and management.' : 'bank_name mesti sepadan dengan bank dalam senarai Bank di profil, contohnya Maybank atau CIMB Bank. Lajur gaji hanya disimpan untuk HR dan pengurusan.'"></div>
+            <div style="font-size:12px;color:var(--muted);max-width:75ch;" x-text="$store.ui.lang==='en' ? 'bank_name must match a bank on the profile\'s Bank list, such as Maybank or CIMB Bank. Pay columns only save for HR and directors.' : 'bank_name mesti sepadan dengan bank dalam senarai Bank di profil, contohnya Maybank atau CIMB Bank. Lajur gaji hanya disimpan untuk HR dan pengarah.'"></div>
         </div>
     </details>
 

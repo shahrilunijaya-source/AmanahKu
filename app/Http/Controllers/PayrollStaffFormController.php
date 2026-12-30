@@ -22,14 +22,11 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class PayrollStaffFormController extends Controller
 {
-    /** @var list<string> */
-    private const ADMIN_ROLES = ['management', 'hr'];
-
     public function __construct(private readonly StaffFormData $forms) {}
 
     public function update(Request $request, Employee $employee, string $form, int $year): RedirectResponse
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tenant = app(CurrentTenant::class)->get();
         abort_unless($tenant !== null && $employee->tenant_id === $tenant->id, 403);
         abort_unless(in_array($form, StaffFormData::FORMS, true), 404);
@@ -58,7 +55,7 @@ class PayrollStaffFormController extends Controller
     /** One PDF, one form per page, for everyone the form lists that year. Carries NRICs, so audited. */
     public function batchPdf(Request $request, string $form, int $year): Response
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tenant = app(CurrentTenant::class)->get();
         abort_if($tenant === null, 403);
         abort_unless(in_array($form, StaffFormData::FORMS, true), 404);
@@ -78,7 +75,7 @@ class PayrollStaffFormController extends Controller
     /** PERKESO Borang SIP 2 for the staff picked on the SIP 2 tab, ten to a page as the form has it. */
     public function sip2Pdf(Request $request): Response
     {
-        $this->authorizeTenantRole($request, self::ADMIN_ROLES);
+        $this->authorizePay($request);
         $tenant = app(CurrentTenant::class)->get();
         abort_if($tenant === null, 403);
         $ids = $request->validate(['employees' => ['required', 'array', 'max:500'], 'employees.*' => ['integer']])['employees'];
