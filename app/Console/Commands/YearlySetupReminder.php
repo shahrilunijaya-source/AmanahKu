@@ -78,13 +78,15 @@ class YearlySetupReminder extends Command
             ];
         }
 
-        // Only a company that sets special days month by month needs them again: an
-        // every-month rule already covers next year, and a company with none needs none.
+        // Only a weekday set month by month this year needs next year's months: an every-month
+        // rule on that same weekday already covers it, one on another weekday does not.
         $rules = WorkDayRule::query()->get();
-        $monthly = $rules->whereNotNull('month');
-        if ($rules->whereNull('month')->isEmpty()
-            && $monthly->contains(fn (WorkDayRule $r) => str_starts_with((string) $r->month, (string) $today->year))
-            && ! $monthly->contains(fn (WorkDayRule $r) => str_starts_with((string) $r->month, (string) $next))) {
+        $missing = $rules->whereNotNull('month')
+            ->filter(fn (WorkDayRule $r) => str_starts_with((string) $r->month, $today->year.'-'))
+            ->pluck('weekday')->unique()
+            ->reject(fn ($weekday) => $rules->contains(fn (WorkDayRule $r) => (int) $r->weekday === (int) $weekday
+                && ($r->month === null || str_starts_with((string) $r->month, $next.'-'))));
+        if ($missing->isNotEmpty()) {
             $gaps['special-days'] = [
                 "No {$next} special work days yet · Hari bekerja khas {$next} belum ada",
                 'This year has working Saturdays (special days) but next year has none. · Tahun ini ada Sabtu bekerja (hari khas) tetapi tahun depan belum ada.',
@@ -93,7 +95,8 @@ class YearlySetupReminder extends Command
         }
 
         $medical = Claim::medicalLastDate($tenant);
-        if ($medical !== null && $medical < $today->toDateString()) {
+        // Only in the year it ended: a company that moved to a medical panel on purpose is told once, not every November.
+        if ($medical !== null && $medical < $today->toDateString() && str_starts_with($medical, $today->year.'-')) {
             $shown = Carbon::parse($medical)->format('d/m/Y');
             $gaps['medical-date'] = [
                 'Medical claim last date has passed · Tarikh akhir tuntutan perubatan sudah lepas',

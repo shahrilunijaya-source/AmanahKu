@@ -136,4 +136,25 @@ class YearlySetupReminderTest extends TestCase
 
         $this->assertSame([], $this->bells($this->hr));
     }
+
+    public function test_every_month_rule_on_another_weekday_does_not_hide_missing_saturdays(): void
+    {
+        PublicHoliday::create(['tenant_id' => $this->tenant->id, 'name' => 'New Year', 'date' => '2028-01-01']);
+        WorkDayRule::factory()->create(['tenant_id' => $this->tenant->id, 'weekday' => 1]);
+        WorkDayRule::factory()->create(['tenant_id' => $this->tenant->id, 'weekday' => 6, 'month' => '2027-03']);
+
+        $this->remind('2027-11-01');
+
+        $this->assertSame(["yearly-setup-special-days-{$this->tenant->id}-2028"], $this->bells($this->hr));
+    }
+
+    public function test_medical_ended_in_an_earlier_year_is_not_repeated_every_november(): void
+    {
+        PublicHoliday::create(['tenant_id' => $this->tenant->id, 'name' => 'New Year', 'date' => '2028-01-01']);
+        app(FeatureManager::class)->setTenant($this->tenant, 'claims.medical_last_date', '2026-12-31');
+
+        $this->remind('2027-11-01');
+
+        $this->assertSame([], $this->bells($this->hr));
+    }
 }
