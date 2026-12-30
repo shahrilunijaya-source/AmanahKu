@@ -107,6 +107,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // 20 Feb / 20 Mar (Form EA, Form E). Runs daily; the command picks the days.
         $schedule->command('payroll:deadline-digest')->dailyAt('08:00')
             ->withoutOverlapping()->onFailure($onFailure('payroll:deadline-digest'));
+        // From 1 Nov: bell HR once about next year's missing holidays, special days or a
+        // passed medical claim last date. Runs daily; the command picks the months.
+        $schedule->command('hr:yearly-setup-reminder')->dailyAt('08:00')
+            ->withoutOverlapping()->onFailure($onFailure('hr:yearly-setup-reminder'));
         // Emails staff on the 5th about last month's payslip, only for a run published before publishing sent the email itself.
         $schedule->command('payroll:payslip-ready')->monthlyOn(5, '08:00')
             ->withoutOverlapping()->onFailure($onFailure('payroll:payslip-ready'));
