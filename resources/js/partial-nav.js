@@ -127,7 +127,31 @@ function syncBackdrop(doc) {
     window.ujMarkSurfaces?.();
 }
 
-async function go(url, { push = true } = {}) {
+/**
+ * Runs a screen swap as one sheet of paper growing out of the card that was clicked, or going
+ * back into it. A link opts in with data-morph: "self" means the link itself is the small
+ * sheet; any other value is the selector of the card to land on in the new screen. The open
+ * sheet carries the same view-transition-name in CSS (.uj-mm-sheet), which pairs them up.
+ * Browsers without view transitions, and people who asked for less motion, get a plain swap.
+ */
+function morphSwap(link, swap) {
+    const NAME = 'uj-memo-sheet';
+    const target = link?.dataset.morph;
+    if (!target || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        swap(false);
+        return;
+    }
+    if (target === 'self') { link.style.viewTransitionName = NAME; }
+    let card = null;
+    const transition = document.startViewTransition(() => {
+        swap(true);
+        card = target === 'self' ? null : document.querySelector(`${MAIN} ${target}`);
+        if (card) { card.style.viewTransitionName = NAME; }
+    });
+    transition.finished.finally(() => { if (card) { card.style.viewTransitionName = ''; } });
+}
+
+async function go(url, { push = true, morph = null } = {}) {
     const main = document.querySelector(MAIN);
     if (!main) { window.location.assign(url); return; }
 
@@ -164,6 +188,11 @@ async function go(url, { push = true } = {}) {
         return;
     }
 
+    morphSwap(morph, (morphing) => swapIn(main, doc, url, { push, morphing }));
+}
+
+/** Put a fetched screen into the live page and bring the shell around it up to date. */
+function swapIn(main, doc, url, { push, morphing }) {
     const fresh = doc.querySelector(MAIN);
     // The measure classes (.uj-measured / .uj-main--wide) live on <main>
     // itself, so swapping only innerHTML left the previous screen's width in place: a board
@@ -183,7 +212,9 @@ async function go(url, { push = true } = {}) {
     });
     // The new screen arrives from the side, so the swap reads as one region changing
     // rather than the whole page blinking.
-    main.querySelector('.uj-fade')?.classList.add('uj-slide');
+    // A morphing sheet is already the movement, so nothing slides on top of it.
+    if (morphing) { main.querySelector('.uj-fade')?.style.setProperty('animation', 'none'); }
+    else { main.querySelector('.uj-fade')?.classList.add('uj-slide'); }
     main.removeAttribute('data-nav-busy');
     document.title = doc.title;
     syncNavState(doc);
@@ -211,7 +242,8 @@ export function registerPartialNav() {
         if (link.pathname === window.location.pathname && link.hash) { return; }
 
         event.preventDefault();
-        go(link.href);
+        // detail is 0 for a link opened from the keyboard: those stay instant.
+        go(link.href, { morph: event.detail > 0 ? link : null });
     });
 
     window.addEventListener('popstate', (event) => {

@@ -10,6 +10,7 @@ use App\Models\Employee;
 use App\Models\EventRsvp;
 use App\Models\KnowledgeContribution;
 use App\Models\LeaveRequest;
+use App\Models\Memo;
 use App\Models\OvertimeRequest;
 use App\Models\Tenant;
 use App\Models\Ticket;
@@ -201,6 +202,7 @@ trait BuildsNav
             'board' => $board,
             'helpdesk' => $helpdesk,
             'knowledge-bank' => $knowledge,
+            'memos' => Memo::waitingFor($employee)->count(),
             'events' => $this->unansweredEventInvites($employee),
             'tot' => $this->upcomingTotSlot($employee),
         ];

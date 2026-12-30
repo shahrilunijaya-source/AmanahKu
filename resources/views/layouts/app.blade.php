@@ -196,7 +196,7 @@
             $wideScreens = ['directory', 'team-board', 'staff-load', 'reports',
                 'roles', 'calendar', 'dash', 'attendance-admin', 'attendance-report', 'timesheet-reports',
                 'messages', 'orgchart', 'board', 'side-quests', 'progression', 'profile',
-                'payroll-my', 'payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form',
+                'payroll-my', 'payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form', 'memos',
                 // Leave setup: the type form keeps its live example beside it, the balances a wide grid.
                 'leave-setup'];
             // The claims screen's All claims tab is a wide table; its other tabs keep the
@@ -248,7 +248,7 @@
                                  <h1> directly beneath it ("Unijaya Resources / Messages" over a
                                  heading reading "Messages"), and the sidebar already marks where
                                  you are. --}}
-                            @unless ($screen === 'dash')
+                            @unless ($screen === 'dash' || ($bareHead ?? false))
                                 <div x-data="{ t: { en: @js($pageTitle), ms: @js($pageTitleMs) }, s: { en: @js($pageSub), ms: @js($pageSubMs) }, s0: { en: @js($pageSub), ms: @js($pageSubMs) } }"
                                      {{-- A screen may swap the intro line for one of its tabs (the claims screen's All claims). --}}
                                      @uj-page-sub.window="s = $event.detail || s0">
