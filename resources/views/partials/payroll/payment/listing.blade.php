@@ -1,23 +1,10 @@
 {{-- Salary Listing: one run laid out like HR's monthly salary sheet, read only. Figures come
      from the payroll register's own line, so this grid and the register CSV always agree. --}}
 @php
-    // [key, EN, MS]. Grouped to match the sheet: earnings, deductions, take home, employer share.
-    $groups = [
-        ['Earnings', 'Pendapatan', [
-            ['basic', 'Basic', 'Asas'], ['bonus', 'Bonus', 'Bonus'], ['allowances', 'Allowance', 'Elaun'],
-            ['overtime', 'Overtime', 'Lebih masa'], ['other_earnings', 'Others', 'Lain-lain'],
-            ['unpaid', 'Unpaid leave', 'Cuti tanpa gaji'], ['gross', 'Gross', 'Kasar'],
-        ]],
-        ['Deductions', 'Potongan', [
-            ['epf', 'EPF', 'KWSP'], ['pcb', 'Tax (PCB)', 'Cukai (PCB)'], ['socso', 'SOCSO', 'PERKESO'],
-            ['eis', 'EIS', 'SIP'], ['skbbk', 'SKBBK', 'SKBBK'], ['zakat', 'Zakat', 'Zakat'],
-            ['advance', 'Advance', 'Pendahuluan'], ['other_deductions', 'Deduction', 'Potongan lain'], ['cp38', 'CP38', 'CP38'],
-        ]],
-        ['Take home', 'Dibawa pulang', [['claims', 'Claims', 'Tuntutan'], ['net', 'Net salary', 'Gaji bersih']]],
-        ['Employer', 'Majikan', [['epf_er', 'EPF', 'KWSP'], ['socso_er', 'SOCSO', 'PERKESO'], ['eis_er', 'EIS', 'SIP']]],
-    ];
+    // Columns and groups are shared with the Excel download (SalaryListing), so the two cannot drift.
+    $groups = \App\Support\SalaryListing::GROUPS;
     // The first column of each group draws the heavier rule that separates groups, like a ruled ledger.
-    $cols = collect($groups)->flatMap(fn ($g) => collect($g[2])->map(fn ($c, $i) => [...$c, $i === 0]));
+    $cols = collect(\App\Support\SalaryListing::columns());
     // Blank for zero, like the sheet; a negative (unpaid leave) keeps its minus sign.
     $cell = fn (float $v) => abs($v) < 0.005 ? '' : ($v < 0 ? '−' : '').number_format(abs($v), 2);
 @endphp
@@ -90,8 +77,7 @@
     <div class="uj-card" style="padding:22px;color:var(--muted);font-size:13px;" x-text="$store.ui.lang==='en' ? 'No payroll run yet. Create one under Process.' : 'Belum ada run gaji. Buat satu di bawah Proses.'">No payroll run yet. Create one under Process.</div>
 @else
     @php
-        $payslips = $activeRun->payslips->sortBy(fn ($p) => $p->employee?->name)->values();
-        $rows = $payslips->map(fn ($p) => array_combine(\App\Http\Controllers\PayrollExportController::REGISTER_KEYS, \App\Http\Controllers\PayrollExportController::registerLine($p)));
+        [$payslips, $rows] = \App\Support\SalaryListing::lines($activeRun);
         $sum = fn (string $k) => (float) $rows->sum($k);
         $names = $payslips->map(fn ($p) => mb_strtolower(($p->employee?->name ?? '').' '.($p->employee?->staff_id ?? '')))->all();
     @endphp
@@ -125,6 +111,13 @@
                 <a href="{{ route('payroll.export.register', $activeRun) }}" class="uj-btn-ghost" style="height:34px;padding:0 12px;font-size:var(--t-sm);display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--ink);">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
                     <span x-text="$store.ui.lang==='en' ? 'Download CSV' : 'Muat turun CSV'">Download CSV</span>
+                </a>
+            @endif
+            @if ($payslips->isNotEmpty())
+                {{-- The whole run in the screen's layout and language; a draft run is marked as such inside the file. --}}
+                <a href="{{ route('payroll.export.listing', $activeRun) }}" :href="@js(route('payroll.export.listing', $activeRun)).concat('?lang=', $store.ui.lang === 'en' ? 'en' : 'ms')" data-testid="salary-listing-xlsx" class="uj-btn-ghost" style="height:34px;padding:0 12px;font-size:var(--t-sm);display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--ink);">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+                    <span x-text="$store.ui.lang==='en' ? 'Download Excel' : 'Muat turun Excel'">Download Excel</span>
                 </a>
             @endif
         </div>
@@ -169,7 +162,7 @@
                                     </span>
                                 </th>
                                 @foreach ($cols as [$key, , , $first])
-                                    <td @class(['num', 'rule' => $first, 'key' => in_array($key, ['gross', 'net'], true), 'net' => $key === 'net', 'ded' => in_array($key, ['epf', 'pcb', 'socso', 'eis', 'skbbk', 'zakat', 'advance', 'other_deductions', 'cp38'], true)])>{{ $cell($rows[$i][$key]) }}</td>
+                                    <td @class(['num', 'rule' => $first, 'key' => in_array($key, \App\Support\SalaryListing::KEY_COLUMNS, true), 'net' => $key === 'net', 'ded' => in_array($key, \App\Support\SalaryListing::DEDUCTION_COLUMNS, true)])>{{ $cell($rows[$i][$key]) }}</td>
                                 @endforeach
                                 <td class="remark rule" title="{{ $p->notes }}">{{ $p->notes }}</td>
                             </tr>

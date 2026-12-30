@@ -17,6 +17,7 @@ use App\Services\Payroll\Statutory\StatutoryFileRegistry;
 use App\Services\Payroll\Statutory\StatutoryMonth;
 use App\Services\Payroll\Statutory\ZakatMonth;
 use App\Support\Csv;
+use App\Support\SalaryListing;
 use App\Support\StatutoryOptions;
 use App\Support\Xlsx;
 use App\Tenancy\CurrentTenant;
@@ -155,6 +156,60 @@ class PayrollExportController extends Controller
             fputcsv($out, ['TOTAL', '', '', ...array_map(fn ($k) => $fmt($rows->sum($k)), $money)]);
             fclose($out);
         }, 'payroll-register-'.$run->period.'-'.$run->kind.'-'.$run->id.'.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    /**
+     * Payroll → Payment → Salary Listing as an Excel sheet laid out like the screen: same groups,
+     * columns, order and totals (SalaryListing), labels in the language picked on screen
+     * (?lang=ms for BM). Always the whole run, whatever the screen's search box holds. Unlike the
+     * register CSV a run still in draft can be downloaded too, marked as such in title and name.
+     */
+    public function listing(Request $request, PayrollRun $run): Response
+    {
+        $this->authorizePay($request);
+        abort_unless($run->tenant_id === app(CurrentTenant::class)->id(), 403);
+        abort_unless(Xlsx::available(), 503, 'Excel export needs the PHP zip extension on this server.');
+
+        $ms = $request->query('lang') === 'ms';
+        $draft = ! $run->isFinalized();
+        $run->load('payslips.employee');
+        [$payslips, $lines] = SalaryListing::lines($run);
+        $columns = SalaryListing::columns();
+        $keys = array_column($columns, 0);
+        // Blank for zero, like the screen; the figure itself stays a number.
+        $figure = fn (float $v) => abs($v) < 0.005 ? null : round($v, 2);
+
+        AuditLog::record('Exported payroll register', $run->label.' · '.$payslips->count().' employees · Excel'.($draft ? ' · draft' : ''));
+
+        $month = CarbonImmutable::createFromFormat('!Y-m', $run->period)->locale($ms ? 'ms' : 'en')->translatedFormat('F Y');
+        $heading = SalaryListing::label('title', $ms).' · '.app(CurrentTenant::class)->get()?->name.($draft ? ' · '.SalaryListing::label('draft', $ms) : '');
+        $fixed = 3; // #, name, staff ID
+        $groups = [];
+        $at = $fixed;
+        foreach (SalaryListing::GROUPS as [$en, $bm, $groupColumns]) {
+            $groups[] = [$ms ? $bm : $en, $at, $at + count($groupColumns) - 1];
+            $at += count($groupColumns);
+        }
+        $rows = $payslips->map(fn (Payslip $p, int $i) => [
+            $i + 1, (string) $p->employee?->name, (string) $p->employee?->staff_id,
+            ...array_map(fn (string $k) => $figure($lines[$i][$k]), $keys),
+            (string) $p->notes,
+        ])->all();
+
+        $path = Xlsx::writeReport(
+            SalaryListing::label('title', $ms),
+            [$heading, $run->label.' · '.SalaryListing::label('pay_month', $ms).': '.$month],
+            $groups,
+            ['#', SalaryListing::label('name', $ms), SalaryListing::label('staff_id', $ms), ...array_column($columns, $ms ? 2 : 1), SalaryListing::label('remarks', $ms)],
+            $rows,
+            [null, SalaryListing::label('total', $ms), null, ...array_map(fn (string $k) => $figure((float) $lines->sum($k)), $keys), null],
+            array_map(fn (int $i) => $i + $fixed, array_keys(array_intersect($keys, SalaryListing::KEY_COLUMNS))),
+            $fixed,
+        );
+
+        $name = 'salary-listing-'.$run->period.'-'.$run->kind.'-'.$run->id.($draft ? '-'.str(SalaryListing::label('draft', $ms))->slug() : '').'.xlsx';
+
+        return response()->download($path, $name, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
     }
 
     /**

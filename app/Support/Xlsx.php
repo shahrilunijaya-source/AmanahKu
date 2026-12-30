@@ -16,8 +16,9 @@ use ZipArchive;
  * as 9.7E+11. Here strings are inline strings (kept as typed, never run as formulas) and
  * floats are numeric cells shown as #,##0.00, ints plain. Header row and any row flagged bold are bold.
  *
- * ponytail: one sheet, two styles. Reach for a spreadsheet package if merged cells,
- * widths per column or a second sheet are ever needed.
+ * writeReport() is the printed-sheet variant: title lines, a merged group row, frozen panes,
+ * a ruled totals row and landscape print setup. Still one sheet and a fixed set of styles;
+ * reach for a spreadsheet package if a second sheet or free styling is ever needed.
  *
  * read() is the matching reader for uploads: first sheet only, values only (a formula cell
  * gives its stored result), text and date cells. It reads the few parts it needs into
@@ -67,6 +68,160 @@ final class Xlsx
             $xmlRows[] = self::row(count($rows) + $i + 2, array_fill_keys($textColumns, null), false, $textColumns);
         }
 
+        // Styles: 0 default, 1 bold text, 2 #,##0.00, 3 bold #,##0.00, 4 Text (@).
+        $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            .'<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+            .'<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+            .'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+            .'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            .'<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            .'<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+            .'<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+            .'<xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
+            .'<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+            .'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+            .'</styleSheet>';
+
+        return self::package($sheetName, $styles, '<cols>'.$cols.'</cols><sheetData>'.implode('', $xmlRows).'</sheetData>');
+    }
+
+    /**
+     * A titled listing laid out like a printed sheet, written to a temp file whose path is returned:
+     * title lines, a blank row, a group row whose labels are merged over their columns, the column
+     * row, the data, then a bold totals row ruled single above and double below. The two header
+     * rows and $frozenColumns columns stay in view and repeat on each printed page; the page is
+     * landscape and fits one page wide. Text is always an inline string, never a formula;
+     * floats are #,##0.00 with a minus when negative; null leaves the cell blank.
+     *
+     * @param  list<string>  $title  Lines above the table; the first is the heading.
+     * @param  list<array{0: string, 1: int, 2: int}>  $groups  [label, first column, last column]
+     * @param  list<string>  $header
+     * @param  list<list<string|int|float|null>>  $rows
+     * @param  list<string|int|float|null>  $totals
+     * @param  list<int>  $boldColumns  Column indexes set in bold in every data row.
+     */
+    public static function writeReport(string $sheetName, array $title, array $groups, array $header, array $rows, array $totals, array $boldColumns = [], int $frozenColumns = 0): string
+    {
+        $last = count($header) - 1;
+        $groupRow = count($title) + 2;
+        $headerRow = $groupRow + 1;
+
+        // Same sizing as write(): each column to its longest shown value, capped for long text.
+        $widths = [];
+        foreach ([$header, ...$rows, $totals] as $row) {
+            foreach ($row as $i => $value) {
+                $shown = is_float($value) ? number_format($value, 2) : (string) $value;
+                $widths[$i] = max($widths[$i] ?? 0, mb_strlen($shown));
+            }
+        }
+        // A column's label sits right over figures; a text column (any string in the data) keeps it left.
+        $text = [];
+        foreach ($rows as $row) {
+            foreach ($row as $i => $value) {
+                $text[$i] = ($text[$i] ?? false) || is_string($value);
+            }
+        }
+        $cols = implode('', array_map(fn (int $w, int $i) => '<col min="'.($i + 1).'" max="'.($i + 1).'" width="'.max(6, min($w + 3, 45)).'" customWidth="1"/>', $widths, array_keys($widths)));
+
+        $xmlRows = [];
+        foreach ($title as $i => $line) {
+            $xmlRows[] = '<row r="'.($i + 1).'"><c r="A'.($i + 1).'" t="inlineStr"'.($i === 0 ? ' s="4"' : '').'><is><t xml:space="preserve">'.self::escape($line).'</t></is></c></row>';
+        }
+
+        // Every cell of both header rows carries the shaded style, so the band runs unbroken.
+        $labels = array_fill(0, $last + 1, null);
+        $merges = [];
+        foreach ($groups as [$label, $from, $to]) {
+            $labels[$from] = $label;
+            if ($to > $from) {
+                $merges[] = '<mergeCell ref="'.self::column($from).$groupRow.':'.self::column($to).$groupRow.'"/>';
+            }
+        }
+        $xmlRows[] = self::styledRow($groupRow, $labels, fn () => 5);
+        $xmlRows[] = self::styledRow($headerRow, $header, fn (int $i) => ($text[$i] ?? false) ? 6 : 7);
+
+        foreach ($rows as $i => $row) {
+            $xmlRows[] = self::styledRow($headerRow + 1 + $i, $row, fn (int $c, $v) => match (true) {
+                is_float($v) => in_array($c, $boldColumns, true) ? 3 : 2,
+                in_array($c, $boldColumns, true) => 1,
+                default => 0,
+            }, false);
+        }
+        $xmlRows[] = self::styledRow($headerRow + 1 + count($rows), $totals + array_fill(0, $last + 1, null), fn (int $c, $v) => is_float($v) ? 9 : 8);
+
+        $topLeft = self::column($frozenColumns).($headerRow + 1);
+        $pane = $frozenColumns > 0
+            ? '<pane xSplit="'.$frozenColumns.'" ySplit="'.$headerRow.'" topLeftCell="'.$topLeft.'" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="'.$topLeft.'" sqref="'.$topLeft.'"/>'
+            : '<pane ySplit="'.$headerRow.'" topLeftCell="'.$topLeft.'" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="'.$topLeft.'" sqref="'.$topLeft.'"/>';
+
+        // Styles: 0 default, 1 bold, 2 #,##0.00, 3 bold #,##0.00, 4 heading, 5 group (shaded, centred),
+        // 6 column label (shaded, rule below), 7 the same right-aligned, 8 total, 9 total #,##0.00.
+        $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            .'<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts>'
+            .'<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+            .'<fill><patternFill patternType="solid"><fgColor rgb="FFEDEDED"/><bgColor indexed="64"/></patternFill></fill></fills>'
+            .'<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>'
+            .'<border><left/><right/><top/><bottom style="thin"><color auto="1"/></bottom><diagonal/></border>'
+            .'<border><left/><right/><top style="thin"><color auto="1"/></top><bottom style="double"><color auto="1"/></bottom><diagonal/></border></borders>'
+            .'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            .'<cellXfs count="10"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            .'<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+            .'<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+            .'<xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
+            .'<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+            .'<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center"/></xf>'
+            .'<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
+            .'<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right"/></xf>'
+            .'<xf numFmtId="0" fontId="1" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1"/>'
+            .'<xf numFmtId="4" fontId="1" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/></cellXfs>'
+            .'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+            .'</styleSheet>';
+
+        $sheet = '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
+            .'<sheetViews><sheetView workbookViewId="0">'.$pane.'</sheetView></sheetViews>'
+            .'<cols>'.$cols.'</cols><sheetData>'.implode('', $xmlRows).'</sheetData>'
+            .($merges === [] ? '' : '<mergeCells count="'.count($merges).'">'.implode('', $merges).'</mergeCells>')
+            .'<printOptions horizontalCentered="1"/>'
+            .'<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>'
+            .'<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>';
+
+        return self::package($sheetName, $styles, $sheet, '$'.$groupRow.':$'.$headerRow);
+    }
+
+    /**
+     * One row where $style(column, value) picks each cell's style index. Numbers are numeric
+     * cells, text inline strings. A null cell is written empty with its style when $keepEmpty,
+     * so shading and rules stay continuous, and left out otherwise.
+     *
+     * @param  array<int, string|int|float|null>  $cells
+     * @param  callable(int, string|int|float|null): int  $style
+     */
+    private static function styledRow(int $number, array $cells, callable $style, bool $keepEmpty = true): string
+    {
+        ksort($cells);
+        $xml = '';
+        foreach ($cells as $i => $value) {
+            $ref = self::column($i).$number;
+            $s = $style($i, $value);
+            $attr = $s === 0 ? '' : ' s="'.$s.'"';
+            $xml .= match (true) {
+                $value === null || $value === '' => $keepEmpty ? '<c r="'.$ref.'"'.$attr.'/>' : '',
+                is_int($value) || is_float($value) => '<c r="'.$ref.'"'.$attr.'><v>'.$value.'</v></c>',
+                default => '<c r="'.$ref.'" t="inlineStr"'.$attr.'><is><t xml:space="preserve">'.self::escape($value).'</t></is></c>',
+            };
+        }
+
+        return '<row r="'.$number.'">'.$xml.'</row>';
+    }
+
+    /**
+     * Zip one sheet into a workbook in a temp file and return its path. $sheet is the worksheet's
+     * inner XML; $printRows (e.g. "$4:$5") repeats those rows at the top of each printed page.
+     */
+    private static function package(string $sheetName, string $styles, string $sheet, ?string $printRows = null): string
+    {
         $path = (string) tempnam(sys_get_temp_dir(), 'xlsx');
         $zip = new ZipArchive;
         $zip->open($path, ZipArchive::OVERWRITE);
@@ -91,24 +246,13 @@ final class Xlsx
         $name = self::escape(mb_substr((string) preg_replace('/[\[\]:*?\/\\\\]/', ' ', $sheetName), 0, 31));
         $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-            .'<sheets><sheet name="'.$name.'" sheetId="1" r:id="rId1"/></sheets></workbook>');
-        // Styles: 0 default, 1 bold text, 2 #,##0.00, 3 bold #,##0.00, 4 Text (@).
-        $zip->addFromString('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            .'<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
-            .'<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
-            .'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
-            .'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            .'<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-            .'<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-            .'<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
-            .'<xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
-            .'<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
-            .'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
-            .'</styleSheet>');
+            .'<sheets><sheet name="'.$name.'" sheetId="1" r:id="rId1"/></sheets>'
+            .($printRows === null ? '' : '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">\''.str_replace('&apos;', '&apos;&apos;', $name).'\'!'.$printRows.'</definedName></definedNames>')
+            .'</workbook>');
+        $zip->addFromString('xl/styles.xml', $styles);
         $zip->addFromString('xl/worksheets/sheet1.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            .'<cols>'.$cols.'</cols><sheetData>'.implode('', $xmlRows).'</sheetData></worksheet>');
+            .$sheet.'</worksheet>');
         $zip->close();
 
         return $path;
