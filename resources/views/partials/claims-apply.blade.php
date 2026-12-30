@@ -46,6 +46,10 @@
         'en' => 'Medical receipts after '.\Illuminate\Support\Carbon::parse($medicalLast)->format('d/m/Y').' go to the medical panel.',
         'ms' => 'Resit perubatan selepas '.\Illuminate\Support\Carbon::parse($medicalLast)->format('d/m/Y').' ke panel perubatan.',
     ] : ['en' => '', 'ms' => ''];
+    // Medical waits for confirmation (Employee::medicalClaimRefusal), for the person the claim is for.
+    $medShut = $applyFor?->medicalClaimRefusal();
+    $medFrom = $applyFor?->medicalConfirmedOn();
+    $medFromMsg = $medFrom ? $applyFor->medicalClaimRefusal(\Illuminate\Support\Carbon::parse($medFrom)->subDay()->toDateString()) : null;
 @endphp
 
 @include('partials.on-behalf-picker', ['screen' => 'claims'])
@@ -57,6 +61,9 @@
         rates: @js(\App\Models\Claim::currentMileageRates(app(\App\Tenancy\CurrentTenant::class)->get())),
         {{-- Medical receipts after this date (Y-m-d) go to the medical panel; null = no end. --}}
         medLast: @js($medicalLast),
+        {{-- On probation medical is shut; once confirmed, receipts from this date (Y-m-d) only. --}}
+        medShut: @js($medShut !== null),
+        medFrom: @js($medShut ? null : $medFrom),
         date: @js(old('date', $again?->date?->toDateString() ?? now()->toDateString())),
         vehicle: @js(old('vehicle', $again?->vehicle ?? 'car')),
         sel: @js(old('type', $again?->type)),
@@ -96,6 +103,8 @@
             if (!m) return 'type';
             if (!(this.amt > 0)) return 'amount';
             if (this.overCap() > 0) return 'over';
+            if (this.sel === 'medical' && this.medShut) return 'medshut';
+            if (this.sel === 'medical' && this.medFrom && this.date < this.medFrom) return 'medfrom';
             if (this.sel === 'medical' && this.medLast && this.date > this.medLast) return 'medlast';
             if (!this.title.trim()) return 'title';
             if (!this.fileName) return 'doc';
@@ -163,19 +172,22 @@
                 <div class="uj-lv-types">
                     @foreach ($typeLabels as $slug => $l)
                         @php $tm = $typeMeta[$slug]; @endphp
-                        <button type="button" class="uj-lv-type" :aria-pressed="sel === '{{ $slug }}'" @click="pick('{{ $slug }}')">
+                        @php $shut = $slug === 'medical' && $medShut; @endphp
+                        <button type="button" class="uj-lv-type" :aria-pressed="sel === '{{ $slug }}'" @click="pick('{{ $slug }}')" @disabled($shut) @if ($shut) data-medical-shut style="opacity:.75;cursor:not-allowed;" @endif>
                             <span class="uj-lv-type-ico" style="background:{{ $tm['bg'] }};color:{{ $tm['tint'] }};">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $tm['icon'] }}"/></svg>
                             </span>
                             <span style="flex:1;min-width:0;">
                                 <span class="uj-lv-type-n">{{ $l[0] }}</span>
                                 <span class="uj-lv-type-d" x-text="$store.ui.lang==='en' ? @js($l[2]) : @js($l[3])">{{ $l[2] }}</span>
-                                @if ($slug === 'medical' && $medicalLast)
+                                @if ($shut)
+                                    <span class="uj-lv-type-d" style="display:block;margin-top:3px;color:var(--red);font-weight:500;" x-text="$store.ui.lang==='en' ? @js($medShut['en']) : @js($medShut['ms'])">{{ $medShut['en'] }}</span>
+                                @elseif ($slug === 'medical' && $medicalLast)
                                     @php $lastDay = \Illuminate\Support\Carbon::parse($medicalLast); @endphp
                                     <span class="uj-lv-type-d" style="display:block;margin-top:3px;color:var(--ink);" x-text="$store.ui.lang==='en' ? @js('Receipts up to '.$lastDay->format('d/m/Y').' only. From '.$lastDay->copy()->addDay()->format('d/m/Y').', use the medical panel.') : @js('Resit sehingga '.$lastDay->format('d/m/Y').' sahaja. Mulai '.$lastDay->copy()->addDay()->format('d/m/Y').', guna panel perubatan.')">Receipts up to {{ $lastDay->format('d/m/Y') }} only. From {{ $lastDay->copy()->addDay()->format('d/m/Y') }}, use the medical panel.</span>
                                 @endif
                             </span>
-                            @if ($slug === 'medical')
+                            @if ($slug === 'medical' && ! $shut)
                                 <span class="uj-lv-type-bal" @if ($medicalRemaining <= $medicalCap * 0.2) data-low @endif>
                                     <b>{{ number_format($medicalRemaining, 0) }}</b>
                                     <span x-text="$store.ui.lang==='en' ? 'RM left of cap' : 'RM baki had'">RM left of cap</span>
@@ -317,7 +329,7 @@
                 <div class="uj-lv-row2" style="margin-top:14px;">
                     <div>
                         <label class="uj-lv-field" for="cl-date" x-text="$store.ui.lang==='en' ? 'Date' : 'Tarikh'">Date</label>
-                        <input class="uj-lv-in" id="cl-date" name="date" type="date" required x-model="date" :max="sel === 'medical' && medLast ? medLast : null" value="{{ old('date', $again?->date?->toDateString() ?? now()->toDateString()) }}">
+                        <input class="uj-lv-in" id="cl-date" name="date" type="date" required x-model="date" :max="sel === 'medical' && medLast ? medLast : null" :min="sel === 'medical' && medFrom ? medFrom : null" value="{{ old('date', $again?->date?->toDateString() ?? now()->toDateString()) }}">
                     </div>
                     <div>
                         <label class="uj-lv-field" for="cl-reason">
@@ -328,6 +340,11 @@
                                :placeholder="$store.ui.lang==='en' ? 'Anything finance should know' : 'Apa-apa untuk finance'">
                     </div>
                 </div>
+
+                @if ($medFromMsg && ! $medShut)
+                    <div class="uj-lv-note" data-tone="bad" data-medical-from x-show="blocker() === 'medfrom'" x-cloak style="margin-top:10px;"
+                         x-text="$store.ui.lang==='en' ? @js($medFromMsg['en']) : @js($medFromMsg['ms'])">{{ $medFromMsg['en'] }}</div>
+                @endif
 
                 <div style="margin-top:16px;">
                     <label class="uj-lv-field">
@@ -378,6 +395,8 @@
                     amount: $store.ui.lang==='en' ? 'Enter how much you are claiming.' : 'Masukkan jumlah tuntutan anda.',
                     over: $store.ui.lang==='en' ? 'Over your medical cap.' : 'Melebihi had perubatan.',
                     medlast: $store.ui.lang==='en' ? @js($medicalLastMsg['en']) : @js($medicalLastMsg['ms']),
+                    medshut: $store.ui.lang==='en' ? @js($medShut['en'] ?? '') : @js($medShut['ms'] ?? ''),
+                    medfrom: $store.ui.lang==='en' ? @js($medFromMsg['en'] ?? '') : @js($medFromMsg['ms'] ?? ''),
                     title: $store.ui.lang==='en' ? 'Add what it was for in step 3.' : 'Nyatakan untuk apa di langkah 3.',
                     doc: $store.ui.lang==='en' ? 'Attach the receipt to send this.' : 'Lampirkan resit untuk hantar.',
                     '': $store.ui.lang==='en' ? @js($sendsTo['en']) : @js($sendsTo['ms']),

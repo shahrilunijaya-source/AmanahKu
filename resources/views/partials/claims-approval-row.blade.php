@@ -43,6 +43,9 @@
             @if ($payCol)
             @elseif ($c->status === 'paid')<span class="uj-stamp" x-text="$store.ui.lang==='en' ? 'paid' : 'dibayar'">paid</span>
             @elseif ($c->status === 'approved' && (($claimPayroll ?? [])[$c->id]['run'] ?? null))<span class="uj-stamp" data-tone="info" x-text="$store.ui.lang==='en' ? 'in payroll' : 'dalam gaji'">in payroll</span>@endif
+            {{-- A waiting medical claim that breaks the confirmation rule: noted for the verifier or approver, not blocked. --}}
+            @php $medNote = in_array($c->status, ['submitted', 'verified'], true) && $c->type === 'medical' ? $c->employee?->medicalClaimRefusal($c->date?->toDateString(), true) : null; @endphp
+            @if ($medNote)<span class="uj-stamp" data-tone="error" data-medical-note x-text="$store.ui.lang==='en' ? @js($medNote['en']) : @js($medNote['ms'])">{{ $medNote['en'] }}</span>@endif
             @if ($mode === 'approve' && $c->status === 'submitted')<span class="uj-stamp" data-tone="error" x-text="$store.ui.lang==='en' ? 'manager has not verified' : 'pengurus belum sahkan'">manager has not verified</span>@endif
             @if ($waitingDays >= 5)<span class="uj-stamp" data-tone="error">{{ $waitingDays }}<span x-text="$store.ui.lang==='en' ? 'd waiting' : ' hari'">d waiting</span></span>@endif
         </span>
