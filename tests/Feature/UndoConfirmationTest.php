@@ -94,10 +94,13 @@ class UndoConfirmationTest extends TestCase
 
         $this->get("/app/progression?emp={$e->id}&action=confirmation")->assertOk()
             ->assertSee(route('progression.undo-confirmation', $e), false)
-            ->assertSee('Undo confirmation')->assertSee('Batalkan pengesahan')->assertSee('Reason (optional)')
-            ->assertSee('Status goes back to Probation', false)->assertSee('05/07/2026', false)->assertSee('history is kept', false)
-            ->assertSee('Status kembali kepada Percubaan', false)->assertSee("Alpine.store('ask').cancel = ms ? 'Kembali' : 'Go back'", false)
-            ->assertDontSee('Basic salary changed in that confirmation stays', false);
+            ->assertSee('data-undo-card', false)->assertSee('Confirmation date on record')->assertSee('05/07/2026', false)
+            ->assertSee('Confirmed by mistake? You can undo it.')->assertSee('Undo confirmation')->assertSee('Batalkan pengesahan')
+            // The dialog: rows, one history line, the reason, and Go back / Kembali as the way out.
+            ->assertSee('data-undo-dialog', false)->assertSee('data-undo-status', false)->assertSee('Removed')->assertSee('History is kept.')
+            ->assertSee('Reason (optional)')->assertSee('name="remark"', false)->assertSee('Go back')->assertDontSee('data-undo-pay', false)
+            // The lone grey line repeating the date is gone while the card shows.
+            ->assertDontSee('Only staff on probation can be confirmed.');
     }
 
     public function test_on_leave_stays_on_leave_and_imported_staff_without_a_confirmed_row_can_be_undone(): void
@@ -107,7 +110,7 @@ class UndoConfirmationTest extends TestCase
         app(EmploymentRecordService::class)->hire($imported);
 
         $this->get("/app/progression?emp={$imported->id}&action=confirmation")->assertOk()->assertSee(route('progression.undo-confirmation', $imported), false)
-            ->assertDontSee('Status goes back to Probation', false);
+            ->assertDontSee('data-undo-status', false);
         $this->undo($imported)->assertSessionHasNoErrors();
 
         $imported->refresh();
@@ -158,9 +161,9 @@ class UndoConfirmationTest extends TestCase
         $backPay = IndividualTransaction::count();
 
         $this->get("/app/progression?emp={$e->id}&action=confirmation")->assertOk()
-            ->assertSee('Pay is not changed: the basic salary set in that confirmation stays.', false)->assertSee('Gaji tidak diubah', false);
+            ->assertSee('data-undo-pay', false)->assertSee('Not changed')->assertSee('Tidak diubah', false);
         $this->login('management'); // can confirm, may not see pay: no amount
-        $this->get("/app/progression?emp={$e->id}&action=confirmation")->assertOk()->assertSee('Pay is not changed', false)->assertDontSee('3,600.00');
+        $this->get("/app/progression?emp={$e->id}&action=confirmation")->assertOk()->assertSee('data-undo-pay', false)->assertDontSee('3,600.00');
 
         $this->undo($e)->assertSessionHasNoErrors();
         $this->assertSame(['probation', 3600.0, 'Senior'], [$e->refresh()->status, (float) $e->salary, $e->division]);
@@ -178,8 +181,9 @@ class UndoConfirmationTest extends TestCase
 
         foreach ([$e, $imported] as $person) {
             $this->get("/app/progression?emp={$person->id}&action=confirmation")->assertOk()
-                ->assertSee(route('progression.undo-confirmation', $person), false)->assertSee('a confirmation date is still recorded', false)
-                ->assertSee(route('progression.confirm', $person), false)->assertDontSee('Status goes back to Probation', false);
+                ->assertSee(route('progression.undo-confirmation', $person), false)->assertSee('Still on probation. Remove this date if it was a mistake.')
+                ->assertSee('var(--amber-tint)', false)->assertSee('Confirm this person')
+                ->assertSee(route('progression.confirm', $person), false)->assertDontSee('data-undo-status', false);
             $this->undo($person)->assertSessionHasNoErrors();
             $person->refresh();
             $this->assertSame(['probation', null], [$person->status, $person->confirmed_at]);
