@@ -42,8 +42,27 @@
         <div class="uj-sh-progtxt">
             @php
                 $criticalDoneCount = ($setupCriticalTotal ?? 6) - $criticalLeft->count();
-                $progEn = $setupDone.' of '.$setupTotal.' steps done · '.($guide ? 'setup finished' : $criticalDoneCount.' of '.$setupCriticalTotal.' required to launch');
-                $progMs = $setupDone.' daripada '.$setupTotal.' langkah siap · '.($guide ? 'persediaan selesai' : $criticalDoneCount.' daripada '.$setupCriticalTotal.' wajib untuk lancar');
+                // The guide again: say when setup was finished and that optional steps may still be open,
+                // so "finished" never clashes with steps that read "Not done".
+                // Companies stamped finished by the 30 Sep 2026 migration may still have a required
+                // step open, so required and optional are counted apart.
+                $finishedOn = $setupCompletedAt ? \Illuminate\Support\Carbon::parse($setupCompletedAt) : null;
+                $requiredOpen = $criticalLeft->count();
+                $optionalOpen = $setupTotal - $setupDone - $requiredOpen;
+                $openEn = collect([
+                    $optionalOpen > 0 ? $optionalOpen.' optional '.($optionalOpen === 1 ? 'step' : 'steps') : null,
+                    $requiredOpen > 0 ? $requiredOpen.' required '.($requiredOpen === 1 ? 'step' : 'steps') : null,
+                ])->filter()->implode(' and ');
+                $openMs = collect([
+                    $optionalOpen > 0 ? $optionalOpen.' langkah pilihan' : null,
+                    $requiredOpen > 0 ? $requiredOpen.' langkah wajib' : null,
+                ])->filter()->implode(' dan ');
+                $progEn = $setupDone.' of '.$setupTotal.' steps done · '.($guide
+                    ? ($finishedOn ? 'setup finished on '.$finishedOn->format('j M Y') : 'setup finished').($openEn !== '' ? ', '.$openEn.' still open' : '')
+                    : $criticalDoneCount.' of '.$setupCriticalTotal.' required to launch');
+                $progMs = $setupDone.' daripada '.$setupTotal.' langkah siap · '.($guide
+                    ? ($finishedOn ? 'persediaan selesai pada '.$finishedOn->locale('ms')->translatedFormat('j M Y') : 'persediaan selesai').($openMs !== '' ? ', '.$openMs.' masih terbuka' : '')
+                    : $criticalDoneCount.' daripada '.$setupCriticalTotal.' wajib untuk lancar');
             @endphp
             <div class="l" x-text="$store.ui.lang==='en' ? @js($progEn) : @js($progMs)">{{ $progEn }}</div>
             <div class="uj-sh-bar" role="progressbar" aria-valuemin="0" aria-valuemax="{{ $setupTotal }}" aria-valuenow="{{ $setupDone }}"><i style="width:{{ $setupPct }}%"></i></div>
@@ -59,7 +78,7 @@
         <div class="uj-sh-note">
             {!! $infoIcon !!}
             @if ($guide)
-                <div x-text="$store.ui.lang==='en' ? 'This is the setup guide again. It is for reference: every Edit opens the same screen as in Settings. Finish setup is not shown because setup is already finished.' : 'Ini panduan persediaan semula. Ia untuk rujukan: setiap Sunting membuka skrin yang sama seperti dalam Tetapan. Selesai persediaan tidak ditunjukkan kerana persediaan sudah selesai.'">This is the setup guide again.</div>
+                <div x-text="$store.ui.lang==='en' ? 'This is the setup guide again, for reference. Steps marked Not done are still open and can be done any time; Settings stays as it is. Every Set up or Edit opens the same screen as in Settings.' : 'Ini panduan persediaan semula, untuk rujukan. Langkah bertanda Belum siap masih terbuka dan boleh dibuat bila-bila masa; Tetapan kekal seperti biasa. Setiap Sedia atau Sunting membuka skrin yang sama seperti dalam Tetapan.'">This is the setup guide again, for reference.</div>
             @else
                 <div x-html="$store.ui.lang==='en' ? @js('<b>When this page changes:</b> after the 6 required steps are done and you press <b>Finish setup</b>, this page becomes <b>Settings</b>. Optional steps can be done later: the guide opens again from Settings. Until then, <b>All settings</b> is always one click away.') : @js('<b>Bila halaman ini berubah:</b> selepas 6 langkah wajib siap dan anda tekan <b>Selesai persediaan</b>, halaman ini menjadi <b>Tetapan</b>. Langkah pilihan boleh disiapkan kemudian: panduan dibuka semula dari Tetapan. Sebelum itu, <b>Semua tetapan</b> sentiasa satu klik sahaja.')"><b>When this page changes:</b> after the 6 required steps are done and you press <b>Finish setup</b>, this page becomes <b>Settings</b>.</div>
             @endif

@@ -56,7 +56,9 @@
         },
     }">
 
-    <div class="uj-lv-tabs" role="tablist" style="margin-bottom:16px;">
+    {{-- At 390 px the four Malay tabs ran past the edge ("Cuti ganti" faded out): tighter padding fits them. --}}
+    <style>@media (max-width: 480px) { .uj-lv-tabs[data-leave-tabs] .uj-lv-tab { padding: 0 10px; } }</style>
+    <div class="uj-lv-tabs" role="tablist" style="margin-bottom:16px;" data-leave-tabs>
         <button type="button" class="uj-lv-tab" role="tab" :data-on="tab === 'types' ? '' : null"
                 :aria-selected="tab === 'types'" @click="go('types')">
             <span x-text="$store.ui.lang==='en' ? 'Leave types' : 'Jenis cuti'">Leave types</span>

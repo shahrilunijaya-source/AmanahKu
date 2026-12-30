@@ -276,6 +276,9 @@ class CompanySettingsHomeTest extends TestCase
             ->assertDontSee('data-settings-home', false)
             ->assertSee('data-step', false)
             ->assertSee('Settings · Setup guide')
+            // Says when it was finished and what is still open, never a bare "setup finished".
+            ->assertSee('setup finished on 30 Nov 2026, ')
+            ->assertSee('still open')
             ->assertSee('Back to Settings')
             // Setup is finished: no Finish button, no Mark done, no switch.
             ->assertDontSee('data-finish x-text', false)
@@ -399,7 +402,7 @@ class CompanySettingsHomeTest extends TestCase
 
         $this->assertSame('Maju Jaya', $en('profile'));
         $this->assertSame('Incomplete: SOCSO code, HRD Corp number', $en('statutory'));
-        $this->assertSame('Belum lengkap: kod PERKESO, nombor HRD Corp', $v['statutory']['ms']);
+        $this->assertSame('Belum lengkap: kod PERKESO, No. HRD Corp', $v['statutory']['ms']);
         $this->assertTrue($v['statutory']['warn']);
         $this->assertSame('Payroll cannot start', $v['statutory']['en2']);
         $this->assertSame('2FA: optional · Passkey: off', $en('security'));
@@ -416,7 +419,7 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertSame('Day 20', $en('cutoff'));
         $this->assertSame('Hari ke-20', $v['cutoff']['ms']);
         $this->assertSame('RM 750 a year', $en('medcap'));
-        $this->assertSame('31 Jan 2027', $en('medrec'));
+        $this->assertSame('Claims close after 31 Jan 2027', $en('medrec'));
         $this->assertSame('Car RM 0.70 · Motorcycle RM 0.30', $en('mile'));
         $this->assertSame('Approval on · Levy 1%', $en('payctl'));
         $this->assertSame('1 of '.count(AccountingJournal::LINES).' filled', $en('journal'));
@@ -451,7 +454,7 @@ class CompanySettingsHomeTest extends TestCase
         $this->tenant->update(['approval_escalation_days' => null]);
         $v = $this->values();
 
-        $this->assertSame('Incomplete: EPF number, SOCSO code, E number', $v['statutory']['en']);
+        $this->assertSame('Incomplete: EPF number, SOCSO code and 1 more', $v['statutory']['en']);
         $this->assertSame('Off', $v['approval']['en']);
         $this->assertSame('Not set', $v['wfh']['en']);
         $this->assertSame('No working Saturdays in 2027', $v['special']['en']);
@@ -531,7 +534,7 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertSame(['2027 has 12 working Saturdays, one a month, 10:00 to 14:00.', '2027 ada 12 Sabtu bekerja, satu sebulan, 10:00 hingga 14:00.'], $cards['saturdays']['text']);
         $this->assertSame('The leave year is the calendar year. Annual carries forward up to 7 days. The other type carries none.', $cards['leave']['text'][0]);
         $this->assertSame('Tahun cuti ialah tahun kalendar. Annual dibawa ke hadapan sehingga 7 hari. 1 jenis lain tidak dibawa.', $cards['leave']['text'][1]);
-        $this->assertSame(['RM 500 for each person this year. Last receipt date: 31 Jan 2027.', 'RM 500 bagi setiap orang tahun ini. Resit terakhir: 31 Jan 2027.'], $cards['claims']['text']);
+        $this->assertSame(['RM 500 for each person this year. Medical claims close after 31 Jan 2027; staff then use the medical panel.', 'RM 500 bagi setiap orang tahun ini. Tuntutan perubatan ditutup selepas 31 Jan 2027; selepas itu staf guna panel perubatan.'], $cards['claims']['text']);
         $this->assertSame('special', $cards['saturdays']['row']);
     }
 
@@ -681,5 +684,84 @@ class CompanySettingsHomeTest extends TestCase
 
         $this->as($hr)->get(SettingsHome::url('holidays'))->assertOk()
             ->assertSee('href="'.SettingsHome::homeUrl('holidays').'" class="uj-set-back" data-settings-back data-full-nav', false);
+    }
+
+    // ── Medical claims: claims.medical_last_date is a one-time switch to the panel ──
+
+    /** @return array{0: array<string, array<string, mixed>>, 1: array<string, mixed>} the values and the claims card */
+    private function medical(?string $lastDate): array
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        if ($lastDate !== null) {
+            app(FeatureManager::class)->setTenant($this->tenant, 'claims.medical_last_date', $lastDate);
+        }
+
+        return [$this->values(), $this->yearly()['claims']];
+    }
+
+    public function test_no_medical_end_date_shows_only_the_yearly_limit(): void
+    {
+        [$v, $card] = $this->medical(null);
+
+        $this->assertSame(['No end date', 'Tiada tarikh akhir'], [$v['medrec']['en'], $v['medrec']['ms']]);
+        $this->assertSame('RM 500 a year', $v['medcap']['en']);
+        $this->assertSame(['RM 500 for each person this year.', 'RM 500 bagi setiap orang tahun ini.'], $card['text']);
+        $this->assertSame('medcap', $card['row']);
+    }
+
+    public function test_a_coming_medical_end_date_says_when_claims_close(): void
+    {
+        // Today (30 Dec 2026) is before the date; the date itself still counts as open.
+        [$v, $card] = $this->medical('2026-12-30');
+
+        $this->assertSame(['Claims close after 30 Dec 2026', 'Tuntutan ditutup selepas 30 Dis 2026'], [$v['medrec']['en'], $v['medrec']['ms']]);
+        $this->assertSame('RM 500 a year', $v['medcap']['en']);
+        $this->assertStringContainsString('close after 30 Dec 2026; staff then use the medical panel', $card['text'][0]);
+        $this->assertStringNotContainsString('Resit terakhir', $card['text'][1]);
+    }
+
+    public function test_a_passed_medical_end_date_says_claims_are_closed(): void
+    {
+        [$v, $card] = $this->medical('2026-12-29');
+
+        $this->assertSame(['Closed, staff use the medical panel', 'Ditutup, staf guna panel perubatan'], [$v['medrec']['en'], $v['medrec']['ms']]);
+        $this->assertSame(['No longer applies: claims moved to the panel', 'Tidak terpakai lagi: tuntutan ke panel'], [$v['medcap']['en'], $v['medcap']['ms']]);
+        $this->assertSame(['Medical claims closed', 'Tuntutan perubatan ditutup'], $card['title']);
+        $this->assertSame(['Closed after 29 Dec 2026. Staff use the medical panel.', 'Ditutup selepas 29 Dis 2026. Staf guna panel perubatan.'], $card['text']);
+        $this->assertSame('medrec', $card['row']);
+        $this->assertStringNotContainsString('RM', $card['text'][0]);
+    }
+
+    public function test_the_medical_row_sub_line_is_a_one_time_switch(): void
+    {
+        $this->assertStringNotContainsString('year', SettingsHome::ROWS['medrec']['den']);
+        $this->assertStringNotContainsString('tahun', SettingsHome::ROWS['medrec']['dms']);
+    }
+
+    public function test_the_salary_hint_shows_only_for_salary_words(): void
+    {
+        $this->finishSetup();
+
+        $this->as($this->member('hr'))->get('/app/setup')->assertOk()
+            ->assertSee('salary() { return /(^|\s)(gaji|salary', false)
+            ->assertSee('x-show="salary()" data-salary-hint', false)
+            ->assertSee('x-show="! salary()" data-general-hint', false);
+    }
+
+    public function test_statutory_gaps_name_the_lhdn_e_number_in_full_and_stay_short(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        $v = $this->values();
+
+        $this->assertSame('Belum lengkap: No. KWSP, kod PERKESO dan 1 lagi', $v['statutory']['ms']);
+        $this->assertStringNotContainsString('nombor E', $v['statutory']['ms']);
+    }
+
+    public function test_leave_tabs_fit_a_phone(): void
+    {
+        $this->as($this->member('hr'))->get('/app/leave-setup?tab=holidays')->assertOk()
+            ->assertSee('.uj-lv-tabs[data-leave-tabs] .uj-lv-tab { padding: 0 10px; }', false);
     }
 }

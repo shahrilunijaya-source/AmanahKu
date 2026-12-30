@@ -32,6 +32,8 @@
         },
         clear() { this.q = ''; this.run(); this.$refs.q.focus(); },
         ask(word) { this.q = word; this.run(); this.$refs.q.focus(); },
+        {{-- Words about one person's pay, which lives on the profile, not in Settings. --}}
+        salary() { return /(^|\s)(gaji|salary|salaries|basic|pokok|wage|wages|upah|elaun|allowance)(\s|$)/.test(this.q.trim().toLowerCase()); },
      }"
      :class="{ 'uj-sh-q': q.trim() !== '', 'uj-sh-none': q.trim() !== '' && found === 0 }">
     <div class="uj-card">
@@ -144,7 +146,11 @@
     <div class="uj-card uj-sh-empty" x-show="q.trim() !== '' && found === 0" x-cloak data-no-result>
         <div class="uj-sh-nores">
             <b><span x-text="$store.ui.lang==='en' ? 'No setting matches' : 'Tiada tetapan yang sepadan'"></span> “<span x-text="q.trim()"></span>”</b>
-            <p x-text="$store.ui.lang==='en' ? 'Salary of one person is not a company setting. You find it on that person’s profile, tab Money. Try another word, or open all company settings.' : 'Gaji seorang staf bukan tetapan syarikat. Anda boleh melihatnya pada profil staf itu, tab Wang. Cuba perkataan lain atau buka semua tetapan syarikat.'"></p>
+            {{-- The salary hint only when the words are about one person's pay. --}}
+            <p x-show="salary()" data-salary-hint
+               x-text="$store.ui.lang==='en' ? 'Salary of one person is not a company setting. You find it on that person’s profile, tab Money. Try another word, or open all company settings.' : 'Gaji seorang staf bukan tetapan syarikat. Anda boleh melihatnya pada profil staf itu, tab Wang. Cuba perkataan lain atau buka semua tetapan syarikat.'"></p>
+            <p x-show="! salary()" data-general-hint
+               x-text="$store.ui.lang==='en' ? 'Try another word, or open all company settings.' : 'Cuba perkataan lain atau buka semua tetapan syarikat.'"></p>
             <div class="uj-sh-sug">
                 <button type="button" class="uj-sh-chip" @click="ask($store.ui.lang==='en' ? 'leave' : 'cuti')" x-text="$store.ui.lang==='en' ? 'leave' : 'cuti'">leave</button>
                 <button type="button" class="uj-sh-chip" @click="ask($store.ui.lang==='en' ? 'late' : 'lewat')" x-text="$store.ui.lang==='en' ? 'late' : 'lewat'">late</button>

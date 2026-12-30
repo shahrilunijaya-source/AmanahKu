@@ -305,6 +305,7 @@ class SetupController extends Controller
             'setupCriticalDone' => $c['criticalDone'],
             'setupBlocking' => $c['blocking'],
             'setupCriticalTotal' => count(array_filter($c['rows'], fn ($r) => $r['critical'])),
+            'setupCompletedAt' => $progress->completed_at,
         ];
     }
 
