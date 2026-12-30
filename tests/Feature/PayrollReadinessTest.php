@@ -57,10 +57,22 @@ class PayrollReadinessTest extends TestCase
 
     public function test_missing_items_are_named_and_a_missing_tin_only_warns(): void
     {
-        $this->readyEmployee(['nric' => null, 'salary' => 0], ['epf_no' => null, 'bank_code' => null, 'tax_no' => null]);
+        $this->readyEmployee(['nric' => null, 'salary' => 0], ['epf_no' => null, 'bank_name' => 'Other', 'bank_code' => null, 'tax_no' => null]);
         $rows = app(PayrollReadiness::class)->employeeRows($this->tenant);
         $this->assertSame(['Basic pay', 'NRIC', 'EPF number', 'Bank not on list'], $rows[0]['blocking']);
         $this->assertSame(['TIN'], $rows[0]['warnings']);
+    }
+
+    /** Rows saved before bank codes existed clear from their name, without HR re-saving each one. */
+    public function test_a_blank_bank_code_clears_when_the_bank_name_is_on_the_list(): void
+    {
+        $this->readyEmployee([], ['bank_name' => 'Maybank Islamic Berhad', 'bank_code' => null]);
+        $this->readyEmployee([], ['bank_name' => 'MBB', 'bank_code' => null]);
+        $this->readyEmployee([], ['bank_name' => 'Islamic Bank', 'bank_code' => null]);
+
+        $blocking = array_column(app(PayrollReadiness::class)->employeeRows($this->tenant), 'blocking');
+        $this->assertSame([[], [], ['Bank not on list']], $blocking);
+        $this->assertNull(SalaryStructure::where('bank_name', 'MBB')->value('bank_code')); // readiness never writes
     }
 
     public function test_socso_exempt_skips_the_socso_number(): void

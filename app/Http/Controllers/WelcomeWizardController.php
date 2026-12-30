@@ -9,6 +9,7 @@ use App\Models\Employee;
 use App\Models\EmployeeDocument;
 use App\Services\FeatureManager;
 use App\Support\ProfileCompletion;
+use App\Support\StatutoryOptions;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -86,6 +87,12 @@ class WelcomeWizardController extends Controller
             'epf_no' => ['required', 'string', 'max:40'],
             'socso_no' => ['required', 'string', 'max:40'],
         ]);
+
+        // Same as the profile's Bank & Statutory form: a list name gets its bank code, so
+        // payroll doesn't flag "Bank not on list"; "Other" or free text keeps a null code.
+        $bank = StatutoryOptions::bankFor($data['bank_name']);
+        $data['bank_name'] = $bank ?? $data['bank_name'];
+        $data['bank_code'] = $bank !== null ? StatutoryOptions::BANK_CODES[$bank] : null;
 
         // NRIC lives only on the employee record now (see the reconcile migration
         // 2026_08_25_200300) — salary_structures no longer has its own copy to mirror.

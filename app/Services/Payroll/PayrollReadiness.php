@@ -7,6 +7,7 @@ namespace App\Services\Payroll;
 use App\Models\Employee;
 use App\Models\Tenant;
 use App\Services\FeatureManager;
+use App\Support\StatutoryOptions;
 
 /**
  * Spec F2 readiness gate: what must be on file before a payroll run can be created.
@@ -107,8 +108,8 @@ final class PayrollReadiness
         }
         if (blank($s->bank_account_no)) {
             $blocking[] = 'Bank';
-        } elseif (blank($s->bank_code)) {
-            // A saved name payroll can't match to a bank ("MBB" from the old system): say so,
+        } elseif (blank($s->bank_code) && StatutoryOptions::bankFor($s->bank_name) === null) {
+            // A saved name payroll can't match to a bank ("Other", a typo): say so,
             // since the profile shows a bank and an account number and looks complete.
             $blocking[] = 'Bank not on list';
         }
