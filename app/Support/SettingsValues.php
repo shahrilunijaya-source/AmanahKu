@@ -1,0 +1,351 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Support;
+
+use App\Models\AttendanceIncident;
+use App\Models\AuditLog;
+use App\Models\Branch;
+use App\Models\Department;
+use App\Models\EasterEgg;
+use App\Models\Employee;
+use App\Models\EmploymentType;
+use App\Models\GreetingLine;
+use App\Models\LeaveBalance;
+use App\Models\LeaveGrant;
+use App\Models\LeaveType;
+use App\Models\ManagementMeetingSettings;
+use App\Models\Position;
+use App\Models\ProfileTestQuestion;
+use App\Models\PublicHoliday;
+use App\Models\Reaction;
+use App\Models\RecurringTask;
+use App\Models\StaffLevel;
+use App\Models\Tenant;
+use App\Models\TimesheetCategory;
+use App\Models\WorkSite;
+use App\Services\FeatureManager;
+use App\Services\Payroll\AccountingJournal;
+use App\Services\Payroll\PayrollReadiness;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The current value of each Settings row, read from the same place the screen it opens
+ * reads it. Read only. Every count comes back in ONE query (a SELECT of tenant-scoped
+ * sub-selects); the work-day rules and the meeting settings add one query each, and the
+ * feature values come from FeatureManager's per-request cache. A value that cannot be
+ * read shows "–" and the row still opens.
+ *
+ * Each value is ['en' => …, 'ms' => …] plus an optional second line ('en2', 'ms2') and
+ * 'warn' for the amber "a person must act" state.
+ */
+final class SettingsValues
+{
+    private const DAYS_EN = [1 => 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+    private const DAYS_MS = [1 => 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu', 'Ahad'];
+
+    public function __construct(private readonly FeatureManager $features) {}
+
+    /**
+     * @param  list<string>  $rowIds  the rows on the page; only these are read
+     * @return array<string, array{en:string,ms:string,en2?:string,ms2?:string,warn?:bool}>
+     */
+    public function for(Tenant $tenant, array $rowIds, ?CarbonImmutable $today = null): array
+    {
+        $today ??= CarbonImmutable::now();
+        $c = $this->counts($tenant, $today);
+        $f = fn (string $key) => $this->features->value($tenant, $key);
+        $values = [];
+
+        foreach ($rowIds as $id) {
+            try {
+                $values[$id] = $this->value($id, $tenant, $c, $f, $today);
+            } catch (\Throwable $e) {
+                report($e);
+                $values[$id] = ['en' => '–', 'ms' => '–'];
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * Every count Settings shows, in one round trip. Each sub-select is built from the
+     * model's own query, so the tenant scope applies exactly as on the screens.
+     *
+     * @return array<string, mixed>
+     */
+    private function counts(Tenant $tenant, CarbonImmutable $today): array
+    {
+        $count = fn ($query) => $query->selectRaw('count(*)');
+        $row = DB::query()
+            ->selectSub($count(Branch::query()), 'branch')
+            ->selectSub($count(Department::query()), 'dept')
+            ->selectSub($count(StaffLevel::query()), 'level')
+            ->selectSub($count(EmploymentType::query()), 'etype')
+            ->selectSub($count(Position::query()), 'pos')
+            ->selectSub($count(LeaveType::query()), 'ltypes')
+            ->selectSub(LeaveType::query()->where('max_carry_forward', '>', 0)->selectRaw('count(*)'), 'ltypes_carry')
+            ->selectSub(LeaveBalance::query()->whereIn('employee_id', Employee::query()->select('id'))->selectRaw('count(distinct employee_id)'), 'lbal')
+            ->selectSub($count(LeaveGrant::query()->whereBetween('created_at', [$today->startOfMonth(), $today->endOfMonth()])), 'lrep')
+            ->selectSub($count(WorkSite::query()), 'sites')
+            ->selectSub($count(Employee::query()->active()->attendanceTracked()), 'arr')
+            ->selectSub(AttendanceIncident::query()->where('starts_at', '<=', $today)->where('ends_at', '>=', $today)->selectRaw('max(ends_at)'), 'inc_until')
+            ->selectSub($count(TimesheetCategory::query()), 'ts')
+            ->selectSub($count(DB::table('tenant_user')->where('tenant_id', $tenant->id)), 'roles')
+            ->selectSub(AuditLog::query()->where('action', 'Imported staff')->selectRaw('max(created_at)'), 'load_at')
+            ->selectSub($count(GreetingLine::query()->whereNull('approved_at')), 'greet_pending')
+            ->selectSub($count(GreetingLine::query()->whereNotNull('approved_at')), 'greet_lines')
+            ->selectSub($count(EasterEgg::query()), 'eggs')
+            ->selectSub($count(Reaction::query()), 'react_all')
+            ->selectSub($count(Reaction::query()->whereNull('retired_at')), 'react_on')
+            ->selectSub($count(RecurringTask::query()), 'recur')
+            ->selectSub($count(ProfileTestQuestion::query()), 'ptest')
+            ->selectSub($count(PublicHoliday::query()->whereYear('date', $today->year)), 'hol_this')
+            ->selectSub($count(PublicHoliday::query()->whereYear('date', $today->year + 1)), 'hol_next')
+            ->first();
+
+        return (array) $row;
+    }
+
+    /**
+     * @param  array<string, mixed>  $c
+     * @param  \Closure(string): mixed  $f
+     * @return array{en:string,ms:string,en2?:string,ms2?:string,warn?:bool}
+     */
+    private function value(string $id, Tenant $tenant, array $c, \Closure $f, CarbonImmutable $today): array
+    {
+        $n = fn (string $key) => (int) ($c[$key] ?? 0);
+
+        return match ($id) {
+            'profile' => ['en' => (string) $tenant->name, 'ms' => (string) $tenant->name],
+            'statutory' => $this->statutory($tenant),
+            'features' => $this->same($this->modulesOn($tenant).' on', $this->modulesOn($tenant).' aktif'),
+            'security' => [
+                'en' => '2FA: '.($f('security.2fa') === 'required' ? 'required' : 'optional').' · Passkey: '.($f('security.passkey') === 'off' ? 'off' : 'optional'),
+                'ms' => '2FA: '.($f('security.2fa') === 'required' ? 'wajib' : 'tidak wajib').' · Passkey: '.($f('security.passkey') === 'off' ? 'tidak aktif' : 'pilihan'),
+            ],
+            'workweek' => $this->workWeek($tenant),
+            'special' => $this->saturdays($tenant, SettingsHome::focusYear($today)),
+            'holidays' => $this->holidays($n('hol_this'), $n('hol_next'), $today),
+            'approval' => filled($tenant->approval_escalation_days)
+                ? $this->counted((int) $tenant->approval_escalation_days, 'day', 'days', 'hari')
+                : ['en' => 'Off', 'ms' => 'Tidak aktif'],
+            'manday' => [
+                'en' => config('manday.days_per_month').' days · '.config('manday.hours_per_day').' hours',
+                'ms' => config('manday.days_per_month').' hari · '.config('manday.hours_per_day').' jam',
+            ],
+            'ltypes' => $this->counted($n('ltypes'), 'type', 'types', 'jenis'),
+            'lbal' => $this->counted($n('lbal'), 'staff', 'staff', 'staf'),
+            'lrep' => ['en' => $n('lrep').' given this month', 'ms' => $n('lrep').' diberi bulan ini'],
+            'late' => $this->counted((int) $tenant->late_grace_minutes, 'minute', 'minutes', 'minit'),
+            'wfh' => $this->wfh($tenant),
+            'sites' => $this->counted($n('sites'), 'site', 'sites', 'lokasi'),
+            'arr' => $this->counted($n('arr'), 'staff', 'staff', 'staf'),
+            'inc' => $c['inc_until']
+                ? ['en' => 'Active until '.Carbon::parse($c['inc_until'])->format('j M, H:i'), 'ms' => 'Aktif hingga '.Carbon::parse($c['inc_until'])->locale('ms')->translatedFormat('j M, H:i'), 'warn' => true]
+                : ['en' => 'No active period', 'ms' => 'Tiada tempoh aktif'],
+            'ts' => $this->counted($n('ts'), 'category', 'categories', 'kategori'),
+            'cutoff' => ['en' => 'Day '.(int) $f('claims.cutoff_day'), 'ms' => 'Hari ke-'.(int) $f('claims.cutoff_day')],
+            'medcap' => ['en' => $this->rm($f('claims.medical_cap')).' a year', 'ms' => $this->rm($f('claims.medical_cap')).' setahun'],
+            'medrec' => filled($f('claims.medical_last_date'))
+                ? $this->same(Carbon::parse($f('claims.medical_last_date'))->format('j M Y'), Carbon::parse($f('claims.medical_last_date'))->locale('ms')->translatedFormat('j M Y'))
+                : ['en' => 'No end date', 'ms' => 'Tiada tarikh akhir'],
+            'mile' => [
+                'en' => 'Car '.$this->rm($f('claims.mileage_rate_car'), 2).' · Motorcycle '.$this->rm($f('claims.mileage_rate_motorcycle'), 2),
+                'ms' => 'Kereta '.$this->rm($f('claims.mileage_rate_car'), 2).' · Motosikal '.$this->rm($f('claims.mileage_rate_motorcycle'), 2),
+            ],
+            'payctl' => $this->payrollControls($tenant),
+            'journal' => $this->journal($tenant),
+            'branch' => $this->counted($n('branch'), 'branch', 'branches', 'cawangan'),
+            'dept' => $this->counted($n('dept'), 'department', 'departments', 'jabatan'),
+            'level' => $this->counted($n('level'), 'level', 'levels', 'tahap'),
+            'etype' => $this->counted($n('etype'), 'type', 'types', 'jenis'),
+            'pos' => $this->counted($n('pos'), 'position', 'positions', 'jawatan'),
+            'roles' => $this->counted($n('roles'), 'member', 'members', 'ahli'),
+            'load' => $c['load_at']
+                ? ['en' => 'Last import: '.Carbon::parse($c['load_at'])->format('j M Y'), 'ms' => 'Import terakhir: '.Carbon::parse($c['load_at'])->locale('ms')->translatedFormat('j M Y')]
+                : ['en' => 'No import yet', 'ms' => 'Belum ada import'],
+            'greet' => $n('greet_pending') > 0
+                ? ['en' => $n('greet_pending').' '.($n('greet_pending') === 1 ? 'suggestion' : 'suggestions').' waiting', 'ms' => $n('greet_pending').' cadangan menunggu']
+                : $this->counted($n('greet_lines'), 'line', 'lines', 'baris'),
+            'eggs' => $this->counted($n('eggs'), 'item', 'items', 'item'),
+            // Reaction::set() seeds the defaults on first read; Settings only reads, so an
+            // unseeded company shows the default set it will get.
+            // Reaction::set() seeds the defaults on first read; Settings only reads, so a
+            // company that never opened a picker shows the default set it will get.
+            'react' => ['en' => $this->reactionsOn($c).' of '.Reaction::MAX_ACTIVE, 'ms' => $this->reactionsOn($c).' daripada '.Reaction::MAX_ACTIVE],
+            'meet' => $this->meeting($today),
+            'recur' => $this->counted($n('recur'), 'schedule', 'schedules', 'jadual'),
+            'ptest' => $this->counted($n('ptest'), 'question', 'questions', 'soalan'),
+            default => ['en' => '–', 'ms' => '–'],
+        };
+    }
+
+    /** @param array<string, mixed> $c */
+    private function reactionsOn(array $c): int
+    {
+        return (int) $c['react_all'] === 0 ? count(Reaction::DEFAULTS) : (int) $c['react_on'];
+    }
+
+    /** @return array{en:string,ms:string} "3 branches" / "3 cawangan". */
+    private function counted(int $n, string $one, string $many, string $ms): array
+    {
+        return ['en' => $n.' '.($n === 1 ? $one : $many), 'ms' => $n.' '.$ms];
+    }
+
+    /** @return array{en:string,ms:string} */
+    private function same(string $en, string $ms): array
+    {
+        return ['en' => $en, 'ms' => $ms];
+    }
+
+    private function rm(mixed $amount, int $decimals = 0): string
+    {
+        $amount = (float) $amount;
+        $decimals = $decimals === 0 && floor($amount) !== $amount ? 2 : $decimals;
+
+        return 'RM '.number_format($amount, $decimals);
+    }
+
+    /** Modules switched on, counting the ones the Modules card lists (descoped ones only when on). */
+    private function modulesOn(Tenant $tenant): int
+    {
+        return count(array_filter(array_keys(Features::MODULES), fn (string $key) => $this->features->enabled($tenant, $key)));
+    }
+
+    /** Same rule that refuses a payroll run (PayrollReadiness::employerGaps). */
+    private function statutory(Tenant $tenant): array
+    {
+        $gaps = app(PayrollReadiness::class)->employerGaps($tenant);
+        if ($gaps === []) {
+            return ['en' => 'Complete', 'ms' => 'Lengkap'];
+        }
+
+        $names = [
+            'EPF employer number' => ['EPF number', 'nombor KWSP'],
+            'SOCSO employer code' => ['SOCSO code', 'kod PERKESO'],
+            "Employer's TIN (E number)" => ['E number', 'nombor E'],
+            'HRD Corp registration number' => ['HRD Corp number', 'nombor HRD Corp'],
+        ];
+        $en = implode(', ', array_map(fn ($g) => $names[$g][0] ?? $g, $gaps));
+        $ms = implode(', ', array_map(fn ($g) => $names[$g][1] ?? $g, $gaps));
+
+        return ['en' => 'Incomplete: '.$en, 'ms' => 'Belum lengkap: '.$ms, 'en2' => 'Payroll cannot start', 'ms2' => 'Gaji tidak boleh bermula', 'warn' => true];
+    }
+
+    /** "Monday to Friday" for a run of days, otherwise the days listed. */
+    private function workWeek(Tenant $tenant): array
+    {
+        $days = WorkWeek::for($tenant)->workingDays();
+        if ($days === []) {
+            return ['en' => 'No working days', 'ms' => 'Tiada hari bekerja'];
+        }
+        $run = $days === range($days[0], end($days)) && count($days) > 2;
+
+        return $run
+            ? ['en' => self::DAYS_EN[$days[0]].' to '.self::DAYS_EN[end($days)], 'ms' => self::DAYS_MS[$days[0]].' hingga '.self::DAYS_MS[end($days)]]
+            : ['en' => implode(', ', array_map(fn ($d) => self::DAYS_EN[$d], $days)), 'ms' => implode(', ', array_map(fn ($d) => self::DAYS_MS[$d], $days))];
+    }
+
+    /**
+     * Saturdays that are working days in the year, by the same rules the leave and
+     * timesheet counts use (WorkWeek: special-day rules, a listed Saturday, legacy TOT).
+     *
+     * @return array{en:string,ms:string}
+     */
+    public function saturdays(Tenant $tenant, int $year): array
+    {
+        $week = WorkWeek::for($tenant);
+        $n = 0;
+        for ($day = CarbonImmutable::create($year, 1, 1)->next(CarbonImmutable::SATURDAY)->subWeek(); $day->year <= $year; $day = $day->addWeek()) {
+            if ($day->year === $year && $week->isWorkingDay($day)) {
+                $n++;
+            }
+        }
+
+        return $n === 0
+            ? ['en' => 'No working Saturdays in '.$year, 'ms' => 'Tiada Sabtu bekerja pada '.$year]
+            : ['en' => $n.' '.($n === 1 ? 'Saturday' : 'Saturdays').' in '.$year, 'ms' => $n.' Sabtu pada '.$year];
+    }
+
+    /** "2026: 18 · 2027: 15"; from 1 October an empty next year is amber. */
+    private function holidays(int $thisYear, int $nextYear, CarbonImmutable $today): array
+    {
+        $y = $today->year;
+        $en = "{$y}: {$thisYear}";
+        $ms = "{$y}: {$thisYear}";
+        if ($nextYear > 0) {
+            return ['en' => $en.' · '.($y + 1).': '.$nextYear, 'ms' => $ms.' · '.($y + 1).': '.$nextYear];
+        }
+        if ($today->month >= 10) {
+            return ['en' => $en.' · '.($y + 1).': none yet', 'ms' => $ms.' · '.($y + 1).': belum ada', 'warn' => true];
+        }
+
+        return ['en' => $en, 'ms' => $ms];
+    }
+
+    private function wfh(Tenant $tenant): array
+    {
+        $hhmm = fn ($t) => $t ? substr((string) $t, 0, 5) : null;
+        $start = $hhmm($tenant->wfh_work_start);
+        $end = $hhmm($tenant->wfh_work_end);
+        $min = $tenant->wfh_min_hours !== null ? rtrim(rtrim(number_format((float) $tenant->wfh_min_hours, 1), '0'), '.') : null;
+
+        if (! $start && ! $end && $min === null) {
+            return ['en' => 'Not set', 'ms' => 'Belum ditetapkan'];
+        }
+
+        $en = [];
+        $ms = [];
+        if ($start || $end) {
+            $en[] = ($start ?? '–').' to '.($end ?? '–');
+            $ms[] = ($start ?? '–').' hingga '.($end ?? '–');
+        }
+        if ($min !== null) {
+            $en[] = 'at least '.$min.' hours';
+            $ms[] = 'sekurang-kurangnya '.$min.' jam';
+        }
+
+        return ['en' => implode(' · ', $en), 'ms' => implode(' · ', $ms)];
+    }
+
+    private function payrollControls(Tenant $tenant): array
+    {
+        $approval = $this->features->enabled($tenant, 'payroll.four_eyes');
+        $levy = (string) ($this->features->value($tenant, 'payroll.hrdf') ?? 'off');
+
+        return [
+            'en' => 'Approval '.($approval ? 'on' : 'off').' · Levy '.($levy === 'off' ? 'off' : $levy.'%'),
+            'ms' => 'Kelulusan '.($approval ? 'aktif' : 'tidak aktif').' · Levi '.($levy === 'off' ? 'tiada' : $levy.'%'),
+        ];
+    }
+
+    private function journal(Tenant $tenant): array
+    {
+        $set = count(array_filter((array) ($tenant->journal_accounts ?? []), 'filled'));
+        $total = count(AccountingJournal::LINES);
+
+        return ['en' => "{$set} of {$total} filled", 'ms' => "{$set} daripada {$total} diisi"];
+    }
+
+    private function meeting(CarbonImmutable $today): array
+    {
+        $s = ManagementMeetingSettings::forTenant();
+        $time = Carbon::createFromFormat('H:i', substr((string) $s->meeting_time, 0, 5));
+        $en = self::DAYS_EN[(int) $s->meeting_day].', '.$time->format('g:i a');
+        $ms = self::DAYS_MS[(int) $s->meeting_day].', '.$time->format('g:i').' '.match (true) {
+            $time->hour < 12 => 'pagi', $time->hour < 14 => 'tengah hari', $time->hour < 19 => 'petang', default => 'malam'
+        };
+
+        if ($s->paused_until !== null && $s->paused_until->gte($today->startOfDay())) {
+            return ['en' => $en, 'ms' => $ms, 'en2' => 'Paused until '.$s->paused_until->format('j M'), 'ms2' => 'Dijeda hingga '.$s->paused_until->locale('ms')->translatedFormat('j M')];
+        }
+
+        return ['en' => $en, 'ms' => $ms];
+    }
+}

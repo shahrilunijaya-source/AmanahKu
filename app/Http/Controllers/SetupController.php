@@ -21,6 +21,7 @@ use App\Models\TimesheetCategory;
 use App\Services\FeatureManager;
 use App\Services\Payroll\PayrollReadiness;
 use App\Support\SettingsHome;
+use App\Support\SettingsValues;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -276,7 +277,11 @@ class SetupController extends Controller
                 'setupMode' => $mode,
                 'setupComplete' => $progress->completed_at !== null,
                 'setupCompletedAt' => $progress->completed_at,
-                'settingsGroups' => SettingsHome::groups($request),
+                'settingsGroups' => $groups = SettingsHome::groups($request),
+                'settingsValues' => app(SettingsValues::class)->for(
+                    app(CurrentTenant::class)->get(),
+                    collect($groups)->flatten(1)->pluck('rows')->flatten(1)->pluck('id')->all(),
+                ),
             ];
         }
 

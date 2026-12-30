@@ -4,14 +4,25 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\AttendanceIncident;
+use App\Models\Branch;
 use App\Models\CompanySetupProgress;
+use App\Models\Department;
 use App\Models\Employee;
+use App\Models\GreetingLine;
+use App\Models\LeaveType;
 use App\Models\PublicHoliday;
 use App\Models\Tenant;
+use App\Models\TimesheetCategory;
 use App\Models\User;
+use App\Models\WorkDayRule;
 use App\Services\FeatureManager;
+use App\Services\Payroll\AccountingJournal;
 use App\Support\SettingsHome;
+use App\Support\SettingsValues;
+use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -331,5 +342,148 @@ class CompanySettingsHomeTest extends TestCase
 
         $this->as($this->member('hr'))->from($from)->post(route('admin.departments.store'), ['name' => 'Finance'])
             ->assertRedirect($from);
+    }
+
+    // ── Step 3: the real current value on every row ───────────────────────────
+
+    /** @return array<string, array<string, mixed>> the values Settings shows for every row, as HR. */
+    private function values(): array
+    {
+        $this->as(User::where('email', 'hr@example.com')->first() ?? $this->member('hr'));
+        $html = $this->get('/app/setup')->assertOk();
+
+        return $html->viewData('settingsValues');
+    }
+
+    public function test_every_row_shows_the_value_saved_today(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        $hr = $this->member('hr');
+        $t = $this->tenant;
+        $t->update(['approval_escalation_days' => 3, 'late_grace_minutes' => 15, 'work_days' => [1, 2, 3, 4, 5],
+            'wfh_work_start' => '09:00', 'wfh_work_end' => '18:00', 'wfh_min_hours' => 8,
+            'epf_employer_no' => '123', 'employer_tin' => 'E1', 'journal_accounts' => ['salaries' => '5000']]);
+        $features = app(FeatureManager::class);
+        $features->setTenant($t, 'claims.cutoff_day', 20);
+        $features->setTenant($t, 'claims.medical_cap', 750);
+        $features->setTenant($t, 'claims.medical_last_date', '2027-01-31');
+        $features->setTenant($t, 'claims.mileage_rate_car', 0.7);
+        $features->setTenant($t, 'security.passkey', 'off');
+        $features->setTenant($t, 'payroll.four_eyes', true);
+        $features->setTenant($t, 'payroll.hrdf', '1');
+        foreach (['KL', 'Seremban'] as $name) {
+            Branch::create(['tenant_id' => $t->id, 'name' => $name]);
+        }
+        Department::create(['tenant_id' => $t->id, 'name' => 'Ops']);
+        LeaveType::create(['tenant_id' => $t->id, 'name' => 'Annual', 'entitlement' => 14, 'max_carry_forward' => 7]);
+        LeaveType::create(['tenant_id' => $t->id, 'name' => 'Medical', 'entitlement' => 14]);
+        TimesheetCategory::create(['tenant_id' => $t->id, 'name' => 'Project', 'requires_project' => false]);
+        // One working Saturday a month, 10:00 to 14:00.
+        WorkDayRule::factory()->create(['tenant_id' => $t->id, 'start_time' => '10:00', 'end_time' => '14:00']);
+        PublicHoliday::create(['tenant_id' => $t->id, 'name' => 'Christmas Day', 'date' => '2026-12-25']);
+        PublicHoliday::create(['tenant_id' => $t->id, 'name' => 'New Year', 'date' => '2027-01-01']);
+        PublicHoliday::create(['tenant_id' => $t->id, 'name' => 'Labour Day', 'date' => '2027-05-01']);
+        GreetingLine::create(['tenant_id' => $t->id, 'text_en' => 'Hi', 'text_ms' => 'Hai', 'trigger' => 'month_start', 'bucket' => 'situation']);
+
+        $v = $this->values();
+        $en = fn (string $id) => $v[$id]['en'];
+
+        $this->assertSame('Maju Jaya', $en('profile'));
+        $this->assertSame('Incomplete: SOCSO code, HRD Corp number', $en('statutory'));
+        $this->assertSame('Belum lengkap: kod PERKESO, nombor HRD Corp', $v['statutory']['ms']);
+        $this->assertTrue($v['statutory']['warn']);
+        $this->assertSame('Payroll cannot start', $v['statutory']['en2']);
+        $this->assertSame('2FA: optional · Passkey: off', $en('security'));
+        $this->assertSame('2FA: tidak wajib · Passkey: tidak aktif', $v['security']['ms']);
+        $this->assertSame('Monday to Friday', $en('workweek'));
+        $this->assertSame('Isnin hingga Jumaat', $v['workweek']['ms']);
+        $this->assertSame('12 Saturdays in 2027', $en('special'));
+        $this->assertSame('2026: 1 · 2027: 2', $en('holidays'));
+        $this->assertSame('3 days', $en('approval'));
+        $this->assertSame('2 types', $en('ltypes'));
+        $this->assertSame('15 minutes', $en('late'));
+        $this->assertSame('09:00 to 18:00 · at least 8 hours', $en('wfh'));
+        $this->assertSame('1 category', $en('ts'));
+        $this->assertSame('Day 20', $en('cutoff'));
+        $this->assertSame('Hari ke-20', $v['cutoff']['ms']);
+        $this->assertSame('RM 750 a year', $en('medcap'));
+        $this->assertSame('31 Jan 2027', $en('medrec'));
+        $this->assertSame('Car RM 0.70 · Motorcycle RM 0.30', $en('mile'));
+        $this->assertSame('Approval on · Levy 1%', $en('payctl'));
+        $this->assertSame('1 of '.count(AccountingJournal::LINES).' filled', $en('journal'));
+        $this->assertSame('2 branches', $en('branch'));
+        $this->assertSame('1 department', $en('dept'));
+        $this->assertSame('1 member', $en('roles'));
+        $this->assertSame('1 suggestion waiting', $en('greet'));
+        $this->assertSame('No active period', $en('inc'));
+        $this->assertSame('No import yet', $en('load'));
+        $this->assertSame('Friday, 5:00 pm', $en('meet'));
+        $this->assertSame('Jumaat, 5:00 petang', $v['meet']['ms']);
+        $this->assertCount(37, $v);
+        foreach ($v as $id => $value) {
+            $this->assertNotSame('–', $value['en'], $id.' could not be read');
+        }
+    }
+
+    public function test_the_values_are_on_the_page_in_both_languages(): void
+    {
+        $this->finishSetup();
+        $this->tenant->update(['late_grace_minutes' => 25]);
+
+        $this->as($this->member('hr'))->get('/app/setup')->assertOk()
+            ->assertSee("'25 minutes'", false)
+            ->assertSee("'25 minit'", false);
+    }
+
+    public function test_a_company_with_nothing_set_reads_honestly(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        $this->tenant->update(['approval_escalation_days' => null]);
+        $v = $this->values();
+
+        $this->assertSame('Incomplete: EPF number, SOCSO code, E number', $v['statutory']['en']);
+        $this->assertSame('Off', $v['approval']['en']);
+        $this->assertSame('Not set', $v['wfh']['en']);
+        $this->assertSame('No working Saturdays in 2027', $v['special']['en']);
+        $this->assertSame('No end date', $v['medrec']['en']);
+        // From 1 October an empty next year is the amber "needs action" state.
+        $this->assertSame('2026: 0 · 2027: none yet', $v['holidays']['en']);
+        $this->assertSame('2026: 0 · 2027: belum ada', $v['holidays']['ms']);
+        $this->assertTrue($v['holidays']['warn']);
+    }
+
+    public function test_settings_values_load_in_three_queries(): void
+    {
+        $this->allModulesOn();
+        $this->member('hr');
+        app(CurrentTenant::class)->set($this->tenant);
+        $features = app(FeatureManager::class);
+        $features->value($this->tenant, 'security.2fa'); // the page has the feature values already (nav, layout)
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $values = app(SettingsValues::class)->for($this->tenant, array_keys(SettingsHome::ROWS));
+        $queries = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        $this->assertCount(37, $values);
+        // One SELECT of sub-selects for every count, the work-day rules, the meeting settings.
+        $this->assertSame(3, $queries);
+    }
+
+    public function test_required_two_factor_and_an_active_incident_read_as_such(): void
+    {
+        app(CurrentTenant::class)->set($this->tenant);
+        app(FeatureManager::class)->setTenant($this->tenant, 'security.2fa', 'required');
+        AttendanceIncident::create(['tenant_id' => $this->tenant->id, 'starts_at' => '2026-12-30 08:00', 'ends_at' => '2026-12-30 18:00', 'note' => 'Clock server down']);
+
+        $v = app(SettingsValues::class)->for($this->tenant, ['security', 'inc']);
+
+        $this->assertSame('2FA: required · Passkey: optional', $v['security']['en']);
+        $this->assertSame('2FA: wajib · Passkey: pilihan', $v['security']['ms']);
+        $this->assertSame('Active until 30 Dec, 18:00', $v['inc']['en']);
+        $this->assertSame('Aktif hingga 30 Dis, 18:00', $v['inc']['ms']);
     }
 }
