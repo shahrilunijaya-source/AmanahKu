@@ -114,4 +114,34 @@ class CompanySettingsHomeTest extends TestCase
 
         $this->as($this->member('hr'))->get('/app/leave-setup?tab=holidays')->assertOk()->assertDontSee('data-holiday-reminder', false);
     }
+
+    // ── Step 1b: the exact spot ────────────────────────────────────────────────
+
+    public function test_attendance_setup_and_positions_open_the_tab_named_in_the_link(): void
+    {
+        $hr = $this->member('hr');
+
+        $html = $this->as($hr)->get('/app/attendance-admin?tab=wfh')->assertOk()->getContent();
+        $this->assertStringContainsString("tab: 'wfh' ?? (", $html);
+        // Without a tab (or with a made-up one) the browser's remembered tab still decides.
+        $this->assertStringContainsString('tab: null ?? (', $this->as($hr)->get('/app/attendance-admin')->getContent());
+        $this->assertStringContainsString('tab: null ?? (', $this->as($hr)->get('/app/attendance-admin?tab=x')->getContent());
+
+        $this->assertStringContainsString("tab: 'assign',", $this->as($hr)->get('/app/position?tab=assign')->assertOk()->getContent());
+        // No band yet: the screen's own default stays.
+        $this->assertStringContainsString("tab: 'bands',", $this->as($hr)->get('/app/position')->getContent());
+    }
+
+    public function test_settings_inside_a_bigger_card_have_an_anchor_to_land_on(): void
+    {
+        $hr = $this->member('hr');
+
+        $this->as($hr)->get('/app/settings?section=features')->assertOk()
+            ->assertSee('id="sign-in-security"', false)
+            ->assertSee('id="payroll-controls"', false);
+        $this->as($hr)->get('/app/settings?section=profile')->assertOk()
+            ->assertSee('id="payroll-journal"', false)
+            ->assertSee("location.hash === '#payroll-journal'", false);
+        $this->as($hr)->get('/app/settings?section=work_week')->assertOk()->assertSee('id="special-days"', false);
+    }
 }

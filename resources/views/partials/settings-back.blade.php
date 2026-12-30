@@ -17,5 +17,10 @@
         .uj-set-back:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
         .uj-set-back svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
         @media (max-width:760px){.uj-set-back{min-height:44px}}
+        /* The spot a row links to (#sign-in-security, #payroll-controls, #payroll-journal,
+           #special-days): clear of the header, one short highlight, then it settles. */
+        :target{scroll-margin-top:84px;animation:uj-set-flash 1.8s ease-out 1}
+        @keyframes uj-set-flash{0%,35%{box-shadow:0 0 0 2px var(--ink);background-color:color-mix(in srgb,var(--amber) 10%,#fff)}100%{box-shadow:0 0 0 2px transparent}}
+        @media (prefers-reduced-motion:reduce){:target{animation:none;box-shadow:0 0 0 2px var(--ink)}}
     </style>
 @endif
