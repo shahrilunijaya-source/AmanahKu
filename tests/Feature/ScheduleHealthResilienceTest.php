@@ -10,6 +10,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -80,8 +81,12 @@ class ScheduleHealthResilienceTest extends TestCase
     public function test_broken_store_lets_every_job_run_and_console_says_status_unknown(): void
     {
         Schema::drop('scheduled_job_runs');
+        Log::spy();
 
         $this->assertAllJobsRan();
+
+        // The first failure is logged once; the two later jobs of the same run do not try (or wait) again.
+        Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $m) => str_starts_with($m, 'Schedule health not recorded:'));
 
         $admin = User::create(['name' => 'Platform', 'email' => 'super@example.com', 'password' => Hash::make('password')]);
         $admin->forceFill(['is_super_admin' => true])->save();

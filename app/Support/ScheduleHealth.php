@@ -10,6 +10,7 @@ use Cron\CronExpression;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
+use Pdo\Mysql;
 
 /**
  * Every scheduled job with its last run, for the super-admin console. Production has no
@@ -29,6 +30,12 @@ class ScheduleHealth
 {
     /** Row name that marks when this feature first wrote or read the table. */
     private const SINCE = '*';
+
+    /** Its own MySQL connection, see connection(). */
+    private const CONNECTION = 'schedule_health';
+
+    /** Bound in the container after the first failed write: one schedule:run (or request) is one application. */
+    private const UNAVAILABLE = 'schedule-health.unavailable';
 
     /** Minutes a job may take after its due time before it counts as overdue. */
     private const GRACE_MINUTES = 15;
@@ -66,16 +73,48 @@ class ScheduleHealth
 
     public static function record(Event $event, bool $ok): void
     {
+        // One failure per schedule:run is enough: later jobs of the same run do not wait again.
+        if (app()->bound(self::UNAVAILABLE)) {
+            return;
+        }
+
         try {
             $now = now();
-            ScheduledJobRun::query()->insertOrIgnore(['name' => self::SINCE, 'ran_at' => null, 'ok' => true, 'created_at' => $now, 'updated_at' => $now]);
-            ScheduledJobRun::upsert([
+            $db = self::connection();
+            ScheduledJobRun::on($db)->insertOrIgnore(['name' => self::SINCE, 'ran_at' => null, 'ok' => true, 'created_at' => $now, 'updated_at' => $now]);
+            ScheduledJobRun::on($db)->upsert([
                 ['name' => self::nameOf($event), 'ran_at' => $now, 'ok' => $ok, 'created_at' => $now, 'updated_at' => $now],
             ], ['name'], ['ran_at', 'ok', 'updated_at']);
         } catch (\Throwable $e) {
             // Never throw into schedule:run: the next due job of this minute must still start.
+            app()->instance(self::UNAVAILABLE, true);
             logger()->warning('Schedule health not recorded: '.$e->getMessage());
         }
+    }
+
+    /**
+     * The connection health reads and writes use. On MySQL it is a connection of its own
+     * (its own session), with a 1-second wait on any table or row lock, so a held lock
+     * costs a second instead of stalling the scheduler or the console, the short wait never
+     * reaches the job's or the page's session, and a write can never commit or roll back
+     * a transaction a job left open.
+     */
+    private static function connection(): string
+    {
+        $default = (string) config('database.default');
+        $config = (array) config("database.connections.{$default}");
+
+        // shortcut: other drivers (the sqlite test database) share the main connection with no short wait; production is MySQL.
+        if (! in_array($config['driver'] ?? null, ['mysql', 'mariadb'], true)) {
+            return $default;
+        }
+
+        if (config('database.connections.'.self::CONNECTION) === null) {
+            $config['options'] = ($config['options'] ?? []) + [Mysql::ATTR_INIT_COMMAND => 'SET SESSION lock_wait_timeout = 1, innodb_lock_wait_timeout = 1'];
+            config(['database.connections.'.self::CONNECTION => $config]);
+        }
+
+        return self::CONNECTION;
     }
 
     /**
@@ -100,9 +139,10 @@ class ScheduleHealth
     /** @return array{quiet: bool, jobs: list<array{name: string, label: string, label_ms: string, ran_at: ?Carbon, ok: bool, overdue: bool}>} */
     private static function build(): array
     {
-        $first = ScheduledJobRun::firstOrCreate(['name' => self::SINCE], ['ok' => true]);
+        $db = self::connection();
+        $first = ScheduledJobRun::on($db)->firstOrCreate(['name' => self::SINCE], ['ok' => true]);
         $since = $first->created_at;
-        $runs = ScheduledJobRun::where('name', '!=', self::SINCE)->whereNotNull('ran_at')->get()->keyBy('name');
+        $runs = ScheduledJobRun::on($db)->where('name', '!=', self::SINCE)->whereNotNull('ran_at')->get()->keyBy('name');
 
         $schedule = new Schedule(config('app.timezone'));
         (new AppSchedule)($schedule);
