@@ -149,6 +149,9 @@
     @media (max-width:640px) { .uj-ct-split { grid-template-columns:1fr; } .uj-ct-chips { flex-direction:column; } .uj-ct-chip { justify-content:space-between; } }
     /* Claims status: the info pill, the payroll month and the four-step progress line. */
     .uj-cl .uj-stamp[data-tone="info"] { background:#eaf1f8; color:#1b4a72; }
+    /* The medical note on an approval row: its own line under the claim text, wrapping inside the Remark column. */
+    .uj-cl .cl-ap-rem { min-width:0; }
+    .uj-cl .cl-ap-rem .uj-stamp[data-medical-note] { display:flex; width:fit-content; max-width:100%; margin:4px 0 0; white-space:normal; line-height:1.35; }
     .uj-cl-pm { color:var(--ink); font-weight:500; }
     .uj-cl .uj-lv-rw-1, .uj-cl .uj-lv-rw-2 { display:block; }
     .uj-cl-prog { display:flex; gap:3px; width:132px; margin-top:7px; }

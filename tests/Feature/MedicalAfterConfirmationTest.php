@@ -218,7 +218,7 @@ class MedicalAfterConfirmationTest extends TestCase
         $page = $this->actingAs($manager->user)->withSession(['current_tenant' => $this->tenant->id])->get('/app/claim-approvals')->assertOk();
         $page->assertSee('On probation')->assertSee('Dalam tempoh percubaan')
             ->assertSee('Receipt dated before confirmation on 15/11/2026');
-        $this->assertSame(2, substr_count($page->getContent(), 'data-medical-note'));
+        $this->assertSame(2, substr_count($page->getContent(), 'data-medical-note x-text'));
 
         // Not blocked: verify then approve still go through, and the claim itself is untouched.
         $this->post("/app/claims/{$early->id}/verify")->assertRedirect();
@@ -234,7 +234,7 @@ class MedicalAfterConfirmationTest extends TestCase
         Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $probationer->id, 'type' => 'medical', 'title' => 'Old', 'amount' => 30, 'date' => '2026-06-01', 'status' => 'approved']);
 
         $page = $this->actingAs($director->user)->withSession(['current_tenant' => $this->tenant->id])->get('/app/claim-approvals')->assertOk();
-        $this->assertStringNotContainsString('data-medical-note', $page->getContent());
+        $this->assertStringNotContainsString('data-medical-note x-text', $page->getContent());
     }
 
     public function test_confirming_on_the_probation_screen_counts_from_the_decision_date(): void
