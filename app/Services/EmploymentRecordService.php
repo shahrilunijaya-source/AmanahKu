@@ -156,7 +156,8 @@ final class EmploymentRecordService
      * back on probation (on_leave stays on_leave, probation stays probation: the date often
      * outlived a status switched back by hand). The Confirmed row stays in the Timeline, marked
      * taken back by the 'unconfirmed' row that follows it. Salary, back pay, payslips and the
-     * other fields are never touched.
+     * other fields are never touched. A person on probation with no date but a standing
+     * Confirmed row (the date was cleared outside the app) only gets that row marked taken back.
      */
     public function undoConfirmation(Employee $e, ?string $remark, ?Employee $by, ?string $nextStatus = null): EmployeeProgression
     {
@@ -164,16 +165,19 @@ final class EmploymentRecordService
         if ($e->resigned_at !== null) {
             throw new EmploymentTransitionException('This person is leaving. Withdraw the resignation first.');
         }
-        if ($e->confirmed_at === null) {
+        $oldRecord = $e->confirmed_at === null ? $this->oldConfirmationRecord($e) : null;
+        if ($e->confirmed_at === null && $oldRecord === null) {
             throw new EmploymentTransitionException('This person has no confirmation to undo.');
         }
 
-        return DB::transaction(function () use ($e, $remark, $by, $nextStatus) {
-            $was = $e->confirmed_at->toDateString();
+        return DB::transaction(function () use ($e, $remark, $by, $nextStatus, $oldRecord) {
+            $was = $oldRecord ? CarbonImmutable::parse($oldRecord->effective_on)->toDateString() : $e->confirmed_at->toDateString();
             $previous = $this->snapshot($e);
-            $e->forceFill(['confirmed_at' => null, 'status' => $nextStatus ?? ($e->status === 'active' ? 'probation' : $e->status)])->save();
+            if (! $oldRecord) {
+                $e->forceFill(['confirmed_at' => null, 'status' => $nextStatus ?? ($e->status === 'active' ? 'probation' : $e->status)])->save();
+                AuditLog::change($e, 'confirmed_at', $was, null, $remark ?: null);
+            }
             $row = $this->record($e, 'unconfirmed', now()->toDateString(), $remark, $by, $previous, ['confirmed_on' => $was]);
-            AuditLog::change($e, 'confirmed_at', $was, null, $remark ?: null);
             AuditLog::record('Undid confirmation', $e->name.' · '.$was);
 
             return $row;
@@ -194,6 +198,12 @@ final class EmploymentRecordService
             ->when($hire, fn ($q) => $q->where('id', '>', $hire->id))->orderByDesc('id')->first();
 
         return $row?->type === 'confirmed' ? $row : null;
+    }
+
+    /** A Confirmed row still standing for someone on probation with no confirmation date, or null. */
+    public function oldConfirmationRecord(Employee $e): ?EmployeeProgression
+    {
+        return $e->status === 'probation' && $e->confirmed_at === null ? $this->standingConfirmation($e) : null;
     }
 
     /** @param array<string, mixed> $fields */

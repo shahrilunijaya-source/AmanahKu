@@ -247,10 +247,12 @@ class MedicalAfterConfirmationTest extends TestCase
             'end_date' => '2026-11-30', 'length_days' => 90, 'status' => 'active',
         ]);
 
-        // The Probation screen sets status active but leaves confirmed_at empty.
+        // The Probation screen now records the decision date as confirmed_at.
         $this->actingAs($hr->user)->withSession(['current_tenant' => $this->tenant->id])
             ->post("/app/probation/{$review->id}/decide", ['decision' => 'confirm'])->assertRedirect();
-        $this->assertNull($staff->fresh()->confirmed_at);
+        $this->assertSame('2026-12-10', $staff->fresh()->confirmed_at->toDateString());
+        // Older Probation-screen confirmations left it empty: the decision date still stands in.
+        $staff->forceFill(['confirmed_at' => null])->saveQuietly();
 
         $this->file($staff, 'medical', '2026-12-09')->assertSessionHasErrors('date');
         $this->assertStringContainsString('10/12/2026', session('errors')->first('date'));
