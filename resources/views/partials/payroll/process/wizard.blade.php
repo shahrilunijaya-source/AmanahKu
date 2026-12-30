@@ -88,7 +88,7 @@
     .pw-lv { border:1px solid var(--hairline);border-radius:10px;overflow:hidden; }
     .pw-lv-head { display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:10px 14px;background:var(--canvas);border-bottom:1px solid var(--hairline); }
     .pw-lv-all { display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer; }
-    .pw-lv-all input, .pw-lv-row input { accent-color:var(--red);width:16px;height:16px;margin:0;flex-shrink:0; }
+    .pw-lv-all input[type=checkbox], .pw-lv-row input[type=checkbox] { accent-color:var(--red);width:16px;height:16px;margin:0;flex-shrink:0; }
     .pw-lv-count { font-size:12.5px;font-weight:600;color:var(--red);font-family:var(--font-mono); }
     .pw-lv-search { padding:8px 14px;border-bottom:1px solid var(--hairline); }
     .pw-lv-list { list-style:none;margin:0;padding:0;max-height:380px;overflow-y:auto; }

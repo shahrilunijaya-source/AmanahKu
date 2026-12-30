@@ -20,7 +20,7 @@
                         <span class="pw-lv-name">{{ $run->employee?->name }}</span>
                         <span class="pw-lv-sub">{{ collect([$run->employee?->staff_id, $run->label])->filter()->implode(' · ') }}</span>
                     </span>
-                    <span class="pw-lv-sub" style="flex:0 0 auto;display:flex;gap:4px 14px;flex-wrap:wrap;font-family:var(--font-mono);">
+                    <span class="pw-lv-sub" style="flex:1 1 200px;min-width:0;display:flex;gap:4px 14px;flex-wrap:wrap;font-family:var(--font-mono);">
                         <span><span x-text="t('Net', 'Bersih')">Net</span> {{ $money($slip?->net_pay ?? 0) }}</span>
                         <span><span x-text="t('Pay date', 'Tarikh bayaran')">Pay date</span> {{ $run->payment_date?->format('j M Y') }}</span>
                     </span>

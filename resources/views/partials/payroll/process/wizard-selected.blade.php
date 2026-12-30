@@ -220,24 +220,24 @@
         <div x-show="earlierPicked().length && ! confirmEarlier" class="pw-lv-earlier" style="margin:0 0 10px;" x-text="t('Leavers from an earlier month are ticked. Go back to Month and confirm the double pay check.', 'Pekerja dari bulan lebih awal ditanda. Kembali ke Bulan dan sahkan semakan bayaran berganda.')"></div>
         <input x-show="leaverIds.length > 8" type="search" x-model="q" :placeholder="t('Search...', 'Cari...')" :aria-label="t('Search leavers', 'Cari pekerja berhenti')" class="pw-input uj-field" style="height:38px;font-size:13px;margin-bottom:8px;" />
         <ul class="pw-lv-list" style="max-height:none;border:1px solid var(--hairline);border-radius:10px;">
-            <template x-for="l in pickedLeavers().filter(x => ! q || [x.name, x.staff_id, x.department].join(' ').toLowerCase().includes(q.toLowerCase()))" :key="'fr' + l.id">
-                <li :data-problem="problemsFor(l.id).length || l.blocking.length ? '' : null">
+            <template x-for="p in pickedLeavers().filter(x => ! q || [x.name, x.staff_id, x.department].join(' ').toLowerCase().includes(q.toLowerCase()))" :key="'fr' + p.id">
+                <li :data-problem="problemsFor(p.id).length || p.blocking.length ? '' : null">
                     <div class="pw-lv-row" style="cursor:default;flex-wrap:wrap;">
                         <span class="pw-lv-who" style="flex:1 1 220px;">
-                            <span class="pw-lv-name" :title="l.name" x-text="l.name"></span>
-                            <span class="pw-lv-sub" x-text="[l.staff_id, l.department].filter(Boolean).join(' · ')"></span>
+                            <span class="pw-lv-name" :title="p.name" x-text="p.name"></span>
+                            <span class="pw-lv-sub" x-text="[p.staff_id, p.department].filter(Boolean).join(' · ')"></span>
                             <span>{!! $gapPills !!}</span>
-                            <template x-for="(pair, i) in problemsFor(l.id)" :key="i"><span class="pw-lv-reason" style="font-weight:500;" x-text="t(pair[0], pair[1])"></span></template>
+                            <template x-for="(pair, i) in problemsFor(p.id)" :key="i"><span class="pw-lv-reason" style="font-weight:500;" x-text="t(pair[0], pair[1])"></span></template>
                         </span>
                         <span class="pw-lv-sub" style="flex:0 0 auto;display:flex;flex-direction:column;gap:3px;min-width:120px;">
-                            <span x-text="t('Last day ', 'Hari akhir ') + dayName(l.last_working_day)"></span>
-                            <span><span class="pw-lv-month" :data-earlier="period && l.month < period ? '' : null" x-text="monthName(l.month)"></span></span>
+                            <span x-text="t('Last day ', 'Hari akhir ') + dayName(p.last_working_day)"></span>
+                            <span><span class="pw-lv-month" :data-earlier="period && p.month < period ? '' : null" x-text="monthName(p.month)"></span></span>
                         </span>
                         <label style="flex:0 0 auto;display:flex;flex-direction:column;gap:2px;font-size:11.5px;color:var(--muted);">
                             <span x-text="t('Pay date', 'Tarikh bayaran')"></span>
-                            <input type="date" x-model="finalDates[l.id]" class="pw-input uj-field pw-fp-date" :aria-label="t('Pay date for', 'Tarikh bayaran untuk') + ' ' + l.name">
+                            <input type="date" x-model="finalDates[p.id]" class="pw-input uj-field pw-fp-date" :aria-label="t('Pay date for', 'Tarikh bayaran untuk') + ' ' + p.name">
                         </label>
-                        <button type="button" class="pw-pillbtn" style="align-self:center;" @click="untickLeaver(l.id)" :aria-label="t('Untick', 'Nyahtanda') + ' ' + l.name" x-text="t('Untick', 'Nyahtanda')"></button>
+                        <button type="button" class="pw-pillbtn" style="align-self:center;" @click="untickLeaver(p.id)" :aria-label="t('Untick', 'Nyahtanda') + ' ' + p.name" x-text="t('Untick', 'Nyahtanda')"></button>
                     </div>
                 </li>
             </template>
