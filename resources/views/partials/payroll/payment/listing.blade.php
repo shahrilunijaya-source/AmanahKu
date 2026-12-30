@@ -1,23 +1,10 @@
 {{-- Salary Listing: one run laid out like HR's monthly salary sheet, read only. Figures come
      from the payroll register's own line, so this grid and the register CSV always agree. --}}
 @php
-    // [key, EN, MS]. Grouped to match the sheet: earnings, deductions, take home, employer share.
-    $groups = [
-        ['Earnings', 'Pendapatan', [
-            ['basic', 'Basic', 'Asas'], ['bonus', 'Bonus', 'Bonus'], ['allowances', 'Allowance', 'Elaun'],
-            ['overtime', 'Overtime', 'Lebih masa'], ['other_earnings', 'Others', 'Lain-lain'],
-            ['unpaid', 'Unpaid leave', 'Cuti tanpa gaji'], ['gross', 'Gross', 'Kasar'],
-        ]],
-        ['Deductions', 'Potongan', [
-            ['epf', 'EPF', 'KWSP'], ['pcb', 'Tax (PCB)', 'Cukai (PCB)'], ['socso', 'SOCSO', 'PERKESO'],
-            ['eis', 'EIS', 'SIP'], ['skbbk', 'SKBBK', 'SKBBK'], ['zakat', 'Zakat', 'Zakat'],
-            ['advance', 'Advance', 'Pendahuluan'], ['other_deductions', 'Deduction', 'Potongan lain'], ['cp38', 'CP38', 'CP38'],
-        ]],
-        ['Take home', 'Dibawa pulang', [['claims', 'Claims', 'Tuntutan'], ['net', 'Net salary', 'Gaji bersih']]],
-        ['Employer', 'Majikan', [['epf_er', 'EPF', 'KWSP'], ['socso_er', 'SOCSO', 'PERKESO'], ['eis_er', 'EIS', 'SIP']]],
-    ];
+    // Columns and groups are shared with the Excel download (SalaryListing), so the two cannot drift.
+    $groups = \App\Support\SalaryListing::GROUPS;
     // The first column of each group draws the heavier rule that separates groups, like a ruled ledger.
-    $cols = collect($groups)->flatMap(fn ($g) => collect($g[2])->map(fn ($c, $i) => [...$c, $i === 0]));
+    $cols = collect(\App\Support\SalaryListing::columns());
     // Blank for zero, like the sheet; a negative (unpaid leave) keeps its minus sign.
     $cell = fn (float $v) => abs($v) < 0.005 ? '' : ($v < 0 ? '−' : '').number_format(abs($v), 2);
 @endphp
@@ -38,11 +25,12 @@
     .sl-table .num { text-align:right;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--ink); }
     .sl-table .num.ded { color:var(--body); }
     .sl-table .num.key { font-weight:600; }
-    .sl-table td.num.net { background:color-mix(in srgb, var(--shelf) 55%, var(--card)); }
+    .sl-table td.num.key { background:color-mix(in srgb, var(--shelf) 55%, var(--card)); }
+    .sl-table thead th small { display:block;font-size:10px;font-weight:500;line-height:1.1;color:var(--muted-soft); }
 
     .sl-table thead th { position:sticky;z-index:2;background:var(--canvas);color:var(--muted); }
     .sl-table thead tr:first-child th { top:0;height:30px;font-size:var(--t-micro);font-weight:700;letter-spacing:.13em;text-transform:uppercase;text-align:left;border-bottom:0; }
-    .sl-table thead tr:last-child th { top:30px;height:32px;font-size:var(--t-micro);font-weight:600;font-family:var(--font-sans);border-bottom:1px solid var(--hairline); }
+    .sl-table thead tr:last-child th { top:30px;height:38px;font-size:var(--t-micro);font-weight:600;font-family:var(--font-sans);border-bottom:1px solid var(--hairline); }
     .sl-table thead th.num { color:var(--muted); }
 
     .sl-table .name { position:sticky;left:0;z-index:1;min-width:300px;max-width:340px;text-align:left;border-right:1px solid var(--hairline);transition:box-shadow 160ms var(--ease); }
@@ -70,7 +58,7 @@
     /* Accounting totals: a single rule above, a double rule beneath. */
     .sl-table tfoot td { position:sticky;bottom:0;z-index:2;height:40px;background:var(--canvas);font-weight:600;border-top:1px solid var(--ink);border-bottom:3px double var(--ink); }
     .sl-table tfoot .name { z-index:3; }
-    .sl-table tfoot td.net { background:color-mix(in srgb, var(--shelf) 80%, var(--canvas)); }
+    .sl-table tfoot td.key { background:color-mix(in srgb, var(--shelf) 80%, var(--canvas)); }
     .sl-total { font-size:var(--t-micro);font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:var(--ink); }
     .sl-total small { font-weight:500;letter-spacing:0;text-transform:none;color:var(--muted);font-size:var(--t-micro);margin-left:6px; }
     .sl-none td { height:64px;text-align:center;color:var(--muted); }
@@ -90,8 +78,7 @@
     <div class="uj-card" style="padding:22px;color:var(--muted);font-size:13px;" x-text="$store.ui.lang==='en' ? 'No payroll run yet. Create one under Process.' : 'Belum ada run gaji. Buat satu di bawah Proses.'">No payroll run yet. Create one under Process.</div>
 @else
     @php
-        $payslips = $activeRun->payslips->sortBy(fn ($p) => $p->employee?->name)->values();
-        $rows = $payslips->map(fn ($p) => array_combine(\App\Http\Controllers\PayrollExportController::REGISTER_KEYS, \App\Http\Controllers\PayrollExportController::registerLine($p)));
+        [$payslips, $rows] = \App\Support\SalaryListing::lines($activeRun);
         $sum = fn (string $k) => (float) $rows->sum($k);
         $names = $payslips->map(fn ($p) => mb_strtolower(($p->employee?->name ?? '').' '.($p->employee?->staff_id ?? '')))->all();
     @endphp
@@ -127,6 +114,13 @@
                     <span x-text="$store.ui.lang==='en' ? 'Download CSV' : 'Muat turun CSV'">Download CSV</span>
                 </a>
             @endif
+            @if ($payslips->isNotEmpty())
+                {{-- The whole run in the screen's layout and language; a draft run is marked as such inside the file. --}}
+                <a href="{{ route('payroll.export.listing', $activeRun) }}" :href="@js(route('payroll.export.listing', $activeRun)).concat('?lang=', $store.ui.lang === 'en' ? 'en' : 'ms')" data-testid="salary-listing-xlsx" class="uj-btn-ghost" style="height:34px;padding:0 12px;font-size:var(--t-sm);display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--ink);">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+                    <span x-text="$store.ui.lang==='en' ? 'Download Excel' : 'Muat turun Excel'">Download Excel</span>
+                </a>
+            @endif
         </div>
 
         @if ($payslips->isEmpty())
@@ -153,7 +147,7 @@
                         <tr>
                             <th class="name" scope="col"><span class="sl-name"><span class="sl-no">#</span><span x-text="$store.ui.lang==='en' ? 'Staff name' : 'Nama staf'">Staff name</span></span></th>
                             @foreach ($cols as [$key, $en, $ms, $first])
-                                <th scope="col" @class(['num', 'rule' => $first]) x-text="$store.ui.lang==='en' ? @js($en) : @js($ms)">{{ $en }}</th>
+                                <th scope="col" @class(['num', 'rule' => $first])><span x-text="$store.ui.lang==='en' ? @js($en) : @js($ms)">{{ $en }}</span>@if ($key === 'gross_salary')<small x-text="$store.ui.lang==='en' ? @js(\App\Support\SalaryListing::GROSS_NOTE[0]) : @js(\App\Support\SalaryListing::GROSS_NOTE[1])">{{ \App\Support\SalaryListing::GROSS_NOTE[0] }}</small>@endif</th>
                             @endforeach
                             <th scope="col" class="rule" style="text-align:left;" x-text="$store.ui.lang==='en' ? 'Remarks' : 'Catatan'">Remarks</th>
                         </tr>
@@ -169,7 +163,7 @@
                                     </span>
                                 </th>
                                 @foreach ($cols as [$key, , , $first])
-                                    <td @class(['num', 'rule' => $first, 'key' => in_array($key, ['gross', 'net'], true), 'net' => $key === 'net', 'ded' => in_array($key, ['epf', 'pcb', 'socso', 'eis', 'skbbk', 'zakat', 'advance', 'other_deductions', 'cp38'], true)])>{{ $cell($rows[$i][$key]) }}</td>
+                                    <td @class(['num', 'rule' => $first, 'key' => in_array($key, \App\Support\SalaryListing::KEY_COLUMNS, true), 'ded' => in_array($key, \App\Support\SalaryListing::DEDUCTION_COLUMNS, true)])>{{ $cell($rows[$i][$key]) }}</td>
                                 @endforeach
                                 <td class="remark rule" title="{{ $p->notes }}">{{ $p->notes }}</td>
                             </tr>
@@ -182,7 +176,7 @@
                         <tr>
                             <td class="name"><span class="sl-total"><span x-text="$store.ui.lang==='en' ? 'Total' : 'Jumlah'">Total</span><small x-show="q.trim() !== ''" x-cloak x-text="$store.ui.lang==='en' ? 'whole run' : 'seluruh run'">whole run</small></span></td>
                             @foreach ($cols as [$key, , , $first])
-                                <td @class(['num', 'rule' => $first, 'net' => $key === 'net'])>{{ $cell($sum($key)) }}</td>
+                                <td @class(['num', 'rule' => $first, 'key' => in_array($key, \App\Support\SalaryListing::KEY_COLUMNS, true)])>{{ $cell($sum($key)) }}</td>
                             @endforeach
                             <td class="rule"></td>
                         </tr>
