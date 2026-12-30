@@ -7,6 +7,7 @@ namespace App\Support;
 use App\Models\AttendanceIncident;
 use App\Models\AuditLog;
 use App\Models\Branch;
+use App\Models\Claim;
 use App\Models\Department;
 use App\Models\EasterEgg;
 use App\Models\Employee;
@@ -164,10 +165,10 @@ final class SettingsValues
                 : ['en' => 'No active period', 'ms' => 'Tiada tempoh aktif'],
             'ts' => $this->counted($n('ts'), 'category', 'categories', 'kategori'),
             'cutoff' => ['en' => 'Day '.(int) $f('claims.cutoff_day'), 'ms' => 'Hari ke-'.(int) $f('claims.cutoff_day')],
-            'medcap' => ['en' => $this->rm($f('claims.medical_cap')).' a year', 'ms' => $this->rm($f('claims.medical_cap')).' setahun'],
-            'medrec' => filled($f('claims.medical_last_date'))
-                ? $this->same(Carbon::parse($f('claims.medical_last_date'))->format('j M Y'), Carbon::parse($f('claims.medical_last_date'))->locale('ms')->translatedFormat('j M Y'))
-                : ['en' => 'No end date', 'ms' => 'Tiada tarikh akhir'],
+            'medcap' => $this->medicalState($tenant, $today) === 'closed'
+                ? ['en' => 'No longer applies: claims moved to the panel', 'ms' => 'Tidak terpakai lagi: tuntutan ke panel']
+                : ['en' => $this->rm($f('claims.medical_cap')).' a year', 'ms' => $this->rm($f('claims.medical_cap')).' setahun'],
+            'medrec' => $this->medicalLastDate($tenant, $today),
             'mile' => [
                 'en' => 'Car '.$this->rm($f('claims.mileage_rate_car'), 2).' · Motorcycle '.$this->rm($f('claims.mileage_rate_motorcycle'), 2),
                 'ms' => 'Kereta '.$this->rm($f('claims.mileage_rate_car'), 2).' · Motosikal '.$this->rm($f('claims.mileage_rate_motorcycle'), 2),
@@ -244,14 +245,23 @@ final class SettingsValues
 
         if ($this->features->screenAllowed($tenant, 'claims-settings')) {
             $cap = $this->rm($this->features->value($tenant, 'claims.medical_cap'));
-            $last = $this->features->value($tenant, 'claims.medical_last_date');
-            $cards[] = ['key' => 'claims', 'row' => 'medcap', 'act' => false,
-                'label' => ['Claims', 'Tuntutan'], 'title' => ['Medical claim limit', 'Had tuntutan perubatan'],
-                'text' => [
-                    $cap.' for each person this year.'.(filled($last) ? ' Last receipt date: '.Carbon::parse($last)->format('j M Y').'.' : ''),
-                    $cap.' bagi setiap orang tahun ini.'.(filled($last) ? ' Resit terakhir: '.Carbon::parse($last)->locale('ms')->translatedFormat('j M Y').'.' : ''),
-                ],
-                'button' => ['Check claims', 'Semak tuntutan']];
+            $state = $this->medicalState($tenant, $today);
+            [$en, $ms] = $state === 'none' ? ['', ''] : $this->medicalDate($tenant);
+            $cards[] = match ($state) {
+                // The last receipt date is a one-time switch to the medical panel, not a yearly job.
+                'closed' => ['key' => 'claims', 'row' => 'medrec', 'act' => false,
+                    'label' => ['Claims', 'Tuntutan'], 'title' => ['Medical claims closed', 'Tuntutan perubatan ditutup'],
+                    'text' => ['Closed after '.$en.'. Staff use the medical panel.', 'Ditutup selepas '.$ms.'. Staf guna panel perubatan.'],
+                    'button' => ['Check claims', 'Semak tuntutan']],
+                'coming' => ['key' => 'claims', 'row' => 'medcap', 'act' => false,
+                    'label' => ['Claims', 'Tuntutan'], 'title' => ['Medical claim limit', 'Had tuntutan perubatan'],
+                    'text' => [$cap.' for each person this year. Medical claims close after '.$en.'; staff then use the medical panel.', $cap.' bagi setiap orang tahun ini. Tuntutan perubatan ditutup selepas '.$ms.'; selepas itu staf guna panel perubatan.'],
+                    'button' => ['Check claims', 'Semak tuntutan']],
+                default => ['key' => 'claims', 'row' => 'medcap', 'act' => false,
+                    'label' => ['Claims', 'Tuntutan'], 'title' => ['Medical claim limit', 'Had tuntutan perubatan'],
+                    'text' => [$cap.' for each person this year.', $cap.' bagi setiap orang tahun ini.'],
+                    'button' => ['Check claims', 'Semak tuntutan']],
+            };
         }
 
         return $cards;
@@ -327,6 +337,44 @@ final class SettingsValues
         return ['en' => $n.' '.($n === 1 ? $one : $many), 'ms' => $n.' '.$ms];
     }
 
+    /**
+     * claims.medical_last_date is a one-time switch (Features.php): receipts after it go to
+     * the medical panel, so claims close. none = no date, coming = today is on or before
+     * it, closed = the day after has come.
+     */
+    private function medicalState(Tenant $tenant, CarbonImmutable $today): string
+    {
+        $last = Claim::medicalLastDate($tenant);
+
+        return match (true) {
+            $last === null => 'none',
+            $today->toDateString() > $last => 'closed',
+            default => 'coming',
+        };
+    }
+
+    /** @return array{0: string, 1: string} the last receipt date in English and Malay */
+    private function medicalDate(Tenant $tenant): array
+    {
+        $last = Carbon::parse((string) Claim::medicalLastDate($tenant));
+
+        return [$last->format('j M Y'), $last->locale('ms')->translatedFormat('j M Y')];
+    }
+
+    /** @return array{en: string, ms: string} */
+    private function medicalLastDate(Tenant $tenant, CarbonImmutable $today): array
+    {
+        $state = $this->medicalState($tenant, $today);
+        if ($state === 'none') {
+            return ['en' => 'No end date', 'ms' => 'Tiada tarikh akhir'];
+        }
+        [$en, $ms] = $this->medicalDate($tenant);
+
+        return $state === 'closed'
+            ? ['en' => 'Closed, staff use the medical panel', 'ms' => 'Ditutup, staf guna panel perubatan']
+            : ['en' => 'Claims close after '.$en, 'ms' => 'Tuntutan ditutup selepas '.$ms];
+    }
+
     /** @return array{en:string,ms:string} */
     private function same(string $en, string $ms): array
     {
@@ -355,14 +403,22 @@ final class SettingsValues
             return ['en' => 'Complete', 'ms' => 'Lengkap'];
         }
 
+        // "No. E LHDN" is the LHDN employer number (E number), written in full so it does not
+        // read as a cut word. Two names at most, then "and 1 more", so the row stays short.
         $names = [
-            'EPF employer number' => ['EPF number', 'nombor KWSP'],
+            'EPF employer number' => ['EPF number', 'No. KWSP'],
             'SOCSO employer code' => ['SOCSO code', 'kod PERKESO'],
-            "Employer's TIN (E number)" => ['E number', 'nombor E'],
-            'HRD Corp registration number' => ['HRD Corp number', 'nombor HRD Corp'],
+            "Employer's TIN (E number)" => ['LHDN E number', 'No. E LHDN'],
+            'HRD Corp registration number' => ['HRD Corp number', 'No. HRD Corp'],
         ];
-        $en = implode(', ', array_map(fn ($g) => $names[$g][0] ?? $g, $gaps));
-        $ms = implode(', ', array_map(fn ($g) => $names[$g][1] ?? $g, $gaps));
+        $list = function (int $i, string $and, string $more) use ($gaps, $names): string {
+            $shown = array_map(fn ($g) => $names[$g][$i] ?? $g, array_slice($gaps, 0, 2));
+            $rest = count($gaps) - count($shown);
+
+            return implode(', ', $shown).($rest > 0 ? ' '.$and.' '.$rest.' '.$more : '');
+        };
+        $en = $list(0, 'and', 'more');
+        $ms = $list(1, 'dan', 'lagi');
 
         return ['en' => 'Incomplete: '.$en, 'ms' => 'Belum lengkap: '.$ms, 'en2' => 'Payroll cannot start', 'ms2' => 'Gaji tidak boleh bermula', 'warn' => true];
     }
