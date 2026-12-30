@@ -213,6 +213,18 @@ class UndoConfirmationTest extends TestCase
         $leaving->forceFill(['resigned_at' => '2026-12-01', 'last_working_day' => '2027-01-31'])->save();
         $this->post(route('employees.update', $leaving), ['name' => 'Leaving', 'status' => 'probation', 'joined_at' => '2026-01-05'])->assertSessionHasErrors('status');
         $this->assertSame(['active', '2026-07-05'], [$leaving->refresh()->status, $leaving->confirmed_at->toDateString()]);
+
+        // A refused joined date in the same save writes nothing: no undo half-done.
+        $both = $this->confirmed([], ['name' => 'Both', 'staff_id' => 'AC00007']);
+        $this->post(route('employees.update', $both), ['name' => 'Both', 'status' => 'probation', 'joined_at' => '2030-01-01'])->assertSessionHasErrors('joined_at');
+        $this->assertSame(['active', '2026-07-05'], [$both->refresh()->status, $both->confirmed_at->toDateString()]);
+        $this->assertSame(0, EmployeeProgression::where('employee_id', $both->id)->where('type', 'unconfirmed')->count());
+
+        // A role that cannot undo a confirmation on Progression cannot do it from the profile either.
+        $this->login('manager');
+        $managed = $this->confirmed([], ['name' => 'Managed', 'staff_id' => 'AC00008']);
+        $this->post(route('employees.update', $managed), ['name' => 'Managed', 'status' => 'probation', 'joined_at' => '2026-01-05']);
+        $this->assertSame(['active', '2026-07-05'], [$managed->refresh()->status, $managed->confirmed_at->toDateString()]);
     }
 
     public function test_probation_screen_lets_hr_review_and_confirm_again(): void

@@ -172,14 +172,15 @@ class EmployeeController extends Controller
             // taken back by Progression > Confirmation > Undo confirmation (status and Timeline too). Absent (probation staff see it disabled) = unchanged.
             // Status set back to Probation while a confirmation date stands: the date goes through
             // Undo confirmation (Timeline row, audit), so it cannot outlive the status again.
+            // Refusals are checked here and the undo itself runs after every other check, so a
+            // refused save writes nothing. Same roles as Progression > Undo confirmation.
             $undo = $employee->status !== 'probation' && $employee->confirmed_at !== null
                 && EmploymentRecordService::editableStatus($employee->status, $data['status']) === 'probation';
-            if ($undo) {
-                try {
-                    app(EmploymentRecordService::class)->undoConfirmation($employee, app()->isLocale('ms') ? 'Status ditukar kepada Percubaan pada profil.' : 'Status changed to Probation on the profile.', $request->attributes->get('employee'), 'probation');
-                } catch (EmploymentTransitionException $ex) {
-                    return ['status', $ex->getMessage()];
-                }
+            if ($undo && ! $this->hasTenantRole($request, ['management', 'hr'])) {
+                return ['status', app()->isLocale('ms') ? 'Hanya HR atau pengurusan boleh mengembalikan staf yang disahkan kepada Percubaan.' : 'Only HR or management can put a confirmed person back on probation.'];
+            }
+            if ($undo && $employee->resigned_at !== null) {
+                return ['status', app()->isLocale('ms') ? 'Orang ini akan berhenti. Tarik balik perletakan jawatan dahulu.' : 'This person is leaving. Withdraw the resignation first.'];
             }
             $confirmedOn = ! $undo && isset($data['confirmed_at']) ? Carbon::parse($data['confirmed_at'])->toDateString() : null;
             if (! $undo && $request->has('confirmed_at') && $confirmedOn === null && $employee->confirmed_at !== null) {
@@ -197,6 +198,9 @@ class EmployeeController extends Controller
             }
             if ($joinedChanges && ($problem = $records->joinedDateProblem($employee, $joinedOn, $confirmedOn)) !== null) {
                 return ['joined_at', $problem];
+            }
+            if ($undo) {
+                app(EmploymentRecordService::class)->undoConfirmation($employee, app()->isLocale('ms') ? 'Status ditukar kepada Percubaan pada profil.' : 'Status changed to Probation on the profile.', $request->attributes->get('employee'), 'probation');
             }
             // Confirmation first: the joined date's own check then sees the moved date and row.
             if ($confirmedOn !== null) {
