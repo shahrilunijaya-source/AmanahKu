@@ -412,9 +412,11 @@ class PayrollExportTest extends TestCase
         $csv = $this->actingHr()->get("/app/payroll/runs/{$run->id}/register")->assertOk()->streamedContent();
 
         $this->assertSame([
-            '"Staff ID",Employee,Department,"Basic salary",Bonus,Allowance,Overtime,Others,"Unpaid leave",Claims,"Gross salary (includes claims)",EPF,"Tax (PCB)",SOCSO,EIS,SKBBK,Zakat,Advance,Deduction,CP38,"Carried to next month","Total deductions","Net pay",EPF,SOCSO,EIS,"HRDF levy","Total employer cost",Remarks',
+            '"Staff ID",Employee,Department,"Basic salary",Bonus,Allowance,Overtime,Others,"Unpaid leave",Claims,"Gross salary (includes claims)",EPF,"Tax (PCB)",SOCSO,EIS,SKBBK,Zakat,Advance,Deduction,CP38,"Carried to next month","Total deductions","Net pay","EPF (Employer)","SOCSO (Employer)","EIS (Employer)","HRDF levy","Total employer cost",Remarks',
             "AC-0008,\"'=1+1 Zed Binti Abdullah Rahman Sulaiman Al-Hafiz\",,1000.00,0.00,0.00,0.00,0.00,-100.00,0.00,900.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,900.00,0.00,0.00,0.00,0.00,900.00,\"Unpaid 3 days\"",
         ], array_slice(explode("\n", trim($csv)), 0, 2));
+        $header = str_getcsv(explode("\n", $csv)[0], ',', '"', '');
+        $this->assertSame([], array_values(array_diff_assoc($header, array_unique($header))), 'CSV header names must be unique');
         $this->actingHr()->get("/app/payroll/runs/{$run->id}/register")->assertDownload('payroll-register-2026-06-monthly-'.$run->id.'.csv');
     }
 

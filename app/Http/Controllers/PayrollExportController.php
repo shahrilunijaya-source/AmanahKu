@@ -134,7 +134,13 @@ class PayrollExportController extends Controller
 
         $rows = $payslips->map(fn (Payslip $p) => self::registerLine($p));
         // Same columns and order as the Salary Listing screen, then the employer cost lines only finance needs.
-        $labels = array_map(fn (array $c) => $c[0] === 'gross_salary' ? $c[1].' ('.SalaryListing::GROSS_NOTE[0].')' : $c[1], SalaryListing::columns());
+        // The employer's EPF, SOCSO and EIS share a name with the employee's; the group row that tells
+        // them apart on screen and in the Excel does not exist in a CSV, so they say it in the label.
+        $labels = array_map(fn (array $c) => match (true) {
+            $c[0] === 'gross_salary' => $c[1].' ('.SalaryListing::GROSS_NOTE[0].')',
+            str_ends_with($c[0], '_er') => $c[1].' (Employer)',
+            default => $c[1],
+        }, SalaryListing::columns());
         $money = [...array_column(SalaryListing::columns(), 0), 'hrdf', 'cost'];
 
         return response()->streamDownload(function () use ($payslips, $rows, $money, $labels) {
