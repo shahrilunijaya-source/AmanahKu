@@ -14,7 +14,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event as Events;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 /**
@@ -29,7 +28,6 @@ class ScheduleHealthTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Storage::fake('local');
     }
 
     protected function tearDown(): void
@@ -96,7 +94,7 @@ class ScheduleHealthTest extends TestCase
         $this->finish((new Schedule)->command('management:digest')->dailyAt('08:00'));
 
         $this->assertSame('2027-01-05 08:00', $this->jobs()['management:digest']['ran_at']->format('Y-m-d H:i'));
-        Storage::disk('local')->assertExists('schedule-health.json');
+        $this->assertDatabaseHas('scheduled_job_runs', ['name' => 'management:digest', 'ok' => true]);
 
         Carbon::setTestNow('2027-01-06 08:10');
         $this->assertFalse($this->jobs()['management:digest']['overdue'], 'inside the grace period');

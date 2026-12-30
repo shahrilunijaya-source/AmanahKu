@@ -5,25 +5,30 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Console\AppSchedule;
+use App\Models\ScheduledJobRun;
 use Cron\CronExpression;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Storage;
 
 /**
  * Every scheduled job with its last run, for the super-admin console. Production has no
  * shell or log access for us, so without this a stopped cron is invisible.
  *
  * The job list comes from the schedule itself (AppSchedule), so a job that never ran is
- * listed too. Runs are kept in a JSON file on the private disk, not the cache: a deploy
- * clears the cache, and storage/app survives deploys (backups live there too). No
- * migration needed. `since` is when this feature first saw the file: a job with no run
- * turns overdue once its first due time after that has passed.
+ * listed too. Runs are kept in the scheduled_job_runs table: cron and web may run as
+ * different users (a file would break on permissions) and a deploy that clears the cache
+ * keeps it. The '*' row marks when the feature went live: a job with no run turns overdue
+ * once its first due time after that has passed.
+ *
+ * Recording must never stop the scheduler: record() swallows every failure with one log
+ * line, so the remaining jobs of that minute still run. report() returns null when the
+ * store cannot be read, and the console says "status unknown".
  */
 class ScheduleHealth
 {
-    private const FILE = 'schedule-health.json';
+    /** Row name that marks when this feature first wrote or read the table. */
+    private const SINCE = '*';
 
     /** Minutes a job may take after its due time before it counts as overdue. */
     private const GRACE_MINUTES = 15;
@@ -61,24 +66,43 @@ class ScheduleHealth
 
     public static function record(Event $event, bool $ok): void
     {
-        self::update(function (array $data) use ($event, $ok): array {
-            $data['runs'][self::nameOf($event)] = ['ran_at' => now()->toIso8601String(), 'ok' => $ok];
-
-            return $data;
-        });
+        try {
+            $now = now();
+            ScheduledJobRun::query()->insertOrIgnore(['name' => self::SINCE, 'ran_at' => null, 'ok' => true, 'created_at' => $now, 'updated_at' => $now]);
+            ScheduledJobRun::upsert([
+                ['name' => self::nameOf($event), 'ran_at' => $now, 'ok' => $ok, 'created_at' => $now, 'updated_at' => $now],
+            ], ['name'], ['ran_at', 'ok', 'updated_at']);
+        } catch (\Throwable $e) {
+            // Never throw into schedule:run: the next due job of this minute must still start.
+            logger()->warning('Schedule health not recorded: '.$e->getMessage());
+        }
     }
 
     /**
+     * Null when the store cannot be read (the console then says "status unknown").
+     *
      * @return array{
      *   quiet: bool,
      *   jobs: list<array{name: string, label: string, label_ms: string, ran_at: ?Carbon, ok: bool, overdue: bool}>
-     * }
+     * }|null
      */
-    public static function report(): array
+    public static function report(): ?array
     {
-        $data = self::update(fn (array $data): array => $data);
-        $since = Carbon::parse($data['since']);
-        $runs = $data['runs'] ?? [];
+        try {
+            return self::build();
+        } catch (\Throwable $e) {
+            logger()->warning('Schedule health not readable: '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /** @return array{quiet: bool, jobs: list<array{name: string, label: string, label_ms: string, ran_at: ?Carbon, ok: bool, overdue: bool}>} */
+    private static function build(): array
+    {
+        $first = ScheduledJobRun::firstOrCreate(['name' => self::SINCE], ['ok' => true]);
+        $since = $first->created_at;
+        $runs = ScheduledJobRun::where('name', '!=', self::SINCE)->whereNotNull('ran_at')->get()->keyBy('name');
 
         $schedule = new Schedule(config('app.timezone'));
         (new AppSchedule)($schedule);
@@ -86,15 +110,15 @@ class ScheduleHealth
         $jobs = [];
         foreach ($schedule->events() as $event) {
             $name = self::nameOf($event);
-            $run = $runs[$name] ?? null;
-            $ranAt = $run ? Carbon::parse($run['ran_at'])->timezone(config('app.timezone')) : null;
+            $run = $runs->get($name);
+            $ranAt = $run?->ran_at?->copy()->timezone(config('app.timezone'));
             $windowed = (fn () => $this->filters !== [])->call($event);
             $jobs[] = [
                 'name' => $name,
                 'label' => self::NAMES[$name][0] ?? $name,
                 'label_ms' => self::NAMES[$name][1] ?? $name,
                 'ran_at' => $ranAt,
-                'ok' => $run ? (bool) $run['ok'] : true,
+                'ok' => $run === null || $run->ok,
                 'overdue' => $ranAt
                     ? $ranAt->lt(self::lastDue($event->expression, $windowed))
                     : self::firstDue($event->expression, $windowed, $since)->lt(now()),
@@ -102,7 +126,7 @@ class ScheduleHealth
         }
 
         // Nothing at all for 15 minutes: the every-five-minute jobs alone would have run.
-        $latest = collect($runs)->map(fn (array $r) => Carbon::parse($r['ran_at']))->max();
+        $latest = $runs->max('ran_at');
         $quiet = $since->lt(now()->subMinutes(self::GRACE_MINUTES))
             && ($latest === null || $latest->lt(now()->subMinutes(self::GRACE_MINUTES)));
 
@@ -114,40 +138,6 @@ class ScheduleHealth
     {
         return $event->description
             ?: (preg_match("/artisan'?\s+(.+)$/", (string) $event->command, $m) ? trim($m[1], "' ") : (string) $event->command);
-    }
-
-    /**
-     * Read, change and write the file under a lock (jobs can finish at the same moment).
-     * Stamps `since` the first time.
-     *
-     * @param  callable(array<string, mixed>): array<string, mixed>  $change
-     * @return array<string, mixed>
-     */
-    private static function update(callable $change): array
-    {
-        $path = Storage::disk('local')->path(self::FILE);
-        if (! is_dir(dirname($path))) {
-            mkdir(dirname($path), 0775, true);
-        }
-
-        $handle = fopen($path, 'c+');
-        if ($handle === false) {
-            return ['since' => now()->toIso8601String(), 'runs' => []];
-        }
-        flock($handle, LOCK_EX);
-        $data = json_decode((string) stream_get_contents($handle), true) ?: [];
-        $data['since'] ??= now()->toIso8601String();
-        $data['runs'] ??= [];
-        $data = $change($data);
-        ksort($data['runs']);
-        ftruncate($handle, 0);
-        rewind($handle);
-        fwrite($handle, (string) json_encode($data));
-        fflush($handle);
-        flock($handle, LOCK_UN);
-        fclose($handle);
-
-        return $data;
     }
 
     /** The latest time the job should have started by, grace included. */
