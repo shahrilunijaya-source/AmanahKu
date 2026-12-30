@@ -46,7 +46,7 @@
             $steps[] = $verified;
         }
         $steps[] = $c->status === 'cancelled'
-            ? ['state' => 'rejected', 'en' => 'Cancelled', 'ms' => 'Dibatalkan', 'who' => null, 'at' => $c->updated_at]
+            ? ['state' => 'rejected', 'en' => 'Cancelled', 'ms' => 'Dibatalkan', 'who' => $c->hr_changed_at ? $actor('hrChangedBy') : null, 'at' => $c->hr_changed_at ?? $c->updated_at]
             : ['state' => 'rejected', 'en' => 'Declined', 'ms' => 'Ditolak', 'who' => $actor('rejectedBy'), 'at' => $c->rejected_at ?? $c->updated_at];
     } else {
         $approved = in_array($c->status, ['approved', 'paid'], true);
@@ -79,6 +79,9 @@
     // else reading the trail (manager, HR, a super-admin) is told who did it.
     $viewerIsClaimant = request()->attributes->get('employee')?->id === $c->employee_id;
     $cancelledBy = $viewerIsClaimant ? null : $c->employee?->display_name;
+    // HR cancelled or corrected it after approval: named, with their reason, for everyone.
+    $byHr = $c->hr_changed_at !== null ? ($actor('hrChangedBy') ?? 'HR') : null;
+    $hrReason = $byHr && $c->hr_change_reason ? ': '.$c->hr_change_reason : '';
     // "Your manager" is true for the claimant alone; HR reads the manager's name when loaded.
     $holder = $viewerIsClaimant ? null : ($c->employee?->relationLoaded('reportsTo') ? $c->employee->reportsTo?->display_name : null);
     $managerEn = $viewerIsClaimant ? 'your manager' : ($holder ?? 'the manager');
@@ -104,6 +107,7 @@
         $c->status === 'paid' => 'Paid'.($payEn ? ' in the '.$payEn : '').($paidOn ? ' on '.$paidOn->format('j M Y') : '').'.'.$movedEn,
         // Declining records no reason (claims have no column for one), so say so plainly.
         $c->status === 'rejected' => ($declinedBy ? "Declined by {$declinedBy}." : 'Declined.').' No reason given.',
+        $c->status === 'cancelled' && $byHr => "Cancelled by HR, {$byHr}{$hrReason}.",
         $c->status === 'cancelled' => $cancelledBy ? "Cancelled by {$cancelledBy}." : 'You cancelled this claim.',
         default => '',
     };
@@ -116,9 +120,13 @@
         $c->status === 'approved' => 'Diluluskan.'.($payrollAllowed ? ($payMs ? ' Akan masuk '.$payMs.'.'.$movedMs : ' Dibayar dalam gaji berikutnya.') : ''),
         $c->status === 'paid' => 'Dibayar'.($payMs ? ' dalam '.$payMs : '').($paidOn ? ' pada '.$msDate($paidOn) : '').'.'.$movedMs,
         $c->status === 'rejected' => ($declinedBy ? "Ditolak oleh {$declinedBy}." : 'Ditolak.').' Tiada sebab diberikan.',
+        $c->status === 'cancelled' && $byHr => "Dibatalkan oleh HR, {$byHr}{$hrReason}.",
         $c->status === 'cancelled' => $cancelledBy ? "Dibatalkan oleh {$cancelledBy}." : 'Anda telah membatalkan tuntutan ini.',
         default => '',
     };
+    // Corrected by HR after approval (amount down or receipt date), said under the next line.
+    $correctedEn = $byHr && $c->status !== 'cancelled' ? "Corrected by HR, {$byHr}{$hrReason}." : null;
+    $correctedMs = $byHr && $c->status !== 'cancelled' ? "Dibetulkan oleh HR, {$byHr}{$hrReason}." : null;
     $dotCol = ['done' => 'var(--success)', 'current' => 'var(--info)', 'pending' => 'var(--muted-soft)', 'rejected' => 'var(--error)'];
 @endphp
 <div style="padding:2px 0;" data-claim-timeline="{{ $c->id }}">
@@ -148,4 +156,9 @@
     <div style="font-size:13px;line-height:1.45;color:{{ in_array($c->status, ['rejected', 'cancelled'], true) ? 'var(--error)' : 'var(--info)' }};padding-left:21px;">
         <span x-text="$store.ui.lang==='en' ? @js($nextEn) : @js($nextMs)">{{ $nextEn }}</span>
     </div>
+    @if ($correctedEn)
+        <div data-hr-corrected style="font-size:12px;line-height:1.45;color:var(--muted);padding-left:21px;margin-top:2px;">
+            <span x-text="$store.ui.lang==='en' ? @js($correctedEn) : @js($correctedMs)">{{ $correctedEn }}</span>
+        </div>
+    @endif
 </div>

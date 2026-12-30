@@ -471,6 +471,35 @@ class LeaveLedger
     }
 
     /**
+     * Approved leave with days in the year after LEGACY_YEAR and no recorded charge: the old
+     * code took all of it from the single balance, now the LEGACY_YEAR row. The one rule for
+     * leave:correct-year-charges and HR's "2027 leave paid from 2026" filter. Pass the
+     * balance type when it is already known, to save a lookup per request.
+     */
+    public static function paidFromLegacyYear(LeaveRequest $request, ?LeaveType $balanceType = null): bool
+    {
+        $type = $request->leaveType;
+        if ($request->status !== 'approved' || $request->charged !== null || $type === null || $type->is_unpaid
+            || $request->date_to->year <= self::LEGACY_YEAR) {
+            return false;
+        }
+        $balanceType ??= self::balanceTypeOf($type);
+
+        return $balanceType !== null && ! $balanceType->is_hr_granted_only && self::legacyChargedNextYearDays($request) > 0;
+    }
+
+    /** Days of the request dated in the year after LEGACY_YEAR, which an uncharged approval took from LEGACY_YEAR. */
+    public static function legacyChargedNextYearDays(LeaveRequest $request): float
+    {
+        // Wholly inside the next year: every day is in it, no calendar lookup needed.
+        if ($request->date_from->year === self::LEGACY_YEAR + 1 && $request->date_to->year === self::LEGACY_YEAR + 1) {
+            return (float) $request->days;
+        }
+
+        return min((float) $request->days, (float) (self::daysByYear($request)[self::LEGACY_YEAR + 1] ?? 0.0));
+    }
+
+    /**
      * Approved Unpaid leave days per person that fall in $year, for every id given (0 when
      * none). Counts the Unpaid rows an approval split off when a balance ran short, since
      * each is a request of its own. A request inside the year counts its stored days, as

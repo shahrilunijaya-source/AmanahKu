@@ -110,10 +110,15 @@
                 @unless ($essentialDone)
                     <p style="font-size:12.5px;color:var(--amber);margin:0 0 12px;" x-text="$store.ui.lang==='en' ? 'Finish “Your details” first.' : 'Lengkapkan “Butiran anda” dahulu.'">Finish “Your details” first.</p>
                 @else
+                @php
+                    // Same Bank list as the profile form; a legacy name preselects its list bank.
+                    $bankNow = old('bank_name', $salary->bank_name ?? '');
+                    $bankPick = \App\Support\StatutoryOptions::bankFor($bankNow) ?? $bankNow;
+                @endphp
                 <form method="POST" action="{{ route('welcome.bank') }}">
                     @csrf
                     <div class="wz-grid2">
-                        <div><label style="{{ $lbl }}" x-text="$store.ui.lang==='en' ? 'Bank name' : 'Nama bank'">Bank name</label><input name="bank_name" value="{{ old('bank_name', $salary->bank_name ?? '') }}" style="{{ $inp }}" required></div>
+                        <div><label style="{{ $lbl }}" x-text="$store.ui.lang==='en' ? 'Bank name' : 'Nama bank'">Bank name</label><select name="bank_name" style="{{ $inp }}" required><option value="">—</option>@foreach (\App\Support\StatutoryOptions::BANKS as $bankOption)<option value="{{ $bankOption }}" @selected($bankPick === $bankOption)>{{ $bankOption }}</option>@endforeach @if (filled($bankPick) && ! in_array($bankPick, \App\Support\StatutoryOptions::BANKS, true))<option value="{{ $bankPick }}" selected>{{ $bankPick }}</option>@endif</select></div>
                         <div><label style="{{ $lbl }}" x-text="$store.ui.lang==='en' ? 'Bank account no.' : 'No. akaun bank'">Bank account no.</label><input name="bank_account_no" value="{{ old('bank_account_no', $salary->bank_account_no ?? '') }}" style="{{ $inp }}" required></div>
                         <div><label style="{{ $lbl }}" x-text="$store.ui.lang==='en' ? 'EPF no.' : 'No. KWSP'">EPF no.</label><input name="epf_no" value="{{ old('epf_no', $salary->epf_no ?? '') }}" style="{{ $inp }}" required></div>
                         <div><label style="{{ $lbl }}" x-text="$store.ui.lang==='en' ? 'SOCSO no.' : 'No. PERKESO'">SOCSO no.</label><input name="socso_no" value="{{ old('socso_no', $salary->socso_no ?? '') }}" style="{{ $inp }}" required></div>

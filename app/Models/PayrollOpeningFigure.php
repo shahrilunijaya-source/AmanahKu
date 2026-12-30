@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
+use App\Services\Payroll\LifecycleNotices;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -117,6 +118,15 @@ class PayrollOpeningFigure extends Model
         static::creating(function (self $row) {
             $row->kind ??= blank($row->previous_employer) ? self::TAKEON : self::TP3;
         });
+        // PCB paid before AmanahKu decides whether a leaver still needs a CP22A (LifecycleNotices::onPcb).
+        $notices = function (self $row) {
+            $employee = Employee::withoutGlobalScopes()->find($row->employee_id);
+            if ($employee !== null) {
+                app(LifecycleNotices::class)->onOpeningFiguresChanged($employee, (int) $row->year);
+            }
+        };
+        static::saved($notices);
+        static::deleted($notices);
     }
 
     /** This company's own earlier pay (Worksy take-on) rather than a previous employer's Form TP3. */

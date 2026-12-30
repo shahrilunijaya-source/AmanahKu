@@ -2385,6 +2385,15 @@ class PayrollController extends Controller
 
             $payslips = $run->payslips()->with('employee')->get();
 
+            // A payslip whose claims HR set to 0 paid none of them: they leave it, stay
+            // approved and are free for a later payslip or for cancelling.
+            foreach ($payslips as $payslip) {
+                if ($payslip->claim_ids && $payslip->claims_reimbursement_override !== null && (float) $payslip->claims_reimbursement_override === 0.0) {
+                    AuditLog::record('Claims left unpaid at finalize (claims set to 0)', $payslip->employee?->name.' · '.$run->label.' · claim ids '.implode(', ', $payslip->claim_ids));
+                    $payslip->forceFill(['claim_ids' => null])->save();
+                }
+            }
+
             // Mark every approved claim that was reimbursed in this run as paid.
             $claimIds = $payslips->flatMap(fn ($p) => $p->claim_ids ?? [])->unique()->values();
             if ($claimIds->isNotEmpty()) {

@@ -504,13 +504,28 @@
 
             {{-- ── Settled: every request in that state from the people this viewer can act on ── --}}
             @foreach (['approved' => $leaveApproved, 'rejected' => $leaveRejected, 'cancelled' => $leaveCancelled] as $state => $list)
-                <div x-show="st === @js($state)" x-cloak>
+                <div x-show="st === @js($state)" x-cloak class="uj-tab-stack">
+                    @if ($state === 'approved' && ($leavePaidFromLegacyCount ?? null) !== null)
+                        {{-- HR and directors: find 2027 leave the old code took from 2026. Lists only;
+                             correcting stays with leave:correct-year-charges. --}}
+                        <div class="uj-ap-qhead">
+                            <a class="uj-ap-filter" @if ($onlyPaidFromLegacy) data-on aria-current="true" @endif
+                               href="{{ request()->fullUrlWithQuery(['tab' => 'approvals', 'st' => 'approved', 'early' => $onlyPaidFromLegacy ? null : 1]) }}">
+                                <span x-text="$store.ui.lang==='en' ? '2027 leave paid from 2026' : 'Cuti 2027 dibayar daripada baki 2026'">2027 leave paid from 2026</span>
+                                <b>{{ $leavePaidFromLegacyCount }}</b>
+                            </a>
+                            @if ($onlyPaidFromLegacy)
+                                <a class="uj-lv-more" style="margin:0;" href="{{ request()->fullUrlWithQuery(['tab' => 'approvals', 'st' => 'approved', 'early' => null]) }}"
+                                   x-text="$store.ui.lang==='en' ? 'Show all approved' : 'Tunjuk semua yang diluluskan'">Show all approved</a>
+                            @endif
+                        </div>
+                    @endif
                     @if ($list->isEmpty())
                         <div class="uj-card uj-lv-empty">
                             <span x-text="$store.ui.lang==='en' ? 'No leave here for this filter.' : 'Tiada cuti di sini untuk penapis ini.'">No leave here for this filter.</span>
                         </div>
                     @else
-                        @include('partials.leave-review-queue', ['items' => $list, 'mode' => null])
+                        @include('partials.leave-review-queue', ['items' => $list, 'mode' => null, 'state' => $state])
                     @endif
                 </div>
             @endforeach

@@ -295,18 +295,19 @@ class LeaveScreenTabsTest extends TestCase
         $this->screenAs($management)->assertOk()
             ->assertSee('All pending leave')
             ->assertDontSee('Yours to verify')
-            ->assertSee('With you')
+            // Each pending row names who it waits for (SPEC-20261230-leave-hr-view).
+            ->assertSee('Waiting for you')
             ->assertSee(route('leave.verify', $mine), false)
             ->assertSee('Staffer')
-            ->assertSee('With manager')
-            ->assertSee('to verify · 6d ⚠', false)
+            ->assertSee('Waiting for Manager')
+            ->assertSee('to verify · 6 days ⚠', false)
             ->assertDontSee(route('leave.approve', $stuck), false)
-            ->assertSee('With management')
+            ->assertSee('Waiting for management')
             ->assertSee(route('leave.approve', $ready), false)
             ->assertSee('Select all 1');
 
         $this->screenAs($otherManager)->assertOk()
-            ->assertDontSee('With manager')
+            ->assertDontSee('Waiting for Manager')
             ->assertDontSee('Staffer');
     }
 

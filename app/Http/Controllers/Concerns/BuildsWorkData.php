@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Concerns;
 
 use App\Attendance\ScheduleResolver;
+use App\Http\Middleware\EnsurePayrollFullScope;
 use App\Models\Claim;
 use App\Models\Employee;
 use App\Models\FixedTransaction;
@@ -34,6 +35,7 @@ use App\Services\Payroll\PcbMissingPay;
 use App\Support\Calendar\CalendarSyncStatus;
 use App\Support\ClaimLedger;
 use App\Support\ClaimPayroll;
+use App\Support\LeaveFacts;
 use App\Support\Permissions;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Database\Eloquent\Builder;
@@ -475,7 +477,7 @@ trait BuildsWorkData
     {
         ['applyFor' => $applyFor, 'onBehalfStaff' => $onBehalfStaff] = $this->onBehalfData($request, $employee);
         // Who verified, approved or declined each claim, for the status timeline.
-        $actors = ['verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name'];
+        $actors = ['verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name', 'hrChangedBy:id,name'];
         $myClaims = $employee?->claims()->with($actors)->latest('date')->get() ?? collect();
         $payrollAllowed = app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'payroll');
 
@@ -557,6 +559,21 @@ trait BuildsWorkData
             }
         }
 
+        // HR corrects or cancels approved claims (ClaimCorrectionController). The dialog says
+        // when a draft payslip's claims figure HR typed will be cleared: claim id => that figure.
+        $data['hrCorrects'] = $this->hasTenantRole($request, ['hr']) && ! EnsurePayrollFullScope::limited($request);
+        $data['claimOverrides'] = [];
+        if ($data['hrCorrects']) {
+            Payslip::whereNotNull('claim_ids')->whereNotNull('claims_reimbursement_override')
+                ->whereHas('payrollRun', fn (Builder $q) => $q->where('status', '!=', 'finalized'))
+                ->get(['id', 'claim_ids', 'claims_reimbursement_override'])
+                ->each(function (Payslip $p) use (&$data) {
+                    foreach ($p->claim_ids ?? [] as $id) {
+                        $data['claimOverrides'][(int) $id] = (float) $p->claims_reimbursement_override;
+                    }
+                });
+        }
+
         return $data;
     }
 
@@ -583,8 +600,29 @@ trait BuildsWorkData
         $settledLeave = fn (array $statuses) => $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts.leaveType', ...$actors]), $request))
             ->whereNull('part_of_id')->whereIn('status', $statuses)->latest('date_from')->get();
         $givesFinalApproval = $this->hasTenantRole($request, Permissions::FINAL_APPROVAL_ROLES);
-        $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$actors]), $request))->latest()->get();
-        $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$actors]), $request))->latest()->get();
+        // Pending rows name the superior(s) they wait for (Employee::verifiers()).
+        $superiors = ['employee.reportsTo', 'employee.additionalManagers'];
+        $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
+        $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
+        $leaveAwaitingVerification = $givesFinalApproval
+            ? $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts', ...$superiors, ...$actors]), $request))
+                ->where('status', 'submitted')
+                ->whereIn('employee_id', Employee::active()->select('id'))
+                ->whereKeyNot([...$leaveToVerify->modelKeys(), ...$leaveToApprove->modelKeys()])
+                ->latest()->get()
+            : collect();
+        $leaveApproved = $settledLeave(['approved']);
+        $leaveRejected = $settledLeave(['rejected']);
+        $leaveCancelled = $settledLeave(['cancelled']);
+        // From balance, decided by, waiting for and the Annual balances in the group
+        // headers: worked out once for the whole page, not per row.
+        $leaveFacts = new LeaveFacts(collect([$leaveToVerify, $leaveToApprove, $leaveAwaitingVerification, $leaveApproved, $leaveRejected, $leaveCancelled])
+            ->flatMap(fn ($list) => $list->pluck('employee_id')));
+        // HR and the directors can narrow Approved to 2027 leave the old code took from 2026
+        // (the same rule as leave:correct-year-charges, which stays the way to correct it).
+        $seesPaidFromLegacy = $this->hasTenantRole($request, ['hr', 'director']);
+        $leavePaidFromLegacy = $seesPaidFromLegacy ? $leaveApproved->filter(fn ($r) => $r instanceof LeaveRequest && $leaveFacts->paidFromLegacyYear($r))->values() : collect();
+        $onlyPaidFromLegacy = $seesPaidFromLegacy && $request->boolean('early');
 
         // Also for the person themselves and whoever HR is applying for, if not active staff.
         foreach (array_filter([$employee, $applyFor]) as $person) {
@@ -635,18 +673,16 @@ trait BuildsWorkData
             // read-only, so nothing in the pipeline is hidden from them until it is verified.
             // Rows already in their own verify or approve queue (overdue for verification) are
             // left out to avoid listing them twice.
-            'leaveAwaitingVerification' => $givesFinalApproval
-                ? $filter($this->scopeReviewable(LeaveRequest::with(['employee', ...$actors]), $request))
-                    ->where('status', 'submitted')
-                    ->whereIn('employee_id', Employee::active()->select('id'))
-                    ->whereKeyNot([...$leaveToVerify->modelKeys(), ...$leaveToApprove->modelKeys()])
-                    ->latest()->get()
-                : collect(),
+            'leaveAwaitingVerification' => $leaveAwaitingVerification,
             'leaveToApprove' => $leaveToApprove,
             // Every settled request from the people this viewer can act on, whoever decided it.
-            'leaveApproved' => $settledLeave(['approved']),
-            'leaveRejected' => $settledLeave(['rejected']),
-            'leaveCancelled' => $settledLeave(['cancelled']),
+            'leaveApproved' => $onlyPaidFromLegacy ? $leavePaidFromLegacy : $leaveApproved,
+            'leaveRejected' => $leaveRejected,
+            'leaveCancelled' => $leaveCancelled,
+            'leaveFacts' => $leaveFacts,
+            // null hides the filter: only HR and the directors get it.
+            'leavePaidFromLegacyCount' => $seesPaidFromLegacy ? $leavePaidFromLegacy->count() : null,
+            'onlyPaidFromLegacy' => $onlyPaidFromLegacy,
             'approvalFilters' => $filters,
             // Gates the tab itself. Deliberately not "is anything pending" — see
             // canReviewAnything: a cleared queue must not take the history with it.

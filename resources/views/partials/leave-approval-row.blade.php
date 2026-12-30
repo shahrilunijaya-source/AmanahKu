@@ -11,11 +11,16 @@
      the company's limit), none while it still sits with another manager.
      Only rows at the queue's own stage join the bulk selection.
      A pending row also carries the bulk-select checkbox (`sel` on the queue wrapper)
-     and the balance the person is left with if you say yes. --}}
+     and the balance the person is left with if you say yes.
+     Every row says when it was applied; a pending one who it waits for, by name; a settled
+     one (with $showDecision) when and by whom it was decided, and an approved one which
+     year's balance paid for it (App\Support\LeaveFacts, $leaveFacts from the page). --}}
 @php
     $a = $item;
     $showWhere ??= false;
     $verifyIds ??= [];
+    $showDecision ??= false;
+    $leaveFacts ??= new \App\Support\LeaveFacts;
     $queueMode = $mode;
     $isMine = $a->status === 'submitted' && in_array($a->id, $verifyIds, true);
     // A submitted row in the approve set: its manager ran out of time to verify.
@@ -26,12 +31,21 @@
     if ($showWhere) {
         $waitingDays = (int) ($a->status === 'verified' ? $a->verified_at : $a->created_at)?->diffInDays(now());
         $isStuck = $waitingDays >= 5;
-        [$whereEn, $whereMs, $stepEn, $stepMs] = match (true) {
-            $a->status === 'verified' => ['With management', 'Dengan pengurusan', 'to approve', 'untuk diluluskan'],
-            $isOverdue => ['Manager has not verified', 'Pengurus belum sahkan', 'you can approve', 'anda boleh lulus'],
-            $isMine => ['With you', 'Dengan anda', 'to verify', 'sahkan'],
-            default => ['With manager', 'Dengan pengurus', 'to verify', 'sahkan'],
+        // Days waiting in words: "d"/"h" read as hours.
+        [$waitedEn, $waitedMs] = match ($waitingDays) {
+            0 => ['today', 'hari ini'],
+            1 => ['1 day', '1 hari'],
+            default => [$waitingDays.' days', $waitingDays.' hari'],
         };
+        // Who it waits for, by name (the superiors from Employee::verifiers(), then management).
+        $waiting = $leaveFacts->waitingFor($a, request()->attributes->get('employee')?->id);
+        [$whereEn, $whereMs] = [$waiting['en'] ?? '', $waiting['ms'] ?? ''];
+        [$stepEn, $stepMs] = match (true) {
+            $a->status === 'verified' => ['to approve', 'untuk diluluskan'],
+            $isOverdue => ['not verified in time, you can approve', 'tidak disahkan dalam masa, anda boleh lulus'],
+            default => ['to verify', 'untuk disahkan'],
+        };
+        $isStuck = $isStuck || ($waiting['stuck'] ?? false);
     }
     $act = ['verify' => ['leave.verify', 'Verify', 'Sahkan'], 'approve' => ['leave.approve', 'Approve', 'Luluskan']][$mode ?? ''] ?? null;
     $num = fn ($v) => rtrim(rtrim(number_format((float) $v, 1), '0'), '.');
@@ -59,22 +73,38 @@
         $dayModel = \App\Services\LeaveLedger::dayModel($a);
     }
 @endphp
+@php
+    // The bulk-select tick sits at the start of the row, beside the name, labelled with it.
+    $pickName = $a->employee?->display_name ?? '';
+    $pick = $act && $mode === $queueMode
+        ? new \Illuminate\Support\HtmlString('<input type="checkbox" class="uj-lv-ck" value="'.$a->id.'" x-model="sel" :aria-label="$store.ui.lang===\'en\' ? '.e(\Illuminate\Support\Js::from('Select '.$pickName)).' : '.e(\Illuminate\Support\Js::from('Pilih '.$pickName)).'" aria-label="'.e('Select '.$pickName).'">')
+        : null;
+@endphp
 <div class="uj-lv-rw" x-data="{ open: false }" :data-open="open ? '' : null">
     <div class="uj-ap-row">
         @if ($showName)
-            <span class="uj-ap-name">{{ $a->employee?->display_name }}@if ($a->employee?->staff_id)<small>{{ $a->employee->staff_id }}</small>@endif</span>
+            <span class="uj-ap-name @if ($pick) uj-ap-pick @endif">{{ $pick }}<span>{{ $a->employee?->display_name }}@if ($a->employee?->staff_id)<small>{{ $a->employee->staff_id }}</small>@endif</span></span>
         @endif
         @php
             // One request, one row: the parts an approval split off are folded in.
             $wholeTo = $a->wholeDateTo();
-            $settledList = ! $act && $a->status === 'approved' && ($a->parts->isNotEmpty() || ! empty($a->charged))
-                ? ['en' => $a->chargedDayList('en'), 'ms' => $a->chargedDayList('ms')] : null;
+            $fromBalance = $act ? null : $leaveFacts->fromBalance($a);
+            $decision = $showDecision ? $leaveFacts->decision($a) : null;
         @endphp
-        <span>{{ $a->date_from?->format('d/m/Y') }}@if ($wholeTo && ! $wholeTo->isSameDay($a->date_from)) – {{ $wholeTo->format('d/m/Y') }}@endif</span>
+        <span @if ($pick && ! $showName) class="uj-ap-pick" @endif>
+            @if (! $showName){{ $pick }}@endif
+            <span>
+                {{ $a->date_from?->format('d/m/Y') }}@if ($wholeTo && ! $wholeTo->isSameDay($a->date_from)) – {{ $wholeTo->format('d/m/Y') }}@endif
+                <small class="uj-ap-sub"><span x-text="$store.ui.lang==='en' ? 'Applied' : 'Dimohon'">Applied</span> {{ $a->created_at?->format('d/m/Y') }}</small>
+            </span>
+        </span>
         <span>
             <span x-text="$store.ui.lang==='en' ? @js($a->leaveType?->name) : @js(\App\Models\LeaveType::malayName($a->leaveType?->name ?? ''))">{{ $a->leaveType?->name }}</span>
-            @if ($settledList)
-                <small class="uj-ap-sub" x-text="$store.ui.lang==='en' ? @js($settledList['en']) : @js($settledList['ms'])">{{ $settledList['en'] }}</small>
+            @if ($fromBalance)
+                <small class="uj-ap-sub uj-ap-from"><span x-text="$store.ui.lang==='en' ? 'From balance:' : 'Daripada baki:'">From balance:</span> <b x-text="$store.ui.lang==='en' ? @js($fromBalance['en']) : @js($fromBalance['ms'])">{{ $fromBalance['en'] }}</b></small>
+                @if ($fromBalance['early'])
+                    <small class="uj-stamp" data-tone="amber" x-text="$store.ui.lang==='en' ? @js('2027 leave, paid from 2026') : @js('Cuti 2027, dibayar daripada baki 2026')">2027 leave, paid from 2026</small>
+                @endif
             @endif
             @if ($act)
                 <small class="uj-ap-sub">
@@ -93,37 +123,24 @@
                 <small class="uj-ap-sub" x-text="$store.ui.lang==='en' ? 'verified by {{ $a->verifiedBy->name }}' : 'disahkan oleh {{ $a->verifiedBy->name }}'">verified by {{ $a->verifiedBy->name }}</small>
             @endif
         </span>
+        @if ($decision)
+            <span>
+                <span style="font-weight:500;color:var(--ink);"><span x-text="$store.ui.lang==='en' ? @js($decision['en']) : @js($decision['ms'])">{{ $decision['en'] }}</span> {{ $decision['at']?->format('d/m/Y') }}</span>
+                @if ($decision['by'])
+                    <small class="uj-ap-sub"><span x-text="$store.ui.lang==='en' ? 'by' : 'oleh'">by</span> {{ $decision['by'] }}</small>
+                @endif
+            </span>
+        @endif
         @if ($showWhere)
             <span style="color:{{ $isStuck ? 'var(--red-active,#b01b22)' : 'var(--muted)' }};">
                 <span style="font-weight:500;color:{{ $isStuck ? 'inherit' : 'var(--ink)' }};" x-text="$store.ui.lang==='en' ? @js($whereEn) : @js($whereMs)">{{ $whereEn }}</span>
-                <span x-text="$store.ui.lang==='en' ? @js(' · '.$stepEn.' · '.$waitingDays.'d'.($isStuck ? ' ⚠' : '')) : @js(' · '.$stepMs.' · '.$waitingDays.'h'.($isStuck ? ' ⚠' : ''))"> · {{ $stepEn }} · {{ $waitingDays }}d{{ $isStuck ? ' ⚠' : '' }}</span>
+                <span x-text="$store.ui.lang==='en' ? @js(' · '.$stepEn.' · '.$waitedEn.($isStuck ? ' ⚠' : '')) : @js(' · '.$stepMs.' · '.$waitedMs.($isStuck ? ' ⚠' : ''))"> · {{ $stepEn }} · {{ $waitedEn }}{{ $isStuck ? ' ⚠' : '' }}</span>
+                @if (! empty($waiting['hintEn']))
+                    <small class="uj-ap-sub" style="color:inherit;" x-text="$store.ui.lang==='en' ? @js($waiting['hintEn']) : @js($waiting['hintMs'])">{{ $waiting['hintEn'] }}</small>
+                @endif
             </span>
         @endif
-        @if ($act && $dayModel)
-            {{-- Full width, above the buttons, on a phone too: what approving does, day by day. --}}
-            <div class="uj-ap-days" style="grid-column:1 / -1;" x-data="{ dm: @js($dayModel) }">
-                @include('partials.leave-day-tiles', ['model' => $dayModel])
-            </div>
-        @endif
-        <span class="uj-ap-acts" @if ($act && $dayModel) style="grid-column:1 / -1;" @endif>
-            @if ($act)
-                @if ($mode === $queueMode)
-                    <input type="checkbox" class="uj-lv-ck" value="{{ $a->id }}" x-model="sel"
-                           :aria-label="$store.ui.lang==='en' ? 'Select' : 'Pilih'">
-                @endif
-                <form method="post" action="{{ route($act[0], $a) }}" id="lv-act-{{ $a->id }}">
-                    @csrf
-                    <button type="submit" class="uj-btn-primary uj-ap-btn">
-                        <span x-text="$store.ui.lang==='en' ? @js($act[1]) : @js($act[2])">{{ $act[1] }}</span>
-                    </button>
-                </form>
-                <form method="post" action="{{ route('leave.reject', $a) }}">
-                    @csrf
-                    <button type="submit" class="uj-btn-ghost uj-ap-btn">
-                        <span x-text="$store.ui.lang==='en' ? 'Decline' : 'Tolak'">Decline</span>
-                    </button>
-                </form>
-            @endif
+        <span class="uj-ap-acts">
             @if ($a->attachment_path)
                 {{-- Opens in a tab and renders there (the route streams inline), so an MC
                      is read before the decision instead of landing in Downloads. --}}
@@ -138,6 +155,33 @@
                 <svg class="uj-lv-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
             </button>
         </span>
+        @if ($act)
+            {{-- Full width, on a phone too: what approving does, day by day, and the decision
+                 beside the balance line it changes. The first press locks both buttons. --}}
+            <div class="uj-ap-decide" style="grid-column:1 / -1;">
+                @if ($dayModel)
+                    <div class="uj-ap-days" x-data="{ dm: @js($dayModel) }">
+                        @include('partials.leave-day-tiles', ['model' => $dayModel])
+                    </div>
+                @endif
+                <div class="uj-ap-btns" x-data="{ busy: false }">
+                    <form method="post" action="{{ route($act[0], $a) }}" id="lv-act-{{ $a->id }}" @submit="if (busy) { $event.preventDefault() } busy = true">
+                        @csrf
+                        <button type="submit" class="uj-ap-yes" :disabled="busy" :aria-busy="busy">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                            <span x-text="$store.ui.lang==='en' ? @js($act[1]) : @js($act[2])">{{ $act[1] }}</span>
+                        </button>
+                    </form>
+                    <form method="post" action="{{ route('leave.reject', $a) }}" @submit="if (busy) { $event.preventDefault() } busy = true">
+                        @csrf
+                        <button type="submit" class="uj-ap-no" :disabled="busy" :aria-busy="busy">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                            <span x-text="$store.ui.lang==='en' ? 'Decline' : 'Tolak'">Decline</span>
+                        </button>
+                    </form>
+                </div>
+            </div>
+        @endif
     </div>
     <div class="uj-lv-fold" :style="open ? 'grid-template-rows:1fr' : 'grid-template-rows:0fr'">
         <div><div class="uj-lv-rw-in uj-ap-in">
@@ -158,7 +202,7 @@
                           name="verify_note" rows="2" maxlength="500" style="margin-bottom:11px;"
                           :placeholder="$store.ui.lang==='en' ? 'Anything management should know before approving.' : 'Apa-apa yang pengurusan patut tahu sebelum meluluskan.'"></textarea>
             @endif
-            @include('partials.leave-timeline', ['r' => $a])
+            @include('partials.leave-timeline', ['r' => $a, 'assignedVerifiers' => $a->status === 'submitted' ? $leaveFacts->verifiers($a) : collect()])
         </div></div>
     </div>
 </div>
