@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
+ * @property string $status draft, submitted, verified, approved, rejected or cancelled
  * @property Carbon $date_from
  * @property Carbon $date_to
  * @property int|null $verified_by_id

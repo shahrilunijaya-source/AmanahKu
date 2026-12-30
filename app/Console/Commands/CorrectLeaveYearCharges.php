@@ -123,18 +123,8 @@ class CorrectLeaveYearCharges extends Command
             ->where('status', 'approved')->whereNull('charged')
             ->whereDate('date_to', '>=', $next.'-01-01')
             ->orderBy('date_from')->orderBy('id')->get()
-            ->filter(function (LeaveRequest $request) use ($next) {
-                $type = $request->leaveType;
-                $balanceType = $type ? LeaveLedger::balanceTypeOf($type) : null;
-
-                return $request->employee !== null && $balanceType !== null && ! $balanceType->is_hr_granted_only
-                    && ! $type->is_unpaid && $this->daysIn($request, $next) > 0;
-            })->values();
-    }
-
-    private function daysIn(LeaveRequest $request, int $year): float
-    {
-        return min((float) $request->days, (float) (LeaveLedger::daysByYear($request)[$year] ?? 0.0));
+            ->filter(fn (LeaveRequest $request) => $request->employee !== null && LeaveLedger::paidFromLegacyYear($request))
+            ->values();
     }
 
     /**
@@ -146,7 +136,7 @@ class CorrectLeaveYearCharges extends Command
     {
         $legacy = LeaveLedger::LEGACY_YEAR;
         $balanceType = LeaveLedger::balanceTypeOf($request->leaveType);
-        $days = $this->daysIn($request, $legacy + 1);
+        $days = LeaveLedger::legacyChargedNextYearDays($request);
         $old = LeaveLedger::rowFor($request->employee, $balanceType, $legacy, $lock, create: false);
         $new = LeaveLedger::rowFor($request->employee, $balanceType, $legacy + 1, $lock, create: $lock);
 
