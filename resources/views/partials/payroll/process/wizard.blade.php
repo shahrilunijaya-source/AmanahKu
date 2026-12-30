@@ -10,14 +10,19 @@
         'employerGaps' => $readinessEmployer,
         'absentUrl' => route('payroll.absent-days'),
         'previewUrl' => route('payroll.pull-preview'),
-        'results' => $wizardResultRun !== null,
+        'results' => $wizardResultRun !== null || ($wizardResultRuns ?? collect())->isNotEmpty(),
+        'today' => now()->toDateString(),
+        // Final Pay for several leavers: what the server found wrong, per person, [EN, BM] (PayrollController::storeFinalRuns).
+        'finalProblems' => session('final_problems'),
         // Review progress in this browser, per company and user (the month is added in the script).
         'reviewStoreKey' => 'amanahku-payroll-review:'.($currentTenant?->id ?? 0).':'.auth()->id(),
         'old' => [
             'period' => old('period', $payrollWizard['defaultPeriod']),
             'kind' => old('kind', ''),
             'payment_date' => old('payment_date', now()->toDateString()),
-            'employee_id' => (string) old('employee_id', ''),
+            'leaver_ids' => collect((array) old('leavers', []))->pluck('employee_id')->filter()->map(fn ($id) => (int) $id)->values()->all(),
+            'leaver_dates' => (object) collect((array) old('leavers', []))->filter(fn ($l) => is_array($l) && filled($l['employee_id'] ?? null))->mapWithKeys(fn (array $l) => [(int) $l['employee_id'] => (string) ($l['payment_date'] ?? '')])->all(),
+            'confirm_earlier' => old('confirm_earlier') === '1',
             'remarks' => old('remarks', ''),
             'mid_month_basis' => old('mid_month_basis', 'cutoff'),
             'mid_month_value' => (string) old('mid_month_value', old('mid_month_basis') === 'percentage' ? 50 : 15),
@@ -79,6 +84,33 @@
     .pw-table td { padding:9px 10px;border-top:1px solid var(--hairline-soft);vertical-align:middle; }
     .pw-pager button { width:28px;height:28px;border:1px solid var(--hairline);border-radius:6px;background:#fff;cursor:pointer;color:var(--ink); }
     .pw-pager button:disabled { color:var(--muted-soft);cursor:not-allowed; }
+    /* Final Pay tick list (SPEC-20261230 part B). */
+    .pw-lv { border:1px solid var(--hairline);border-radius:10px;overflow:hidden; }
+    .pw-lv-head { display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:10px 14px;background:var(--canvas);border-bottom:1px solid var(--hairline); }
+    .pw-lv-all { display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer; }
+    .pw-lv-all input, .pw-lv-row input { accent-color:var(--red);width:16px;height:16px;margin:0;flex-shrink:0; }
+    .pw-lv-count { font-size:12.5px;font-weight:600;color:var(--red);font-family:var(--font-mono); }
+    .pw-lv-search { padding:8px 14px;border-bottom:1px solid var(--hairline); }
+    .pw-lv-list { list-style:none;margin:0;padding:0;max-height:380px;overflow-y:auto; }
+    .pw-lv-list > li + li { border-top:1px solid var(--hairline); }
+    .pw-lv-row { display:flex;align-items:flex-start;gap:10px 12px;padding:10px 14px;cursor:pointer; }
+    .pw-lv-list > li[data-reason] .pw-lv-row { cursor:not-allowed;background:color-mix(in srgb, var(--canvas) 60%, #fff); }
+    .pw-lv-list > li[data-reason] .pw-lv-name { color:var(--muted); }
+    .pw-lv-who { flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px; }
+    .pw-lv-name { font-size:13px;font-weight:500;color:var(--ink);overflow-wrap:anywhere; }
+    .pw-lv-sub { font-size:11.5px;color:var(--muted);overflow-wrap:anywhere; }
+    .pw-lv-reason { font-size:11.5px;color:var(--error);overflow-wrap:anywhere; }
+    .pw-lv-when { flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:12px;color:var(--body);white-space:nowrap; }
+    .pw-lv-month { font-size:11px;font-weight:600;padding:1px 8px;border-radius:9999px;background:var(--canvas);color:var(--muted); }
+    .pw-lv-month[data-earlier] { background:color-mix(in srgb, var(--amber) 14%, #fff);color:var(--amber-ink); }
+    .pw-lv-empty { padding:14px;text-align:center;font-size:12.5px;color:var(--muted); }
+    .pw-lv-earlier { margin-top:10px;font-size:12.5px;line-height:1.5;background:color-mix(in srgb, var(--amber) 8%, #fff);border:1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));border-radius:10px;padding:10px 14px;color:var(--amber-ink); }
+    .pw-fp-table td { vertical-align:top; }
+    .pw-fp-date { height:34px;font-size:13px;width:150px; }
+    @media (max-width: 560px) {
+        .pw-lv-row { flex-wrap:wrap; }
+        .pw-lv-when { flex-basis:100%;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;padding-left:26px;white-space:normal; }
+    }
 </style>
 <script>
 /**
@@ -137,7 +169,14 @@ function payrollWizard(seed) {
         period: seed.old.period,
         kind: seed.old.kind,
         paymentDate: seed.old.payment_date,
-        employeeId: seed.old.employee_id,
+        // Final Pay: the ticked leavers, each one's pay date, and the double pay check for earlier months.
+        leaverIds: seed.old.leaver_ids,
+        leaverQ: '',
+        finalDates: { ...seed.old.leaver_dates },
+        payMode: 'last',
+        oneDate: '',
+        confirmEarlier: seed.old.confirm_earlier,
+        finalProblems: seed.finalProblems || null,
         remarks: seed.old.remarks,
         mmBasis: seed.old.mid_month_basis,
         mmValue: seed.old.mid_month_value,
@@ -174,7 +213,9 @@ function payrollWizard(seed) {
             // "Only some staff": a filter change updates the Review list at once.
             this.$watch('filters', () => { if (this.step === 3 && this.method === 'all') this.refilter(); });
             this.loadPreview();
-            ['period', 'kind', 'employeeId'].forEach(k => this.$watch(k, () => this.loadPreview()));
+            ['period', 'kind', 'leaverIds'].forEach(k => this.$watch(k, () => this.loadPreview()));
+            // A Final Pay the server refused comes back on Review, with each problem beside the person.
+            if (this.finalProblems && this.kind === 'final' && this.leaverIds.length && ! seed.results) this.$nextTick(() => this.nextFromPeriod());
             // Review needs the Lihat counts for its "not ticked" line: load them if they are not in yet.
             this.$watch('step', s => { if (s === 3) this.loadPreview(); });
             this.reviewPrune();
@@ -293,19 +334,41 @@ function payrollWizard(seed) {
         },
         // The same pulls.* the step 1 boxes are bound to, so the posted pull_* fields are what ticking by hand gives.
         tickWaiting() { this.untickedWaiting().forEach(w => { this.pulls[w.src] = true; }); },
-        pickLeaver() {
-            const l = this.leavers.find(x => String(x.id) === String(this.employeeId));
-            if (l && l.last_working_day) {
-                // createRun needs the last working day inside the period, and pays on it (EA s.20).
-                this.period = l.last_working_day.slice(0, 7);
-                this.paymentDate = l.last_working_day;
-            }
+        // ── Final Pay tick list (SPEC-20261230 part B) ──
+        leaverPicked(id) { return this.leaverIds.includes(id); },
+        pickedLeavers() { return this.leavers.filter(l => this.leaverIds.includes(l.id)); },
+        leaverRows() {
+            const q = this.leaverQ.toLowerCase();
+            return this.leavers.filter(l => ! q || [l.name, l.staff_id, l.department].join(' ').toLowerCase().includes(q));
         },
+        /** "Select all" takes only the chosen month's leavers who can be picked; earlier months are ticked by hand. */
+        monthLeavers() { return this.leavers.filter(l => ! l.reason && l.month === this.period); },
+        allMonthOn() { const m = this.monthLeavers(); return m.length > 0 && m.every(l => this.leaverPicked(l.id)); },
+        toggleMonth(on) {
+            const ids = this.monthLeavers().map(l => l.id);
+            this.leaverIds = on ? [...new Set([...this.leaverIds, ...ids])] : this.leaverIds.filter(id => ! ids.includes(id));
+            if (on) ids.forEach(id => this.defaultDate(id));
+        },
+        toggleLeaver(l, on) {
+            if (l.reason) return;
+            this.leaverIds = on ? [...new Set([...this.leaverIds, l.id])] : this.leaverIds.filter(id => id !== l.id);
+            if (on) this.defaultDate(l.id);
+        },
+        untickLeaver(id) { this.leaverIds = this.leaverIds.filter(x => x !== id); this.selection = this.selection.filter(x => x !== id); },
+        earlierPicked() { return this.pickedLeavers().filter(l => this.period && l.month < this.period); },
+        // Pay date: each person's last working day (EA s.20) or today, one date for all, or changed per person on Review.
+        defaultDate(id) { if (! this.finalDates[id]) { const l = this.person(id); this.finalDates[id] = this.payMode === 'today' ? seed.today : (l && l.last_working_day) || seed.today; } },
+        setPayMode(mode) { this.payMode = mode; this.pickedLeavers().forEach(l => { this.finalDates[l.id] = mode === 'today' ? seed.today : l.last_working_day; }); },
+        applyOneDate() { if (this.oneDate) this.pickedLeavers().forEach(l => { this.finalDates[l.id] = this.oneDate; }); },
+        problemsFor(id) { return ((this.finalProblems || {}).people || {})[id] || []; },
+        monthName(period) { return period ? new Date(period + '-01T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { month: 'short', year: 'numeric' }) : ''; },
+        dayName(date) { return date ? new Date(date + 'T00:00:00').toLocaleDateString(this.$store.ui.lang === 'en' ? 'en-GB' : 'ms-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; },
         nextFromPeriod() {
             const e = {};
             if (! this.period) e.period = ['Choose the payroll period.', 'Pilih tempoh gaji.'];
             if (! this.kind) e.kind = ['Choose the payroll cycle.', 'Pilih kitaran gaji.'];
-            if (this.kind === 'final' && ! this.employeeId) e.employee_id = ['Choose the leaver.', 'Pilih pekerja yang berhenti.'];
+            if (this.kind === 'final' && ! this.leaverIds.length) e.leavers = ['Tick at least one leaver.', 'Tanda sekurang-kurangnya seorang pekerja yang berhenti.'];
+            if (this.kind === 'final' && this.earlierPicked().length && ! this.confirmEarlier) e.leavers = ['Confirm the check for leavers from an earlier month first.', 'Sahkan semakan bagi pekerja dari bulan lebih awal dahulu.'];
             this.errs = e;
             if (Object.keys(e).length) return;
             // Straight to Review with everyone available selected; Final Pay is one named leaver.
@@ -316,7 +379,7 @@ function payrollWizard(seed) {
 
         // ── Who is in the run ──
         eligible() {
-            if (this.kind === 'final') return this.leavers.filter(l => String(l.id) === String(this.employeeId));
+            if (this.kind === 'final') return this.pickedLeavers();
             if (this.kind === 'bonus') {
                 const ids = seed.bonusByPeriod[this.period] || [];
                 return this.people.filter(p => ids.includes(p.id));
@@ -390,18 +453,24 @@ function payrollWizard(seed) {
             this.additional.push(+this.addPick);
             this.addPick = '';
         },
-        includedIds() { return [...this.selection.filter(id => this.on[id]), ...this.additional]; },
+        includedIds() { return this.kind === 'final' ? [...this.leaverIds] : [...this.selection.filter(id => this.on[id]), ...this.additional]; },
         blockers() { return this.includedIds().map(id => byId[id]).filter(p => p && p.blocking.length); },
         pvKind() { return this.kind === 'final' ? 'final' : 'monthly'; },
-        pvKey() { return [this.period, this.pvKind(), this.pvKind() === 'final' ? this.employeeId : ''].join('|'); },
-        pvReady() { return !! this.period && this.kind !== 'bonus' && this.kind !== 'mid_month' && (this.pvKind() !== 'final' || !! this.employeeId); },
+        pvKey() { return [this.period, this.pvKind(), this.pvKind() === 'final' ? [...this.leaverIds].sort((a, b) => a - b).join(',') : ''].join('|'); },
+        pvReady() { return !! this.period && this.kind !== 'bonus' && this.kind !== 'mid_month' && (this.pvKind() !== 'final' || this.leaverIds.length > 0); },
+        /** Query for the preview, absent and attendance reads: Final Pay sends every ticked leaver. */
+        pvParams(extra = {}) {
+            const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), ...extra });
+            if (this.pvKind() === 'final') this.leaverIds.forEach(id => params.append('employee_ids[]', id));
+            return params;
+        },
         loadPreview(force = false) {
             if (! this.pvReady()) return;
             this.loadAbsent(force);
             const key = this.pvKey();
             if (! force && this.pv.key === key && ! this.pv.error) return;
             this.pv = { key, loading: true, error: false, sources: this.pv.key === key ? this.pv.sources : {} };
-            const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '' });
+            const params = this.pvParams();
             fetch(seed.previewUrl + '?' + params, { headers: { Accept: 'application/json' } })
                 .then(r => r.ok ? r.json() : Promise.reject(r))
                 .then(d => { if (this.pv.key === key) this.pv = { key, loading: false, error: false, sources: d.sources }; })
@@ -449,7 +518,7 @@ function payrollWizard(seed) {
             if (this.absentFor !== key) this.absentOn = {};
             this.absentFor = key;
             this.absent = { people: force ? this.absent.people : [], until: this.absent.until, loading: true, error: false };
-            const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '' });
+            const params = this.pvParams();
             fetch(seed.absentUrl + '?' + params, { headers: { Accept: 'application/json' } })
                 .then(r => r.ok ? r.json() : Promise.reject(r))
                 .then(d => {
@@ -479,7 +548,9 @@ function payrollWizard(seed) {
             if (el.tagName === 'TEXTAREA' || (el.tagName === 'BUTTON' && el.type === 'button')) return;
             e.preventDefault();
         },
-        canProcess() { return this.includedIds().length > 0 && this.blockers().length === 0 && this.employerGaps.length === 0; },
+        canProcess() { return this.includedIds().length > 0 && this.blockers().length === 0 && this.employerGaps.length === 0 && (this.kind !== 'final' || ! this.earlierPicked().length || this.confirmEarlier); },
+        // One press, one post: a double click never sends the form twice (the server lock still decides).
+        sending: false,
     };
 }
 </script>
@@ -504,14 +575,26 @@ function payrollWizard(seed) {
 
     @if ($wizardResultRun)
         @include('partials.payroll.process.wizard-results', ['run' => $wizardResultRun])
+    @elseif (($wizardResultRuns ?? collect())->isNotEmpty())
+        @include('partials.payroll.process.wizard-results-final', ['runs' => $wizardResultRuns])
     @else
-        @if ($errors->any())
+        @if (session('final_problems'))
+            {{-- Final Pay for several leavers: every problem by name, in the language on screen. --}}
+            <div role="alert" data-final-problems style="max-width:860px;margin:0 auto 16px;background:var(--red-tint);border:1px solid var(--red);color:var(--error);font-size:12.5px;border-radius:8px;padding:9px 12px;">
+                <b x-text="t('Nothing was created. Fix these, or untick the person:', 'Tiada apa dicipta. Betulkan perkara ini, atau nyahtanda orang itu:')">Nothing was created. Fix these, or untick the person:</b>
+                <ul style="margin:4px 0 0;padding-left:18px;">
+                    <template x-for="(pair, i) in [...Object.values(finalProblems.people || {}).flat(), ...(finalProblems.general || [])]" :key="i"><li x-text="t(pair[0], pair[1])"></li></template>
+                </ul>
+            </div>
+        @elseif ($errors->any())
             <div role="alert" style="max-width:860px;margin:0 auto 16px;background:var(--red-tint);border:1px solid var(--red);color:var(--error);font-size:12.5px;border-radius:8px;padding:9px 12px;">
                 <b x-text="t('The run was not created.', 'Run tidak dicipta.')">The run was not created.</b>
                 @foreach ($errors->all() as $message)<div>{{ $message }}</div>@endforeach
             </div>
         @endif
         <form method="post" action="{{ route('payroll.runs.create') }}" id="create-run-form"
+              :action="kind === 'final' ? @js(route('payroll.runs.final')) : @js(route('payroll.runs.create'))"
+              @submit="if (sending) { $event.preventDefault(); return; } sending = true"
               @keydown.enter="enterGuard($event)">
             @csrf
             @include('partials.payroll.process.wizard-period')

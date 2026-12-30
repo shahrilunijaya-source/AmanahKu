@@ -69,7 +69,8 @@
                                     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
                                         <div style="min-width:0;">
                                             <div style="font-weight:500;color:var(--ink);font-size:13px;" x-text="p.name"></div>
-                                            <div style="font-size:11.5px;color:var(--muted);" x-text="[p.staff_id, p.department].filter(Boolean).join(' · ')"></div>
+                                            {{-- Final Pay for several leavers: each person is read for their own last month. --}}
+                                            <div style="font-size:11.5px;color:var(--muted);" x-text="[p.staff_id, p.department, p.period ? monthName(p.period) : null].filter(Boolean).join(' · ')"></div>
                                         </div>
                                         <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;">
                                             <span style="font-family:var(--font-mono);font-weight:600;font-size:12.5px;color:var(--ink);" x-text="pvFmt(pvSum(p), pvUnit(pvOpen))"></span>

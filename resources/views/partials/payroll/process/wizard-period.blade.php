@@ -51,25 +51,73 @@
         @include('partials.hint', ['en' => 'Pays basic salary only as an advance: by calendar days up to the cutoff day, or a fixed percentage. No statutory deductions; the Month End run takes the advance back from net pay.', 'ms' => 'Membayar gaji pokok sahaja sebagai pendahuluan: mengikut hari kalendar sehingga hari potong, atau peratus tetap. Tiada potongan berkanun; run Akhir Bulan menolak semula pendahuluan daripada gaji bersih.'])
     </div>
 
-    <div x-show="kind === 'final'" style="margin-bottom:18px;">
-        <label class="pw-label" for="pw-leaver" x-text="t('Leaver', 'Pekerja Berhenti')">Leaver</label>
-        <select id="pw-leaver" name="employee_id" x-model="employeeId" :disabled="kind !== 'final'" @change="pickLeaver()" class="pw-input uj-field">
-            <option value="" x-text="t('Choose an employee', 'Pilih pekerja')">Choose an employee</option>
-            <template x-for="l in leavers" :key="l.id">
-                <option :value="String(l.id)" :selected="String(l.id) === employeeId" x-text="l.name + (l.last_working_day ? ' · ' + l.last_working_day : '')"></option>
-            </template>
-        </select>
-        <div class="pw-err" x-show="errs.employee_id" x-text="errs.employee_id && t(...errs.employee_id)"></div>
-        @error('employee_id')<div class="pw-err">{{ $message }}</div>@enderror
+    {{-- Final Pay: tick one or more leavers. One draft final pay run per person; select all takes the chosen month only. --}}
+    <div x-show="kind === 'final'" style="margin-bottom:18px;" data-leaver-list>
+        <div class="pw-label" id="pw-leavers-title" x-text="t('Leavers', 'Pekerja Berhenti')">Leavers</div>
+        <div class="pw-lv" role="group" aria-labelledby="pw-leavers-title">
+            <div class="pw-lv-head">
+                <label class="pw-lv-all" :style="monthLeavers().length ? {} : { opacity: .55 }">
+                    <input type="checkbox" :checked="allMonthOn()" :disabled="! monthLeavers().length" @change="toggleMonth($event.target.checked)" data-select-month>
+                    <span x-text="t('Select all leaving in ' + monthName(period), 'Pilih semua yang berhenti dalam ' + monthName(period)) + ' (' + monthLeavers().length + ')'"></span>
+                </label>
+                <span class="pw-lv-count" role="status" data-leaver-count x-text="t(leaverIds.length + ' selected', leaverIds.length + ' dipilih')"></span>
+            </div>
+            <div x-show="leavers.length > 8" class="pw-lv-search">
+                <input type="search" x-model="leaverQ" :placeholder="t('Search leavers...', 'Cari pekerja berhenti...')" :aria-label="t('Search leavers', 'Cari pekerja berhenti')" class="pw-input uj-field" style="height:36px;font-size:13px;">
+            </div>
+            <ul class="pw-lv-list">
+                <template x-for="l in leaverRows()" :key="'lv' + l.id">
+                    <li :data-reason="l.reason ? '' : null">
+                        <label class="pw-lv-row">
+                            <input type="checkbox" :checked="leaverPicked(l.id)" :disabled="!! l.reason" @change="toggleLeaver(l, $event.target.checked)" :aria-label="t('Pay final pay for', 'Bayar gaji akhir untuk') + ' ' + l.name">
+                            <span class="pw-lv-who">
+                                <span class="pw-lv-name" :title="l.name" x-text="l.name"></span>
+                                <span class="pw-lv-sub" x-text="[l.staff_id, l.department].filter(Boolean).join(' · ')"></span>
+                                <span x-show="l.reason" class="pw-lv-reason" x-text="l.reason && t(l.reason[0], l.reason[1])"></span>
+                                <span x-show="! l.reason && l.blocking.length" class="pw-lv-reason" x-text="t('Missing: ', 'Tiada: ') + l.blocking.join(', ')"></span>
+                            </span>
+                            <span class="pw-lv-when">
+                                <span x-text="t('Last day ', 'Hari akhir ') + dayName(l.last_working_day)"></span>
+                                <span class="pw-lv-month" :data-earlier="period && l.month < period ? '' : null" x-text="monthName(l.month) + (period && l.month < period ? t(' · earlier', ' · lebih awal') : '')"></span>
+                            </span>
+                        </label>
+                    </li>
+                </template>
+                <li x-show="! leaverRows().length" class="pw-lv-empty" x-text="leavers.length ? t('No leaver matches.', 'Tiada pekerja berhenti yang sepadan.') : t('No leavers with a last working day and no final pay yet.', 'Tiada pekerja berhenti yang ada hari kerja terakhir dan belum menerima gaji akhir.')"></li>
+            </ul>
+        </div>
+        {{-- Earlier months are ticked by hand and need a clear yes: that month may already be paid. --}}
+        <div x-show="earlierPicked().length" x-cloak class="pw-lv-earlier" role="alert" data-earlier>
+            <div style="font-weight:600;" x-text="t('Double pay risk', 'Risiko bayaran berganda')"></div>
+            <div x-text="t(earlierPicked().map(l => l.name + ' (' + monthName(l.month) + ')').join(', ') + ' left before ' + monthName(period) + '. That month may already be paid, in a monthly run or by hand. A final pay now would pay it twice.', earlierPicked().map(l => l.name + ' (' + monthName(l.month) + ')').join(', ') + ' berhenti sebelum ' + monthName(period) + '. Bulan itu mungkin sudah dibayar, dalam run bulanan atau secara manual. Gaji akhir sekarang akan membayarnya dua kali.')"></div>
+            <label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-weight:600;">
+                <input type="checkbox" x-model="confirmEarlier" style="accent-color:var(--red);width:16px;height:16px;margin-top:1px;flex-shrink:0;" data-confirm-earlier>
+                <span x-text="t('I have checked: they were not paid for that month yet.', 'Saya sudah semak: mereka belum dibayar bagi bulan itu.')"></span>
+            </label>
+        </div>
+        <div class="pw-err" x-show="errs.leavers" x-text="errs.leavers && t(...errs.leavers)"></div>
         <div style="margin-top:8px;">
-            @include('partials.hint', ['en' => 'Only staff with a last working day recorded and no final pay yet. The last month is paid by calendar days up to that date (EA s.18A) and the pay date defaults to the last working day (EA s.20).', 'ms' => 'Hanya staf yang ada tarikh kerja terakhir dan belum menerima gaji akhir. Bulan terakhir dibayar mengikut hari kalendar sehingga tarikh itu (AK s.18A) dan tarikh bayaran lalai ialah hari kerja terakhir (AK s.20).'])
+            @include('partials.hint', ['en' => 'One draft final pay run is made for each person ticked. The last month is paid by calendar days up to the last working day (EA s.18A). Each run is reviewed and finalised on its own.', 'ms' => 'Satu draf run gaji akhir dibuat bagi setiap orang yang ditanda. Bulan terakhir dibayar mengikut hari kalendar sehingga hari kerja terakhir (AK s.18A). Setiap run disemak dan dimuktamadkan sendiri.'])
         </div>
     </div>
 
-    <div style="margin-bottom:18px;">
+    <div x-show="kind !== 'final'" style="margin-bottom:18px;">
         <label class="pw-label" for="pw-paydate" x-text="t('Payment Date', 'Tarikh Bayaran')">Payment Date</label>
-        <input id="pw-paydate" name="payment_date" type="date" x-model="paymentDate" class="pw-input uj-field" />
+        <input id="pw-paydate" name="payment_date" type="date" x-model="paymentDate" :disabled="kind === 'final'" class="pw-input uj-field" />
         @error('payment_date')<div class="pw-err">{{ $message }}</div>@enderror
+    </div>
+    {{-- Final Pay date: each person's last working day (EA s.20) or today; one date for all, or per person on Review. --}}
+    <div x-show="kind === 'final'" style="margin-bottom:18px;" data-final-dates>
+        <div class="pw-label" x-text="t('Payment Date', 'Tarikh Bayaran')">Payment Date</div>
+        <div role="radiogroup" :aria-label="t('Payment Date', 'Tarikh Bayaran')" style="display:flex;gap:8px 18px;flex-wrap:wrap;font-size:13px;color:var(--ink);">
+            <label style="display:inline-flex;gap:6px;align-items:center;"><input type="radio" value="last" :checked="payMode === 'last'" @change="setPayMode('last')" style="accent-color:var(--red);"><span x-text="t('Each person\'s last working day', 'Hari kerja terakhir setiap orang')"></span></label>
+            <label style="display:inline-flex;gap:6px;align-items:center;"><input type="radio" value="today" :checked="payMode === 'today'" @change="setPayMode('today')" style="accent-color:var(--red);"><span x-text="t('Today', 'Hari ini')"></span></label>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <input type="date" x-model="oneDate" class="pw-input uj-field" style="flex:1 1 180px;max-width:240px;" :aria-label="t('One date for everyone', 'Satu tarikh untuk semua')">
+            <button type="button" class="pw-pillbtn" :disabled="! oneDate || ! leaverIds.length" @click="applyOneDate()" x-text="t('Use for everyone ticked', 'Guna untuk semua yang ditanda')"></button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-top:6px;" x-text="t('You can still change one person\'s date on Review.', 'Anda masih boleh menukar tarikh seseorang di Semak.')"></div>
     </div>
 
     {{-- What to include. Bonus and Mid Month pull nothing, so this is hidden for them. The master

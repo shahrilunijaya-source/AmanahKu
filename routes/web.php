@@ -805,6 +805,8 @@ Route::middleware('auth')->group(function () {
             Route::post('/app/payroll/individual-transactions/{individualTransaction}', [PayrollController::class, 'updateIndividualTransaction'])->name('payroll.individual-transactions.update');
             Route::post('/app/payroll/individual-transactions/{individualTransaction}/delete', [PayrollController::class, 'destroyIndividualTransaction'])->name('payroll.individual-transactions.delete');
             Route::post('/app/payroll/runs', [PayrollController::class, 'createRun'])->middleware('payroll.full-scope')->name('payroll.runs.create');
+            // Final Pay for several leavers in one press: one draft final run per person, all or nothing.
+            Route::post('/app/payroll/runs/final', [PayrollController::class, 'storeFinalRuns'])->middleware('payroll.full-scope')->name('payroll.runs.final');
             Route::post('/app/payroll/runs/{run}/approve', [PayrollController::class, 'approveRun'])->middleware('payroll.full-scope')->name('payroll.runs.approve');
             Route::post('/app/payroll/runs/{run}/finalize', [PayrollController::class, 'finalizeRun'])->middleware('payroll.full-scope')->name('payroll.runs.finalize');
             Route::post('/app/payroll/runs/{run}/recheck-absent', [PayrollController::class, 'recheckAbsentDays'])->middleware('payroll.full-scope')->name('payroll.runs.recheck-absent');

@@ -753,6 +753,7 @@ trait BuildsWorkData
                 'readinessBlockingCount' => 0,
                 'payrollWizard' => null,
                 'wizardResultRun' => null,
+                'wizardResultRuns' => collect(),
             ];
         }
 
@@ -815,6 +816,11 @@ trait BuildsWorkData
                 : null,
             // Step 4 Results: the run createRun just made, already loaded as $activeRun.
             'wizardResultRun' => $request->query('step') === 'results' && $request->filled('run') ? $activeRun : null,
+            // Step 4 Results after Final Pay for several leavers (?runs=1,2,3): the new drafts, each linked to its review.
+            'wizardResultRuns' => $request->query('step') === 'results' && $request->filled('runs')
+                ? PayrollRun::with('employee:id,name,staff_id', 'payslips:id,payroll_run_id,gross,net_pay')->where('kind', 'final')
+                    ->whereIn('id', array_map('intval', explode(',', (string) $request->query('runs'))))->get()->sortBy('employee.name')->values()
+                : collect(),
             // Spec F12: statutory filings, soonest deadline first, submitted ones last.
             'payrollSubmissions' => PayrollSubmission::with('payrollRun')->orderByRaw('submitted_at is not null')->orderBy('due_on')->get(),
             // Spec F11: statutory notices, open ones first.
@@ -954,9 +960,41 @@ trait BuildsWorkData
             // Bonus cycle: who has a bonus queued, per period (same rows createRun pays).
             'bonusByPeriod' => IndividualTransaction::forBonusRun(true)->select('period', 'employee_id')->distinct()->get()
                 ->groupBy('period')->map(fn ($g) => $g->pluck('employee_id')->unique()->values()->all())->all(),
-            'leavers' => $finalPayCandidates->map(fn (Employee $e): array => $person($e, $readiness->gapsFor($e))
-                + ['last_working_day' => $e->last_working_day?->toDateString()])->values()->all(),
+            'leavers' => $this->finalPayLeavers($finalPayCandidates, $person, $readiness, $defaultPeriod),
         ];
+    }
+
+    /**
+     * Final Pay's tick list: every leaver with a last working day and no final pay yet, with the month
+     * their run falls in and, when they cannot be ticked, why (EN and BM). Recent leavers without
+     * a salary structure are listed too, so HR sees why they are missing.
+     *
+     * @param  EloquentCollection<int, Employee>  $candidates
+     * @param  callable(Employee, array{blocking: list<string>, warnings: list<string>}): array<string, mixed>  $person
+     * @return list<array<string, mixed>>
+     */
+    private function finalPayLeavers(EloquentCollection $candidates, callable $person, PayrollReadiness $readiness, string $defaultPeriod): array
+    {
+        $noStructure = Employee::with(['salaryStructure', 'department:id,name', 'employmentType:id,name', 'positionBand:id,title', 'reportsTo:id,name', 'workSite:id,name', 'branch:id,name'])->whereNotNull('last_working_day')->whereNull('final_pay_run_id')->whereDoesntHave('salaryStructure')
+            ->whereDate('last_working_day', '>=', Carbon::parse($defaultPeriod.'-01')->subMonths(6)->toDateString())->orderBy('name')->get();
+        $ids = [...$candidates->pluck('id')->all(), ...$noStructure->pluck('id')->all()];
+        // A draft final run has not stamped final_pay_run_id yet, but it already holds that leaver.
+        $draftFinal = Payslip::whereIn('employee_id', $ids)->whereHas('payrollRun', fn (Builder $q) => $q->where('kind', 'final'))
+            ->with('payrollRun:id,label')->get()->keyBy('employee_id');
+        $monthly = Payslip::whereIn('employee_id', $ids)->whereHas('payrollRun', fn (Builder $q) => $q->where('kind', 'monthly'))
+            ->with('payrollRun:id,period')->get()->groupBy('employee_id');
+
+        return $candidates->concat($noStructure)->sortBy('name')->map(function (Employee $e) use ($person, $readiness, $draftFinal, $monthly): array {
+            $month = $e->last_working_day->format('Y-m');
+            $reason = match (true) {
+                $e->salaryStructure === null => ['No salary structure. Set up their pay first.', 'Tiada struktur gaji. Tetapkan gaji mereka dahulu.'],
+                isset($draftFinal[$e->id]) => ['Already has a draft final pay run ('.$draftFinal[$e->id]->payrollRun?->label.'). Review or delete it first.', 'Sudah ada draf gaji akhir ('.$draftFinal[$e->id]->payrollRun?->label.'). Semak atau padamkannya dahulu.'],
+                collect($monthly[$e->id] ?? [])->contains(fn (Payslip $p) => $p->payrollRun?->period === $month) => ['Already has a payslip in the '.$month.' monthly run.', 'Sudah ada slip gaji dalam run bulanan '.$month.'.'],
+                default => null,
+            };
+
+            return $person($e, $readiness->gapsFor($e)) + ['last_working_day' => $e->last_working_day->toDateString(), 'month' => $month, 'reason' => $reason];
+        })->values()->all();
     }
 
     /**
