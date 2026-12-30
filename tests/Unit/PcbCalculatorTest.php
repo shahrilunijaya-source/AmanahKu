@@ -6,6 +6,9 @@ namespace Tests\Unit;
 
 use App\Services\Payroll\PcbCalculator;
 use App\Services\Payroll\PcbInputs;
+use App\Services\Payroll\PcbResult;
+use App\Services\Payroll\PcbRules;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class PcbCalculatorTest extends TestCase
@@ -330,5 +333,187 @@ class PcbCalculatorTest extends TestCase
         // P = (46,800 − 4,000) + (5,700 − 0) + 5,700 × 3 − (9,000 + 4,000 + 2 × 2,000)
         $this->assertSame(48600.0, $result->chargeableIncomeP);
         $this->assertSame(114.50, $result->normalMtd);
+    }
+
+    // ── 2027: LHDN "Amendment to: Specification for MTD … for 2027" ─────────────
+    // docs/statutory/spesifikasi-kaedah-pengiraan-berkomputer-pcb-2027.pdf, Exhibit 5
+    // (pp.51 to 57): the same employee as the 2026 example, now with the RM12,000
+    // individual relief. Every value asserted below is printed in the PDF.
+
+    public function test_2027_exhibit5_january(): void
+    {
+        $result = $this->pcb->calculate(new PcbInputs(
+            category: 3,
+            currentGrossY1: 5500.0,
+            currentEpfK1: 605.0,
+            monthsRemainingAfterCurrent: 11,
+            qualifyingChildren: 3,
+            taxYear: 2027,
+        ));
+
+        $this->assertSame(308.63, $result->k2);
+        $this->assertSame(44000.07, $result->chargeableIncomeP);
+        $this->assertSame(95.00, $result->normalMtd);
+        $this->assertSame(95.00, $result->totalPayable);
+    }
+
+    public function test_2027_exhibit5_february(): void
+    {
+        $result = $this->pcb->calculate(new PcbInputs(
+            category: 3,
+            ytdGrossY: 5500.0,
+            ytdEpfK: 605.0,
+            currentGrossY1: 5500.0,
+            currentEpfK1: 605.0,
+            monthsRemainingAfterCurrent: 10,
+            ytdMtdPaidX: 95.0,
+            qualifyingChildren: 3,
+            taxYear: 2027,
+        ));
+
+        $this->assertSame(279.00, $result->k2);
+        $this->assertSame(44000.00, $result->chargeableIncomeP);
+        $this->assertSame(95.00, $result->normalMtd);
+    }
+
+    public function test_2027_exhibit5_march_with_optional_tp1_deductions(): void
+    {
+        $result = $this->pcb->calculate(new PcbInputs(
+            category: 3,
+            ytdGrossY: 11000.0,
+            ytdEpfK: 1210.0,
+            currentGrossY1: 5500.0,
+            currentEpfK1: 605.0,
+            monthsRemainingAfterCurrent: 9,
+            ytdMtdPaidX: 190.0,
+            qualifyingChildren: 3,
+            currentOptionalDeductions: 300.0,
+            taxYear: 2027,
+        ));
+
+        $this->assertSame(242.77, $result->k2);
+        $this->assertSame(43700.07, $result->chargeableIncomeP);
+        $this->assertSame(93.20, $result->normalMtd);
+    }
+
+    public function test_2027_exhibit5_april_normal_and_additional_remuneration(): void
+    {
+        // The PDF's April header still reads "January until March – RM328.20" (copied from
+        // the 2026 booklet); its own working uses X = RM283.20 (95 + 95 + 93.20), as here.
+        $result = $this->pcb->calculate(new PcbInputs(
+            category: 3,
+            ytdGrossY: 16500.0,
+            ytdEpfK: 1815.0,
+            currentGrossY1: 5500.0,
+            currentEpfK1: 605.0,
+            monthsRemainingAfterCurrent: 8,
+            ytdMtdPaidX: 283.20,
+            qualifyingChildren: 3,
+            ytdOptionalDeductions: 300.0,
+            currentOptionalDeductions: 300.0,
+            currentAdditionalGrossYt: 8250.0,
+            currentAdditionalEpfKt: 908.0,
+            taxYear: 2027,
+        ));
+
+        $this->assertSame(84.00, $result->k2);
+        $this->assertSame(51650.00, $result->chargeableIncomeP);
+        $this->assertSame(91.20, $result->normalMtd);
+        $this->assertSame(91.20, $result->netNormalMtd);
+        $this->assertSame(577.50, $result->additionalMtd);
+        $this->assertSame(668.70, $result->totalPayable);
+    }
+
+    /**
+     * December (n = 0), single, no EPF: P = Y1 − individual relief and the MTD is the
+     * whole year's tax on P, so a Table 1 edge can be hit exactly.
+     */
+    private function decemberMtdAt(float $chargeableIncome, int $taxYear): PcbResult
+    {
+        $relief = $taxYear >= 2027 ? 12000.0 : 9000.0;
+
+        return $this->pcb->calculate(new PcbInputs(
+            category: 1,
+            currentGrossY1: $chargeableIncome + $relief,
+            taxYear: $taxYear,
+        ));
+    }
+
+    /**
+     * @return array<string, array{0: float, 1: float, 2: float}> P => [P, 2027 tax, 2026 tax]
+     */
+    public static function bandEdges(): array
+    {
+        return [
+            // 2027: (P − M) × R + B from the 2027 Table 1 (p.16). 2026: from the 2026 table.
+            'P 70,000' => [70000.0, 3700.00, 3700.00],
+            'P 70,001' => [70001.0, 3700.20, 3700.20], // 2027 18% → 3,700.18; 2026 19% → 3,700.19
+            'P 100,000' => [100000.0, 9100.00, 9400.00],
+            'P 100,001' => [100001.0, 9100.25, 9400.25], // 24% → 9,100.24; 2026 25% → 9,400.25
+            'P 150,000' => [150000.0, 21100.00, 21900.00],
+            'P 150,001' => [150001.0, 21100.25, 21900.25],
+            'P 400,000' => [400000.0, 83600.00, 84400.00],
+            'P 400,001' => [400001.0, 83600.30, 84400.30], // 26% both years → .26 → .30
+            'P 600,000' => [600000.0, 135600.00, 136400.00],
+            'P 1,000,000' => [1000000.0, 247600.00, 248400.00],
+            'P 1,000,100' => [1000100.0, 247630.00, 248428.00], // 2027 30%; 2026 still 28%
+            'P 2,000,000' => [2000000.0, 547600.00, 528400.00],
+        ];
+    }
+
+    #[DataProvider('bandEdges')]
+    public function test_2027_table_1_band_edges(float $p, float $tax2027, float $tax2026): void
+    {
+        $this->assertSame($p, $this->decemberMtdAt($p, 2027)->chargeableIncomeP);
+        $this->assertSame($tax2027, $this->decemberMtdAt($p, 2027)->normalMtd);
+    }
+
+    #[DataProvider('bandEdges')]
+    public function test_2026_table_1_band_edges_are_unchanged(float $p, float $tax2027, float $tax2026): void
+    {
+        $this->assertSame($p, $this->decemberMtdAt($p, 2026)->chargeableIncomeP);
+        $this->assertSame($tax2026, $this->decemberMtdAt($p, 2026)->normalMtd);
+    }
+
+    public function test_the_tax_year_defaults_to_2026(): void
+    {
+        $inputs = ['category' => 2, 'currentGrossY1' => 9000.0, 'currentEpfK1' => 990.0, 'monthsRemainingAfterCurrent' => 4, 'qualifyingChildren' => 2];
+
+        $default = $this->pcb->calculate(new PcbInputs(...$inputs));
+        $explicit = $this->pcb->calculate(new PcbInputs(...$inputs, taxYear: 2026));
+
+        $this->assertEquals($explicit, $default);
+        $this->assertNotEquals($explicit, $this->pcb->calculate(new PcbInputs(...$inputs, taxYear: 2027)));
+    }
+
+    public function test_years_outside_the_listed_ones_use_the_nearest_listed_rules(): void
+    {
+        $this->assertSame(2026, PcbRules::forYear(2025)->year);
+        $this->assertSame(2026, PcbRules::forYear(2026)->year);
+        $this->assertSame(2027, PcbRules::forYear(2027)->year);
+        $this->assertSame(2027, PcbRules::forYear(2028)->year);
+        $this->assertFalse(PcbRules::isNewerThanReviewed(2027));
+        $this->assertTrue(PcbRules::isNewerThanReviewed(2028));
+    }
+
+    public function test_the_2027_rules_are_the_ones_lhdn_printed(): void
+    {
+        $rules = PcbRules::forYear(2027);
+        $this->assertSame(12000.0, $rules->individualRelief);
+        $this->assertSame(9000.0, PcbRules::forYear(2026)->individualRelief);
+        // Every B is the tax at the top of the band before it (spec p.16), checked here so a
+        // mistyped row cannot hide behind the edges above.
+        $tax = 0.0;
+        $previousUpper = 5000;
+        foreach ($rules->table as [$upper, $m, $r, $bCat13]) {
+            $this->assertSame($previousUpper, $m);
+            if ($m > 20000) {
+                $this->assertEqualsWithDelta($tax, (float) $bCat13, 0.001);
+            }
+            if ($upper !== PHP_INT_MAX) {
+                $tax = ($m > 20000 ? (float) $bCat13 : $tax) + ($upper - $m) * $r / 100;
+                $previousUpper = $upper;
+            }
+        }
     }
 }

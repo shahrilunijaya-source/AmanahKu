@@ -2802,6 +2802,13 @@ class PayrollController extends Controller
             currentOptionalDeductions: $ytd['currentOptionalDeductions'],
             currentAdditionalGrossYt: $yt,
             currentAdditionalEpfKt: $kt,
+            // The run's period year, never today's date: a December 2026 run re-processed
+            // in January 2027 keeps the 2026 rules, and its ∑Y/X/n above are 2026 too.
+            // ponytail: ITA s.25(1) (spec p.17 note) taxes pay in the year it is received,
+            // so December pay dated into January is strictly 2027 income. The whole PCB
+            // year (∑Y, n, CP39, EA) follows the period here; Payroll Process warns when
+            // the pay date falls in a later year than the period.
+            taxYear: (int) substr($period, 0, 4),
         );
     }
 
