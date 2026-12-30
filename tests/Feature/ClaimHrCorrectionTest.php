@@ -132,6 +132,24 @@ class ClaimHrCorrectionTest extends TestCase
             ->assertSee('Cancelled by the claimant')->assertDontSee('Cancelled by HR');
     }
 
+    public function test_a_claimant_cancel_after_an_hr_correction_names_the_claimant(): void
+    {
+        $claim = $this->claim(100, 'expense');
+        $this->as($this->hr)->post("/app/claims/{$claim->id}/hr-correct", ['amount' => 80, 'date' => '2026-12-05', 'hr_reason' => 'Receipt says RM 80'])->assertSessionHasNoErrors();
+        $this->as($this->staff)->post("/app/claims/{$claim->id}/cancel")->assertSessionHasNoErrors();
+
+        $this->assertSame('cancelled', $claim->fresh()->status);
+        $this->assertNull($claim->fresh()->hr_changed_at);
+        $this->assertTrue(AuditLog::where('action', 'HR corrected approved claim')->exists());
+        $this->as($this->staff)->get('/app/claims?tab=mine')->assertOk()
+            ->assertSee('You cancelled this claim.')->assertDontSee('Cancelled by HR');
+        $this->as($this->hr)->get('/app/claims?tab=all&pm=2026-12')->assertOk()
+            ->assertSee('Cancelled by the claimant')->assertDontSee('Cancelled by HR');
+        $csv = $this->as($this->hr)->get('/app/claims/export?pm=2026-12')->assertOk()->streamedContent();
+        $this->assertStringContainsString('by the claimant', $csv);
+        $this->assertStringNotContainsString('by HR', $csv);
+    }
+
     public function test_a_reason_is_required(): void
     {
         $claim = $this->claim();
