@@ -124,11 +124,19 @@ final class Xlsx
         // A column's label sits right over figures; a column without a single number (text, or
         // empty all the way down like unused remarks) keeps it left.
         $figures = [];
+        $counter = [];
         foreach ($rows as $row) {
             foreach ($row as $i => $value) {
                 $figures[$i] = ($figures[$i] ?? false) || is_int($value) || is_float($value);
+                $counter[$i] = ($counter[$i] ?? true) && ($value === null || is_int($value));
             }
         }
+        // A column of whole numbers only (the row number) is centred, clear of the name beside it.
+        $align = fn (int $i) => match (true) {
+            ! ($figures[$i] ?? false) => 'left',
+            $counter[$i] ?? false => 'center',
+            default => '',
+        };
         $text = array_map(fn (int $i) => ! ($figures[$i] ?? false), array_combine(array_keys($header), array_keys($header)));
         // A text column gets room to breathe even when it is empty all the way down.
         $cols = implode('', array_map(fn (int $w, int $i) => '<col min="'.($i + 1).'" max="'.($i + 1).'" width="'.max($text[$i] ?? false ? 14 : 6, min($w + 3, 45)).'" customWidth="1"/>', $widths, array_keys($widths)));
@@ -152,10 +160,12 @@ final class Xlsx
         $style = function (int $font, int $fillId, int $border, int $format, string $align = '', bool $wrap = false) use (&$xfs, &$xfOf): int {
             $key = "$font|$fillId|$border|$format|$align|".(int) $wrap;
             if (! isset($xfOf[$key])) {
-                $alignment = $align === '' && ! $wrap ? '' : '<alignment'.($align === '' ? '' : ' horizontal="'.$align.'"').' vertical="center"'.($wrap ? ' wrapText="1"' : '').'/>';
+                // Every cell centred vertically so text and figures share a line; left-aligned text gets a
+                // one-character indent, so it never touches the figure to its left.
+                $alignment = '<alignment'.($align === '' ? '' : ' horizontal="'.$align.'"'.($align === 'left' ? ' indent="1"' : '')).' vertical="center"'.($wrap ? ' wrapText="1"' : '').'/>';
                 $xfOf[$key] = count($xfs);
                 $xfs[] = '<xf numFmtId="'.$format.'" fontId="'.$font.'" fillId="'.$fillId.'" borderId="'.$border.'" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"'
-                    .($alignment === '' ? '/>' : ' applyAlignment="1">'.$alignment.'</xf>');
+                    .' applyAlignment="1">'.$alignment.'</xf>';
             }
 
             return $xfOf[$key];
@@ -191,16 +201,16 @@ final class Xlsx
             }
         }
         $xmlRows[] = self::styledRow($groupRow, $labels, fn (int $c) => $style(1, $fill($groupOf[$c] ?? $neutral), 0, 0, 'center'), true, ' ht="20" customHeight="1"');
-        $xmlRows[] = self::styledRow($headerRow, $header, fn (int $c) => $style(1, $fill('F7F6F2'), 1, 0, ($text[$c] ?? false) ? 'left' : 'right', true), true, ' ht="32" customHeight="1"');
+        $xmlRows[] = self::styledRow($headerRow, $header, fn (int $c) => $style(1, $fill('F7F6F2'), 1, 0, $align($c) === '' ? 'right' : $align($c), true), true, ' ht="32" customHeight="1"');
 
         foreach ($rows as $i => $row) {
-            $xmlRows[] = self::styledRow($headerRow + 1 + $i, $row + array_fill(0, $last + 1, null), function (int $c, $v) use ($style, $fill, $keyColumns, $groupOf, $tint, $money): int {
+            $xmlRows[] = self::styledRow($headerRow + 1 + $i, $row + array_fill(0, $last + 1, null), function (int $c, $v) use ($style, $fill, $keyColumns, $groupOf, $tint, $money, $align): int {
                 $key = in_array($c, $keyColumns, true);
 
-                return $style($key ? 1 : 0, $key ? $fill($tint($groupOf[$c])) : 0, 2, is_float($v) || $key ? $money : 0);
+                return $style($key ? 1 : 0, $key ? $fill($tint($groupOf[$c])) : 0, 2, is_float($v) || $key ? $money : 0, $align($c));
             });
         }
-        $xmlRows[] = self::styledRow($lastRow + 1, $totals + array_fill(0, $last + 1, null), fn (int $c, $v) => $style(1, $fill(in_array($c, $keyColumns, true) ? $groupOf[$c] : $neutral), 3, is_float($v) ? $money : 0), true, ' ht="20" customHeight="1"');
+        $xmlRows[] = self::styledRow($lastRow + 1, $totals + array_fill(0, $last + 1, null), fn (int $c, $v) => $style(1, $fill(in_array($c, $keyColumns, true) ? $groupOf[$c] : $neutral), 3, is_float($v) ? $money : 0, $align($c)), true, ' ht="20" customHeight="1"');
 
         $topLeft = self::column($frozenColumns).($headerRow + 1);
         $pane = $frozenColumns > 0

@@ -273,6 +273,13 @@ class PayrollExportTest extends TestCase
         $this->assertStringContainsString('horizontal="right"', $this->xfOf($styles, $this->styleOf($sheet, 'E6')));
         $this->assertStringContainsString('horizontal="left"', $this->xfOf($styles, $this->styleOf($sheet, 'B6')));
         $this->assertStringContainsString('horizontal="left"', $this->xfOf($styles, $this->styleOf($sheet, 'AA6')));
+        // A gap on both sides of the text columns: # centred, name and remarks indented.
+        $this->assertStringContainsString('horizontal="center"', $this->xfOf($styles, $this->styleOf($sheet, 'A7')));
+        $this->assertStringContainsString('horizontal="center"', $this->xfOf($styles, $this->styleOf($sheet, 'A6')));
+        foreach (['B6', 'B7', 'AA6', 'AA8', 'B9'] as $cell) {
+            $this->assertStringContainsString('indent="1"', $this->xfOf($styles, $this->styleOf($sheet, $cell)), $cell);
+        }
+        $this->assertStringNotContainsString('indent', $this->xfOf($styles, $this->styleOf($sheet, 'D7')));
         $this->assertStringContainsString('<top style="thin"><color rgb="FF1F1E1A"/></top><bottom style="double">', $styles);
         // Filter on the header row; name column and header rows frozen; A4 landscape, one page wide, header rows and page numbers on every page.
         $this->assertStringContainsString('<autoFilter ref="A6:AA8"/>', $sheet);
