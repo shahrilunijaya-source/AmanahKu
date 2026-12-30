@@ -43,8 +43,9 @@
                         <span x-text="$store.ui.lang==='en' ? 'Now' : 'Sekarang'">Now</span>: <b>RM {{ number_format((float) $c->amount, 2) }}</b> · {{ $c->date->format('d/m/Y') }}</p>
                     <template x-if="mode === 'correct'">
                         <div class="uj-hrc-grid">
-                            <label><span x-text="$store.ui.lang==='en' ? 'New amount (RM), lower only' : 'Jumlah baharu (RM), kurang sahaja'">New amount (RM), lower only</span>
-                                <input type="number" name="amount" step="0.01" min="0.01" max="{{ number_format((float) $c->amount, 2, '.', '') }}" value="{{ number_format((float) $c->amount, 2, '.', '') }}" required class="uj-lv-in"></label>
+                            <label><span x-text="$store.ui.lang==='en' ? 'New amount (RM)' : 'Jumlah baharu (RM)'">New amount (RM)</span>
+                                <input type="number" name="amount" step="0.01" min="0.01" max="{{ number_format((float) $c->amount, 2, '.', '') }}" value="{{ number_format((float) $c->amount, 2, '.', '') }}" required class="uj-lv-in" aria-describedby="hrc-amt-{{ $c->id }}">
+                                <small id="hrc-amt-{{ $c->id }}" class="uj-hrc-hint" x-text="$store.ui.lang==='en' ? 'Can only go down' : 'Boleh dikurangkan sahaja'">Can only go down</small></label>
                             <label><span x-text="$store.ui.lang==='en' ? 'Receipt date' : 'Tarikh resit'">Receipt date</span>
                                 <input type="date" name="date" value="{{ $c->date->toDateString() }}" required class="uj-lv-in"></label>
                         </div>
@@ -74,7 +75,8 @@
             .uj-hrc-dlg h2 { font-size: 16px; font-weight: 600; color: var(--ink); margin: 0; }
             .uj-hrc-dlg label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
             .uj-hrc-now { margin: 0; font-size: 13px; color: var(--ink); line-height: 1.5; }
-            .uj-hrc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+            .uj-hrc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+            .uj-hrc-hint { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
             .uj-hrc-eff { margin: 0; font-size: 12.5px; color: var(--info); line-height: 1.45; }
             .uj-hrc-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
             .uj-hrc-btns button { height: 38px; padding: 0 18px; font-size: 13px; }
