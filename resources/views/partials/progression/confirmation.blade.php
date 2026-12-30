@@ -7,7 +7,7 @@
         $row = 'display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:8px 0;border-bottom:1px solid var(--hairline);';
     @endphp
     {{-- One card: the date on record and the way to take it back. The reason is asked in the dialog. --}}
-    <div x-data="{ open: false }" data-undo-card style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:16px 18px;border-radius:10px;margin-bottom:24px;{{ $onProbation ? 'background:var(--amber-tint);border:1px solid var(--amber-line);' : 'background:#fff;border:1px solid var(--hairline);' }}">
+    <div x-data="{ open: false }" data-undo-card style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:16px 18px;border-radius:10px;margin-bottom:2px;{{ $onProbation ? 'background:var(--amber-tint);border:1px solid var(--amber-line);' : 'background:#fff;border:1px solid var(--hairline);' }}">
         <div style="flex:999 1 280px;min-width:0;">
             <div style="font-size:11.5px;color:var(--muted);">{!! $L('Confirmation date on record', 'Tarikh pengesahan direkodkan') !!}</div>
             <div style="font-size:19px;font-weight:600;color:var(--ink);margin:2px 0 3px;">{{ $date }}</div>
@@ -50,9 +50,9 @@
     <p style="font-size:12.5px;color:var(--muted);margin:0;">{!! $L('Only staff on probation can be confirmed.', 'Hanya pekerja dalam percubaan boleh disahkan.') !!}{{ $selected->confirmed_at ? ' · '.$selected->confirmed_at->format('d/m/Y') : '' }}</p>
     @endunless
 @else
-@if ($hasUndo)<div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.6px;margin-bottom:12px;">{!! $L('Confirm this person', 'Sahkan pekerja') !!}</div>@endif
 <form method="post" action="{{ route('progression.confirm', $selected) }}" style="display:flex;flex-direction:column;gap:16px;">
     @csrf
+    @if ($hasUndo)<div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.6px;">{!! $L('Confirm this person', 'Sahkan pekerja') !!}</div>@endif
     @if ($errors->any())<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}</div>@endif
     <div style="max-width:320px;"><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;">{!! $L('Date Confirmed', 'Tarikh Disahkan') !!} *</label><input type="date" name="confirmed_on" required value="{{ old('confirmed_on', now()->toDateString()) }}" style="{{ $fs }}" /></div>
     @include('partials.progression.current-vs-new')
