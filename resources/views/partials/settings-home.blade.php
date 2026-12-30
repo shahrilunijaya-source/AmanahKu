@@ -30,6 +30,28 @@
         </div>
     </div>
 
+    @if (! empty($settingsYearly))
+        {{-- Every year: the jobs HR does once a year, first under the search. Amber only when a
+             person must act (next year's holidays missing from 1 October). --}}
+        <section class="uj-card uj-sh-yr" id="yearly" aria-labelledby="yearly-h" data-yearly>
+            <div class="uj-sh-yrhead">
+                <h3 id="yearly-h" x-text="$store.ui.lang==='en' ? 'Every year' : 'Setiap tahun'">Every year</h3>
+                <p x-text="$store.ui.lang==='en' ? @js('Check these before the new year starts. Today is '.now()->format('j M Y').'.') : @js('Semak sebelum tahun baharu bermula. Hari ini '.now()->locale('ms')->translatedFormat('j M Y').'.')">Check these before the new year starts. Today is {{ now()->format('j M Y') }}.</p>
+            </div>
+            <div class="uj-sh-yrgrid">
+                @foreach ($settingsYearly as $card)
+                    <div class="uj-sh-yc {{ $card['act'] ? 'act' : '' }}" data-yearly-card="{{ $card['key'] }}">
+                        <span class="k" x-text="$store.ui.lang==='en' ? @js($card['label'][0]) : @js($card['label'][1])">{{ $card['label'][0] }}</span>
+                        <span class="t1" x-text="$store.ui.lang==='en' ? @js($card['title'][0]) : @js($card['title'][1])">{{ $card['title'][0] }}</span>
+                        @if ($card['act'])<span class="st">{!! $warnIcon !!}<span x-text="$store.ui.lang==='en' ? 'Needs action' : 'Perlu tindakan'">Needs action</span></span>@endif
+                        <span class="t2" x-text="$store.ui.lang==='en' ? @js($card['text'][0]) : @js($card['text'][1])">{{ $card['text'][0] }}</span>
+                        <a href="{{ \App\Support\SettingsHome::url($card['row']) }}" class="{{ $card['act'] ? 'uj-btn-primary' : 'uj-btn-ghost' }} uj-sh-btn" x-text="$store.ui.lang==='en' ? @js($card['button'][0]) : @js($card['button'][1])">{{ $card['button'][0] }}</a>
+                    </div>
+                @endforeach
+            </div>
+        </section>
+    @endif
+
     <div class="uj-sh-pairs">
         @foreach ($settingsGroups as $pair)
             @foreach ($pair as $group)

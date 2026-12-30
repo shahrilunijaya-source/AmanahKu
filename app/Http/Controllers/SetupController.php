@@ -278,10 +278,11 @@ class SetupController extends Controller
                 'setupComplete' => $progress->completed_at !== null,
                 'setupCompletedAt' => $progress->completed_at,
                 'settingsGroups' => $groups = SettingsHome::groups($request),
-                'settingsValues' => app(SettingsValues::class)->for(
+                'settingsValues' => ($values = app(SettingsValues::class))->for(
                     app(CurrentTenant::class)->get(),
                     collect($groups)->flatten(1)->pluck('rows')->flatten(1)->pluck('id')->all(),
                 ),
+                'settingsYearly' => $values->yearly(app(CurrentTenant::class)->get()),
             ];
         }
 

@@ -454,7 +454,7 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertTrue($v['holidays']['warn']);
     }
 
-    public function test_settings_values_load_in_three_queries(): void
+    public function test_settings_values_load_in_five_queries(): void
     {
         $this->allModulesOn();
         $this->member('hr');
@@ -464,13 +464,19 @@ class CompanySettingsHomeTest extends TestCase
 
         DB::flushQueryLog();
         DB::enableQueryLog();
-        $values = app(SettingsValues::class)->for($this->tenant, array_keys(SettingsHome::ROWS));
+        $reader = app(SettingsValues::class);
+        $values = $reader->for($this->tenant, array_keys(SettingsHome::ROWS));
+        $valueQueries = count(DB::getQueryLog());
+        $reader->yearly($this->tenant);
         $queries = count(DB::getQueryLog());
         DB::disableQueryLog();
 
         $this->assertCount(37, $values);
         // One SELECT of sub-selects for every count, the work-day rules, the meeting settings.
-        $this->assertSame(3, $queries);
+        $this->assertSame(3, $valueQueries);
+        // The yearly strip reuses those counts: + the leave types that carry forward, and the
+        // Saturday rule when there are working Saturdays to describe (none here).
+        $this->assertSame(4, $queries);
     }
 
     public function test_required_two_factor_and_an_active_incident_read_as_such(): void
@@ -485,5 +491,75 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertSame('2FA: wajib · Passkey: pilihan', $v['security']['ms']);
         $this->assertSame('Active until 30 Dec, 18:00', $v['inc']['en']);
         $this->assertSame('Aktif hingga 30 Dis, 18:00', $v['inc']['ms']);
+    }
+
+    // ── Step 4: the "Every year" strip ────────────────────────────────────────
+
+    /** @return array<string, array<string, mixed>> the yearly cards on the page, by key. */
+    private function yearly(): array
+    {
+        return collect($this->as(User::where('email', 'hr@example.com')->first() ?? $this->member('hr'))
+            ->get('/app/setup')->assertOk()->viewData('settingsYearly'))->keyBy('key')->all();
+    }
+
+    public function test_every_year_strip_says_what_the_data_says(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        $t = $this->tenant;
+        app(FeatureManager::class)->setTenant($t, 'claims.medical_last_date', '2027-01-31');
+        WorkDayRule::factory()->create(['tenant_id' => $t->id, 'start_time' => '10:00', 'end_time' => '14:00']);
+        LeaveType::create(['tenant_id' => $t->id, 'name' => 'Annual', 'entitlement' => 14, 'max_carry_forward' => 7]);
+        LeaveType::create(['tenant_id' => $t->id, 'name' => 'Medical', 'entitlement' => 14]);
+        PublicHoliday::create(['tenant_id' => $t->id, 'name' => 'New Year', 'date' => '2027-01-01']);
+        PublicHoliday::create(['tenant_id' => $t->id, 'name' => 'Labour Day', 'date' => '2027-05-01']);
+
+        $cards = $this->yearly();
+
+        $this->assertSame(['holidays', 'saturdays', 'leave', 'claims'], array_keys($cards));
+        $this->assertFalse($cards['holidays']['act']);
+        $this->assertSame(['2027 holidays are in', 'Cuti umum 2027 sudah ada'], $cards['holidays']['title']);
+        $this->assertSame('2027 has 2 public holidays. Check the list before 1 January.', $cards['holidays']['text'][0]);
+        $this->assertSame(['2027 has 12 working Saturdays, one a month, 10:00 to 14:00.', '2027 ada 12 Sabtu bekerja, satu sebulan, 10:00 hingga 14:00.'], $cards['saturdays']['text']);
+        $this->assertSame('The leave year is the calendar year. Annual carries forward up to 7 days. The other type carries none.', $cards['leave']['text'][0]);
+        $this->assertSame('Tahun cuti ialah tahun kalendar. Annual dibawa ke hadapan sehingga 7 hari. 1 jenis lain tidak dibawa.', $cards['leave']['text'][1]);
+        $this->assertSame(['RM 500 for each person this year. Last receipt date: 31 Jan 2027.', 'RM 500 bagi setiap orang tahun ini. Resit terakhir: 31 Jan 2027.'], $cards['claims']['text']);
+        $this->assertSame('special', $cards['saturdays']['row']);
+    }
+
+    public function test_from_october_missing_next_year_holidays_turn_the_first_card_amber(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        PublicHoliday::create(['tenant_id' => $this->tenant->id, 'name' => 'Christmas Day', 'date' => '2026-12-25']);
+
+        $html = $this->as($this->member('hr'))->get('/app/setup')->assertOk();
+        $card = collect($html->viewData('settingsYearly'))->firstWhere('key', 'holidays');
+
+        $this->assertTrue($card['act']);
+        $this->assertSame(['Add 2027 holidays', 'Tambah cuti umum 2027'], $card['title']);
+        $this->assertSame('2026 has 1 holiday. 2027 has none yet. Add them before 1 January.', $card['text'][0]);
+        $html->assertSee('Needs action')->assertSee('uj-btn-primary uj-sh-btn', false);
+    }
+
+    public function test_before_october_the_strip_looks_at_this_year(): void
+    {
+        $this->travelTo(now()->setDate(2026, 6, 15));
+        $this->finishSetup();
+        PublicHoliday::create(['tenant_id' => $this->tenant->id, 'name' => 'National Day', 'date' => '2026-08-31']);
+
+        $card = $this->yearly()['holidays'];
+
+        $this->assertFalse($card['act']);
+        $this->assertSame('2026 has 1 public holiday.', $card['text'][0]);
+    }
+
+    public function test_cards_of_a_module_that_is_off_are_left_out(): void
+    {
+        $this->finishSetup();
+        app(FeatureManager::class)->setTenant($this->tenant, 'module.claims', false);
+
+        // Claims Settings is off with the claims module; Leave Setup has no module gate.
+        $this->assertSame(['holidays', 'saturdays', 'leave'], array_keys($this->yearly()));
     }
 }

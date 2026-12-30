@@ -24,6 +24,7 @@ use App\Models\RecurringTask;
 use App\Models\StaffLevel;
 use App\Models\Tenant;
 use App\Models\TimesheetCategory;
+use App\Models\WorkDayRule;
 use App\Models\WorkSite;
 use App\Services\FeatureManager;
 use App\Services\Payroll\AccountingJournal;
@@ -47,6 +48,12 @@ final class SettingsValues
     private const DAYS_EN = [1 => 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
     private const DAYS_MS = [1 => 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu', 'Ahad'];
+
+    /** @var array<int, array<string, mixed>> counts per tenant, read once per page */
+    private array $counts = [];
+
+    /** @var array<int, WorkWeek> one WorkWeek per tenant, so its rules are read once */
+    private array $weeks = [];
 
     public function __construct(private readonly FeatureManager $features) {}
 
@@ -80,6 +87,12 @@ final class SettingsValues
      * @return array<string, mixed>
      */
     private function counts(Tenant $tenant, CarbonImmutable $today): array
+    {
+        return $this->counts[$tenant->id] ??= $this->readCounts($tenant, $today);
+    }
+
+    /** @return array<string, mixed> */
+    private function readCounts(Tenant $tenant, CarbonImmutable $today): array
     {
         $count = fn ($query) => $query->selectRaw('count(*)');
         $row = DB::query()
@@ -186,6 +199,122 @@ final class SettingsValues
         };
     }
 
+    /**
+     * The "Every year" strip: next year's holidays and working Saturdays (this year's
+     * before 1 October), carry forward per leave type, and the medical claim limit. Only
+     * what the data says; a card whose screen is off for the company is left out.
+     *
+     * @return list<array{key:string,row:string,label:array{0:string,1:string},title:array{0:string,1:string},text:array{0:string,1:string},button:array{0:string,1:string},act:bool}>
+     */
+    public function yearly(Tenant $tenant, ?CarbonImmutable $today = null): array
+    {
+        $today ??= CarbonImmutable::now();
+        $c = $this->counts($tenant, $today);
+        $year = SettingsHome::focusYear($today);
+        $ahead = $year > $today->year;
+        $cards = [];
+
+        if ($this->features->screenAllowed($tenant, 'leave-setup')) {
+            $focus = (int) ($ahead ? $c['hol_next'] : $c['hol_this']);
+            $missing = $ahead && $focus === 0;
+            $cards[] = $missing
+                ? ['key' => 'holidays', 'row' => 'holidays', 'act' => true,
+                    'label' => ['Public holidays', 'Cuti umum'],
+                    'title' => ["Add {$year} holidays", "Tambah cuti umum {$year}"],
+                    'text' => [$today->year.' has '.$c['hol_this'].' '.((int) $c['hol_this'] === 1 ? 'holiday' : 'holidays').'. '.$year.' has none yet. Add them before 1 January.', $today->year.' ada '.$c['hol_this'].' cuti. '.$year.' belum ada. Tambah sebelum 1 Januari.'],
+                    'button' => ['Add holidays', 'Tambah cuti umum']]
+                : ['key' => 'holidays', 'row' => 'holidays', 'act' => false,
+                    'label' => ['Public holidays', 'Cuti umum'],
+                    'title' => $focus > 0 ? ["{$year} holidays are in", "Cuti umum {$year} sudah ada"] : ["{$year} holidays", "Cuti umum {$year}"],
+                    'text' => $focus > 0
+                        ? ["{$year} has {$focus} public ".($focus === 1 ? 'holiday' : 'holidays').'.'.($ahead ? ' Check the list before 1 January.' : ''), "Cuti umum {$year} ada {$focus}.".($ahead ? ' Semak senarai sebelum 1 Januari.' : '')]
+                        : ["{$year} has no public holidays yet.", "{$year} belum ada cuti umum."],
+                    'button' => ['Check holidays', 'Semak cuti umum']];
+        }
+
+        $cards[] = ['key' => 'saturdays', 'row' => 'special', 'act' => false,
+            'label' => ['Working Saturdays', 'Sabtu bekerja'], 'title' => ['Working Saturdays', 'Sabtu bekerja'],
+            'text' => $this->saturdayText($tenant, $year), 'button' => ['Check rules', 'Semak peraturan']];
+
+        if ($this->features->screenAllowed($tenant, 'leave-setup')) {
+            $cards[] = ['key' => 'leave', 'row' => 'ltypes', 'act' => false,
+                'label' => ['Leave year', 'Tahun cuti'], 'title' => ['Leave and carry forward', 'Cuti dan bawa ke hadapan'],
+                'text' => $this->carryForwardText((int) $c['ltypes']), 'button' => ['Check leave types', 'Semak jenis cuti']];
+        }
+
+        if ($this->features->screenAllowed($tenant, 'claims-settings')) {
+            $cap = $this->rm($this->features->value($tenant, 'claims.medical_cap'));
+            $last = $this->features->value($tenant, 'claims.medical_last_date');
+            $cards[] = ['key' => 'claims', 'row' => 'medcap', 'act' => false,
+                'label' => ['Claims', 'Tuntutan'], 'title' => ['Medical claim limit', 'Had tuntutan perubatan'],
+                'text' => [
+                    $cap.' for each person this year.'.(filled($last) ? ' Last receipt date: '.Carbon::parse($last)->format('j M Y').'.' : ''),
+                    $cap.' bagi setiap orang tahun ini.'.(filled($last) ? ' Resit terakhir: '.Carbon::parse($last)->locale('ms')->translatedFormat('j M Y').'.' : ''),
+                ],
+                'button' => ['Check claims', 'Semak tuntutan']];
+        }
+
+        return $cards;
+    }
+
+    /**
+     * "2027 has 12 working Saturdays, one a month, 10:00 to 14:00." The rhythm and hours
+     * are named only when one every-month Saturday rule makes them.
+     *
+     * @return array{0:string,1:string}
+     */
+    private function saturdayText(Tenant $tenant, int $year): array
+    {
+        $n = $this->saturdayCount($tenant, $year);
+        if ($n === 0) {
+            return ["{$year} has no working Saturdays.", "{$year} tiada Sabtu bekerja."];
+        }
+
+        $rules = WorkDayRule::query()->where('weekday', 6)->whereNull('month')->get();
+        $en = "{$year} has {$n} working ".($n === 1 ? 'Saturday' : 'Saturdays');
+        $ms = "{$year} ada {$n} Sabtu bekerja";
+        if ($rules->count() === 1 && ! in_array(6, $this->week($tenant)->workingDays(), true)) {
+            $rule = $rules->first();
+            $k = count((array) $rule->weeks);
+            $words = [1 => ['one', 'satu'], 2 => ['two', 'dua'], 3 => ['three', 'tiga'], 4 => ['four', 'empat']];
+            if (isset($words[$k])) {
+                $en .= ', '.$words[$k][0].' a month';
+                $ms .= ', '.$words[$k][1].' sebulan';
+            }
+            $en .= ', '.$rule->startHhmm().' to '.$rule->endHhmm();
+            $ms .= ', '.$rule->startHhmm().' hingga '.$rule->endHhmm();
+        }
+
+        return [$en.'.', $ms.'.'];
+    }
+
+    /**
+     * Carry forward is set per leave type (max_carry_forward); the card names the types
+     * that carry and never gives one number for all.
+     *
+     * @return array{0:string,1:string}
+     */
+    private function carryForwardText(int $types): array
+    {
+        $carry = LeaveType::query()->where('max_carry_forward', '>', 0)->orderBy('name')->get(['name', 'max_carry_forward']);
+        $en = 'The leave year is the calendar year.';
+        $ms = 'Tahun cuti ialah tahun kalendar.';
+        if ($carry->isEmpty()) {
+            return [$en.' No leave type carries forward.', $ms.' Tiada jenis cuti dibawa ke hadapan.'];
+        }
+
+        $days = fn ($t) => rtrim(rtrim(number_format((float) $t->max_carry_forward, 1), '0'), '.');
+        $en .= ' '.$carry->map(fn ($t) => $t->name.' carries forward up to '.$days($t).' days')->implode(', ').'.';
+        $ms .= ' '.$carry->map(fn ($t) => $t->name.' dibawa ke hadapan sehingga '.$days($t).' hari')->implode(', ').'.';
+        $others = $types - $carry->count();
+        if ($others > 0) {
+            $en .= ' '.($others === 1 ? 'The other type carries none.' : "The other {$others} types carry none.");
+            $ms .= " {$others} jenis lain tidak dibawa.";
+        }
+
+        return [$en, $ms];
+    }
+
     /** @param array<string, mixed> $c */
     private function reactionsOn(array $c): int
     {
@@ -241,7 +370,7 @@ final class SettingsValues
     /** "Monday to Friday" for a run of days, otherwise the days listed. */
     private function workWeek(Tenant $tenant): array
     {
-        $days = WorkWeek::for($tenant)->workingDays();
+        $days = $this->week($tenant)->workingDays();
         if ($days === []) {
             return ['en' => 'No working days', 'ms' => 'Tiada hari bekerja'];
         }
@@ -252,25 +381,36 @@ final class SettingsValues
             : ['en' => implode(', ', array_map(fn ($d) => self::DAYS_EN[$d], $days)), 'ms' => implode(', ', array_map(fn ($d) => self::DAYS_MS[$d], $days))];
     }
 
-    /**
-     * Saturdays that are working days in the year, by the same rules the leave and
-     * timesheet counts use (WorkWeek: special-day rules, a listed Saturday, legacy TOT).
-     *
-     * @return array{en:string,ms:string}
-     */
-    public function saturdays(Tenant $tenant, int $year): array
+    /** @return array{en:string,ms:string} "12 Saturdays in 2027". */
+    private function saturdays(Tenant $tenant, int $year): array
     {
-        $week = WorkWeek::for($tenant);
-        $n = 0;
-        for ($day = CarbonImmutable::create($year, 1, 1)->next(CarbonImmutable::SATURDAY)->subWeek(); $day->year <= $year; $day = $day->addWeek()) {
-            if ($day->year === $year && $week->isWorkingDay($day)) {
-                $n++;
-            }
-        }
+        $n = $this->saturdayCount($tenant, $year);
 
         return $n === 0
             ? ['en' => 'No working Saturdays in '.$year, 'ms' => 'Tiada Sabtu bekerja pada '.$year]
             : ['en' => $n.' '.($n === 1 ? 'Saturday' : 'Saturdays').' in '.$year, 'ms' => $n.' Sabtu pada '.$year];
+    }
+
+    /**
+     * Saturdays that are working days in the year, by the same rules the leave and
+     * timesheet counts use (WorkWeek: special-day rules, a listed Saturday, legacy TOT).
+     */
+    private function saturdayCount(Tenant $tenant, int $year): int
+    {
+        $week = $this->week($tenant);
+        $n = 0;
+        for ($day = CarbonImmutable::create($year, 1, 1)->modify('first saturday of january '.$year); $day->year === $year; $day = $day->addWeek()) {
+            if ($week->isWorkingDay($day)) {
+                $n++;
+            }
+        }
+
+        return $n;
+    }
+
+    private function week(Tenant $tenant): WorkWeek
+    {
+        return $this->weeks[$tenant->id] ??= WorkWeek::for($tenant);
     }
 
     /** "2026: 18 · 2027: 15"; from 1 October an empty next year is amber. */
