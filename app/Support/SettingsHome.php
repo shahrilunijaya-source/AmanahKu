@@ -121,22 +121,31 @@ final class SettingsHome
     }
 
     /**
-     * The year the yearly jobs look at: next year from 1 October (HR prepares it in the
-     * last quarter), this year before that.
+     * The month from which the yearly jobs look at next year: 1 November, the same day the
+     * HR bell (YearlySetupReminder on feat/small-improvements-2027) starts.
      */
+    public const NEXT_YEAR_FROM_MONTH = 11;
+
+    /** The year the yearly jobs look at: next year from 1 November, this year before that. */
     public static function focusYear(?CarbonInterface $today = null): int
     {
         $today ??= now();
 
-        return $today->month >= 10 ? $today->year + 1 : $today->year;
+        return self::lookingAhead($today) ? $today->year + 1 : $today->year;
     }
 
-    /** True from 1 October while next year has no public holiday yet (the amber reminder). */
+    /** True from 1 November: HR prepares next year. */
+    public static function lookingAhead(?CarbonInterface $today = null): bool
+    {
+        return ($today ?? now())->month >= self::NEXT_YEAR_FROM_MONTH;
+    }
+
+    /** True from 1 November while next year has no public holiday yet (the amber reminder). */
     public static function nextYearHolidaysMissing(?CarbonInterface $today = null): bool
     {
         $today ??= now();
 
-        return $today->month >= 10 && ! PublicHoliday::whereYear('date', $today->year + 1)->exists();
+        return self::lookingAhead($today) && ! PublicHoliday::whereYear('date', $today->year + 1)->exists();
     }
 
     /**

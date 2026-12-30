@@ -84,7 +84,7 @@
 
     @if (! empty($settingsYearly))
         {{-- Every year: the jobs HR does once a year, first under the search. Amber only when a
-             person must act (next year's holidays missing from 1 October). --}}
+             person must act (next year's holidays missing from 1 November). --}}
         <section class="uj-card uj-sh-yr" id="yearly" aria-labelledby="yearly-h" data-yearly>
             <div class="uj-sh-yrhead">
                 <h3 id="yearly-h" x-text="$store.ui.lang==='en' ? 'Every year' : 'Setiap tahun'">Every year</h3>
