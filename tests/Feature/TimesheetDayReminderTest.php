@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Console\Commands\TimesheetReminder;
 use App\Models\AppNotification;
 use App\Models\Branch;
 use App\Models\Employee;
@@ -19,6 +20,7 @@ use App\Notifications\AppNotificationMail;
 use App\Tenancy\CurrentTenant;
 use App\Timesheet\DayReminder;
 use App\Timesheet\WeekWriter;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
@@ -26,6 +28,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -547,6 +550,93 @@ class TimesheetDayReminderTest extends TestCase
         $this->assertSame('Timesheet for Thursday, 31 Dec has not been submitted yet', $line['en']);
         $this->assertSame('Lembaran Masa Khamis, 31 Dis belum dihantar', $line['ms']);
         $this->assertStringContainsString('day=2026-12-31', $line['url']);
+    }
+
+    public function test_leave_approved_after_the_bell_clears_the_row_on_the_next_run(): void
+    {
+        $e = $this->staff();
+        $other = $this->staff();
+        $this->setDay('2026-07-23', '17:50:00');
+        $this->runBell();
+        $this->assertCount(1, $this->rows($e));
+
+        $this->leave($e, '2026-07-23');
+        $this->setDay('2026-07-23', '17:55:00');
+        $this->runBell();
+
+        $this->assertNotNull($this->rows($e)->sole()->read_at);
+        $this->assertNull($this->rows($other)->sole()->read_at);
+    }
+
+    public function test_a_shift_that_crosses_midnight_gets_no_bell(): void
+    {
+        $night = $this->staff([], null, Branch::create([
+            'tenant_id' => $this->tenant->id, 'name' => 'Night', 'radius_m' => 100, 'work_start' => '22:00:00', 'work_end' => '06:00:00',
+        ]));
+
+        foreach (['17:50:00', '18:30:00', '21:55:00'] as $time) {
+            $this->setDay('2026-07-23', $time);
+            $this->runBell();
+        }
+
+        $this->assertCount(0, $this->rows($night));
+    }
+
+    public function test_clear_does_nothing_without_a_company_and_never_touches_another_company(): void
+    {
+        $other = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'initials' => 'BE']);
+        $e = $this->staff();
+        $this->setDay('2026-07-23', '17:50:00');
+        $this->runBell();
+
+        app(CurrentTenant::class)->set(null);
+        app(DayReminder::class)->clear($e, Carbon::parse('2026-07-23'));
+        $this->assertNull($this->rows($e)->sole()->read_at);
+
+        app(CurrentTenant::class)->set($other);
+        app(DayReminder::class)->clear($e, Carbon::parse('2026-07-23'));
+        $this->assertNull($this->rows($e)->sole()->read_at);
+
+        app(CurrentTenant::class)->set($this->tenant);
+        app(DayReminder::class)->clear($e, Carbon::parse('2026-07-23'));
+        $this->assertNotNull($this->rows($e)->sole()->read_at);
+    }
+
+    public function test_a_duplicate_row_for_one_person_does_not_stop_the_rest_of_the_company(): void
+    {
+        $first = $this->staff();
+        $second = $this->staff();
+        AppNotification::creating(function (AppNotification $n) use ($first): void {
+            if ($n->user_id === $first->user_id) {
+                throw new UniqueConstraintViolationException('sqlite', 'insert into app_notifications', [], new \Exception('UNIQUE constraint failed'));
+            }
+        });
+        Log::spy();
+
+        $this->setDay('2026-07-23', '17:50:00');
+        $this->runBell();
+
+        $this->assertCount(1, $this->rows($second));
+        Log::shouldNotHaveReceived('error');
+    }
+
+    public function test_someone_who_got_the_friday_reminder_today_gets_no_daily_bell(): void
+    {
+        $reminded = $this->staff();
+        $other = $this->staff();
+        $this->setDay('2026-07-24', '17:00:00'); // Friday
+        AppNotification::send($reminded->user_id, TimesheetReminder::TITLE, 'x', null);
+
+        $this->setDay('2026-07-24', '17:50:00');
+        $this->runBell();
+
+        $this->assertCount(0, $this->rows($reminded));
+        $this->assertCount(1, $this->rows($other));
+
+        // Not carried to another day: Friday's reminder does not silence Thursday-style bells next week.
+        $this->setDay('2026-07-31', '17:50:00');
+        $this->runBell();
+        $this->assertCount(1, $this->rows($reminded));
     }
 
     public function test_mail_class_is_never_used(): void

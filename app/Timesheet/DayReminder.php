@@ -8,6 +8,7 @@ use App\Attendance\ScheduleResolver;
 use App\Models\AppNotification;
 use App\Models\Employee;
 use App\Models\TimesheetDay;
+use App\Tenancy\CurrentTenant;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -119,13 +120,21 @@ final class DayReminder
         return null;
     }
 
-    /** "H:i" of today's bell for this person: 15 minutes before the shift ends when it ends by 18:00, else 18:00. */
-    public function bellTime(Employee $employee, CarbonInterface $day): string
+    /**
+     * "H:i" of today's bell for this person: 15 minutes before the shift ends when it ends by
+     * 18:00, else 18:00. Null for a shift that crosses midnight: no bell, the line after the
+     * next clock in covers that person.
+     */
+    public function bellTime(Employee $employee, CarbonInterface $day): ?string
     {
         $site = $this->resolver->resolve($employee, $day);
         $end = $site->workEnd;
 
-        if ($end === null || ($site->workStart !== null && $end < $site->workStart) || $end > self::LATEST_BELL) {
+        if ($end !== null && $site->workStart !== null && $end < $site->workStart) {
+            return null;
+        }
+
+        if ($end === null || $end > self::LATEST_BELL) {
             return self::LATEST_BELL;
         }
 
@@ -143,11 +152,14 @@ final class DayReminder
     /** Mark that day's bell row read, once the day is submitted. A row that never existed is fine. */
     public function clear(Employee $employee, CarbonInterface $day): void
     {
-        if ($employee->user_id === null) {
+        $tenantId = app(CurrentTenant::class)->id();
+
+        if ($employee->user_id === null || $tenantId === null) {
             return;
         }
 
         AppNotification::query()
+            ->where('tenant_id', $tenantId)
             ->where('user_id', $employee->user_id)
             ->where('dedupe_key', self::key(CarbonImmutable::parse($day)))
             ->whereNull('read_at')
