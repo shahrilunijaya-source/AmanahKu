@@ -136,4 +136,12 @@ class ProfileHeaderTest extends TestCase
 
         $this->get("/app/profile?emp={$s->id}")->assertOk()->assertSee('data-completion-basis', false)->assertSee('bahagian lengkap');
     }
+
+    public function test_overview_has_the_open_documents_link_for_a_full_profile_viewer(): void
+    {
+        $this->actor('hr');
+        $s = $this->subject();
+
+        $this->get("/app/profile?emp={$s->id}")->assertOk()->assertSee('data-open-documents', false);
+    }
 }

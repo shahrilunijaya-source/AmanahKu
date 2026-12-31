@@ -252,7 +252,7 @@
                             @unless ($screen === 'dash' || ($bareHead ?? false))
                                 @include('partials.settings-back')
                                 @if ($screen === 'profile' && ! request()->query(\App\Support\SettingsHome::FROM))
-                                    <a href="{{ route('app.screen', 'directory') }}" class="uj-set-back" data-profile-back style="display:inline-flex;align-items:center;gap:6px;min-height:32px;margin-bottom:4px;font-size:12.5px;color:var(--muted);text-decoration:none;">
+                                    <a href="{{ route('app.screen', 'directory') }}" class="uj-set-back" data-profile-back style="display:inline-flex;align-items:center;gap:6px;margin-bottom:4px;font-size:12.5px;color:var(--muted);text-decoration:none;">
                                         <svg viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round"><path d="M15 6l-6 6 6 6"/></svg>
                                         <span x-text="$store.ui.lang==='en' ? 'Directory' : 'Direktori'">Directory</span>
                                     </a>

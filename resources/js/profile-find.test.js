@@ -21,3 +21,10 @@ test('every word of the query must match', () => {
     expect(matches(f, 'bank akaun')).toBe(true);
     expect(matches(f, 'bank salary')).toBe(false);
 });
+
+test('short words match whole words only: ic does not find Certificate, tel does not find Hotel', () => {
+    expect(matches({ labels: ['Certificate', 'Sijil'], value: 'Office' }, 'nric')).toBe(false);
+    expect(matches({ labels: ['NRIC', 'No. KP'], value: '900101' }, 'ic')).toBe(true);
+    expect(matches({ labels: ['Hotel', 'Hotel'], value: '' }, 'tel')).toBe(false);
+    expect(matches({ labels: ['Phone', 'Telefon'], value: '012' }, 'tel')).toBe(true);
+});

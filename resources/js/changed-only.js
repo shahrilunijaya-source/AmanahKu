@@ -24,7 +24,37 @@ export function changedNames(snapshot, current) {
     return Object.keys(current).filter((name) => snapshot[name] !== current[name]);
 }
 
+/**
+ * Keyboard: Edit moves focus to the first field of its card, and Cancel (or Escape on a card with no changes) puts it back
+ * on the Edit button, so nobody is left on the page body.
+ */
+function watchEditFocus() {
+    const editButtons = new WeakMap();
+    document.addEventListener('click', (e) => {
+        const edit = e.target.closest('[data-edit-card]');
+        const card = edit?.closest('[data-card]');
+        if (card) {
+            editButtons.set(card, edit);
+            setTimeout(() => card.querySelector('form input:not([type=hidden]):not([disabled]), form select:not([disabled]), form textarea:not([disabled])')?.focus(), 80);
+
+            return;
+        }
+        const cancel = e.target.closest('[data-card-bar] button[type=reset]');
+        const done = cancel?.closest('[data-card]');
+        if (done) {
+            setTimeout(() => editButtons.get(done)?.focus(), 80);
+        }
+    });
+    document.addEventListener('keydown', (e) => {
+        const form = e.key === 'Escape' && e.target.closest ? e.target.closest('form[data-card-form], form[data-changed-only]') : null;
+        if (form && form.dataset.dirty !== 'true') {
+            form.querySelector('[data-card-bar] button[type=reset]')?.click();
+        }
+    });
+}
+
 export function registerChangedOnly(Alpine) {
+    watchEditFocus();
     Alpine.data('changedOnly', () => ({
         snapshot: {},
         was: {},

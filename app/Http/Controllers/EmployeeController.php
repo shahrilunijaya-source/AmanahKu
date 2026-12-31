@@ -103,7 +103,7 @@ class EmployeeController extends Controller
         $this->nullifyEmptyFks($request);
 
         $data = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
+            'name' => ['sometimes', 'required', 'string', 'max:120'],
             'nickname' => ['nullable', 'string', 'max:60'],
             // Active-only, tenant-scoped uniqueness (AK-DB-03), ignoring this row itself.
             // Once the row has a login the address is also the username, so it must clear
@@ -138,8 +138,11 @@ class EmployeeController extends Controller
                     }
                 },
             ],
-            'status' => ['required', 'in:active,probation,on_leave,resigned'],
+            'status' => ['sometimes', 'required', 'in:active,probation,on_leave,resigned'],
         ]);
+        // A form that edits something else (the login e-mail, the status dialog) does not carry name or status: what is stored stays.
+        $data['name'] ??= $employee->name;
+        $data['status'] ??= $employee->status;
 
         // The login email is the username and where resets go: moving it is taking over the
         // account. Compared with the LOGIN's address, the one syncLoginEmail would overwrite,

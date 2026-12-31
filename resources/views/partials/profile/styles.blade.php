@@ -1,5 +1,6 @@
 {{-- Profile cards, rows, edit grid and bars. Drawn once; the classes are the ones in the approved design (pf-*). --}}
 <style>
+[data-profile-back]{min-height:32px}
 .pf-ico.chev{transition:transform .15s}.pf-ico.chev.flip{transform:rotate(180deg)}
 .pf-ico{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .pf-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:40px;padding:0 14px;font-size:13px;white-space:nowrap;cursor:pointer;text-decoration:none}
@@ -73,6 +74,8 @@ a.pf-li:hover{background:#fbfbf9}
 @media (max-width:760px){
  .pf-g2{display:flex;flex-direction:column}
  .pf-hero{padding:16px}.pf-acts{margin-left:0;width:100%}.pf-btn,.pf-btn.sm{height:44px}
+ main button:not(.pf-li),main .uj-btn-ghost,main .uj-btn-primary,[data-profile-back],.uj-guide-trigger{min-height:44px}
+ .pf-acts>div>button{height:44px!important}
  .pf-acts.one-line{flex-wrap:nowrap}.pf-acts.one-line>*{flex:1 1 0;min-width:0}.pf-acts.one-line .pf-btn,.pf-acts.one-line>div>button{width:100%;padding:0 6px!important;font-size:12px!important;justify-content:center;white-space:normal;line-height:1.15;text-align:center;gap:4px!important}.pf-acts.one-line{gap:6px}
  .pf-fact{padding:12px 16px}
  .pf-rows,.pf-rows.c3,.pf-rows.c4{grid-template-columns:minmax(0,1fr);padding:0 16px 8px}

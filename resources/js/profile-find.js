@@ -19,6 +19,8 @@ const SYNONYMS = [
     ['jabatan', 'department'],
 ];
 
+const SHORT = ['ic', 'hp', 'tel', 'kp'];
+
 /** Both language versions of a label, read from its x-text="lang==='en' ? 'A' : 'B'" expression. */
 export function labelParts(el) {
     const parts = [];
@@ -75,7 +77,10 @@ export function matches(field, query) {
     const hay = (field.labels.join(' ') + ' ' + field.value).toLowerCase();
     const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
 
-    return tokens.length > 0 && tokens.every((t) => expand(t).some((w) => hay.includes(w)));
+    // A short word (ic, hp, tel, kp) matches a whole word only, or "ic" would find every label with "ic" inside it.
+    const has = (w) => (SHORT.includes(w) ? new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)').test(hay) : hay.includes(w));
+
+    return tokens.length > 0 && tokens.every((t) => expand(t).some(has));
 }
 
 export function registerProfileFind(Alpine) {

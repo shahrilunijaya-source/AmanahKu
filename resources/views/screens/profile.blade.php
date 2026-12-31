@@ -229,7 +229,7 @@
             {{-- Tasks · work items + assigned-tasks box with the Assign modal --}}
             <div id="sec-work" data-section="work" x-show="has('work')" x-cloak class="pf-stack"><section class="uj-card pf-card" data-card="tasks" style="padding-bottom:12px;"><div class="pf-sh"><h3>{!! \App\Support\ProfileText::l('Tasks', 'Tugas') !!}</h3></div>
                 <div data-workload-row style="display:flex;gap:28px;flex-wrap:wrap;padding:12px 20px 4px;font-size:13px;color:var(--muted);">
-                    <span><span x-text="$store.ui.lang==='en' ? 'Workload' : 'Beban kerja'">Workload</span>: <b style="color:{{ Amanahku::SWATCH[$p->workload] }};">● {{ $p->workload_label }}</b></span>
+                    <span><span x-text="$store.ui.lang==='en' ? 'Workload' : 'Beban kerja'">Workload</span>: <b style="color:{{ (Amanahku::SWATCH[$p->workload] ?? 'var(--muted)') }};">● {{ $p->workload_label }}</b></span>
                 </div>
                 <div class="uj-section-head" style="margin:14px 20px 6px;"><span x-text="$store.ui.lang==='en' ? 'Work items' : 'Item kerja'">Work items</span></div>
                 @forelse ($wItems as $w)

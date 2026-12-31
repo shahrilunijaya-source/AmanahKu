@@ -90,4 +90,7 @@
     @if ($isOwn && ($profileTestGate ?? false))
         <div><a href="{{ route('app.screen', 'profile-test') }}" class="uj-btn-ghost pf-btn">{!! T::l($pers ? 'Retake the Profile Test' : 'Take the Profile Test', $pers ? 'Ambil semula Ujian Profil' : 'Ambil Ujian Profil') !!}</a></div>
     @endif
+    @if ($canViewFull ?? false)
+        <div><a href="{{ route('app.screen', 'documents') }}" class="uj-btn-ghost pf-btn" data-open-documents>{!! T::l('Open Documents', 'Buka Dokumen') !!}</a></div>
+    @endif
 </div>

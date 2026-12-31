@@ -5,14 +5,14 @@
     $L = fn ($en, $ms) => \App\Support\ProfileText::l($en, $ms);
     $d = fn ($v) => \App\Support\ProfileText::date($v);
     $v = fn ($x) => filled($x) ? $x : '—';
-    $marital = isset(PersonalOptions::MARITAL[$p->marital_status]) ? $L(...PersonalOptions::MARITAL[$p->marital_status]) : '—';
+    $marital = isset(PersonalOptions::MARITAL[$p->marital_status]) ? $L(...PersonalOptions::MARITAL[$p->marital_status]) : ($p->marital_status ? (string) $p->marital_status : '—');
     $genderWord = ['male' => ['Male', 'Lelaki'], 'female' => ['Female', 'Perempuan']];
     $sections = [
         ['Personal Information', 'Maklumat Peribadi', [
             ['Display name', 'Nama paparan', $p->name], ['First Name', 'Nama Pertama', $v($p->first_name)], ['Last Name', 'Nama Akhir', $v($p->last_name)],
             ['Full Name per IC/Passport', 'Nama Penuh mengikut IC/Pasport', $v($p->full_name_ic)], ['Known Name', 'Nama Panggilan', $v($p->nickname)],
             ['Religion', 'Agama', $v($p->religion)], ['Birth Date', 'Tarikh Lahir', $d($p->date_of_birth)],
-            ['Gender', 'Jantina', $p->gender ? $L(...$genderWord[$p->gender]) : '—'], ['Marital Status', 'Status Perkahwinan', $marital],
+            ['Gender', 'Jantina', $p->gender ? (isset($genderWord[$p->gender]) ? $L(...$genderWord[$p->gender]) : (string) $p->gender) : '—'], ['Marital Status', 'Status Perkahwinan', $marital],
             ['Race', 'Bangsa', $v($p->race)], ['Nationality', 'Kewarganegaraan', $v($p->nationality)], ['Blood Type', 'Jenis Darah', $v($p->blood_type)],
         ]],
         ['Contact & Address', 'Hubungan & Alamat', [

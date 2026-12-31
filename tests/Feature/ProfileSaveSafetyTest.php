@@ -280,4 +280,25 @@ class ProfileSaveSafetyTest extends TestCase
             $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-03-01', 'staff_id' => $other->staff_id])->assertSessionHasErrors(['staff_id' => $message]);
         }
     }
+
+    public function test_saving_only_the_login_email_keeps_the_name_and_status_stored_meanwhile(): void
+    {
+        $this->actor('hr');
+        $e = $this->subject(['status' => 'active', 'confirmed_at' => '2025-07-06']);
+        $e->forceFill(['name' => 'Renamed Meanwhile'])->save();
+
+        $this->post("/app/employees/{$e->id}", ['email' => 'new.address@example.com'])->assertSessionHasNoErrors();
+
+        $e->refresh();
+        $this->assertSame(['Renamed Meanwhile', 'active', 'new.address@example.com'], [$e->name, $e->status, $e->email]);
+        $this->assertSame('2025-07-06', $e->confirmed_at?->toDateString());
+    }
+
+    public function test_the_profile_opens_when_a_stored_label_is_not_one_the_page_knows(): void
+    {
+        $this->actor('hr');
+        $e = $this->subject(['gender' => 'Female', 'marital_status' => 'Complicated', 'workload' => 'purple']);
+
+        $this->get("/app/profile?emp={$e->id}&tab=personal")->assertOk()->assertSee('Female')->assertSee('Complicated');
+    }
 }
