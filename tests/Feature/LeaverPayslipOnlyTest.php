@@ -206,7 +206,7 @@ class LeaverPayslipOnlyTest extends TestCase
 
     public function test_a_typed_address_shows_the_refused_page_and_the_home_screen_the_payslips(): void
     {
-        $this->asLeaver()->get('/app/leave')->assertForbidden()->assertSee('This page is not open to you')->assertSee(route('leaver.payslips'));
+        $this->asLeaver()->get('/app/leave')->assertForbidden()->assertSee('You cannot open this page')->assertSee('Anda tidak lagi bekerja di Acme, jadi hanya slip gaji anda boleh dibuka.')->assertSee(route('leaver.payslips'));
         $this->asLeaver()->getJson('/app/leave')->assertForbidden();
         $this->asLeaver()->post('/app/leave', [])->assertForbidden();
         $this->asLeaver()->get('/app/dash')->assertRedirect(route('leaver.payslips'));
@@ -226,6 +226,8 @@ class LeaverPayslipOnlyTest extends TestCase
 
         $response = $this->asLeaver()->get(route('leaver.payslips'))->assertOk()
             ->assertSee('Your payslips')->assertSee('Slip gaji anda')
+            ->assertSee('You no longer work at Acme. You can still open your payslips here.')
+            ->assertSee('Anda tidak lagi bekerja di Acme. Slip gaji anda masih boleh dibuka di sini.')
             ->assertSee('Paid on 5 December 2026')
             ->assertSee(route('payroll.payslips.preview', $this->own))
             ->assertDontSee('/app/leave')->assertDontSee('Search');

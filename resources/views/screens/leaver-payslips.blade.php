@@ -9,8 +9,8 @@
 <div style="margin-bottom:20px;">
     <h1 style="font-size:23px;font-weight:600;color:var(--ink);margin:0 0 6px;">@include('partials.t', ['en' => 'Your payslips', 'ms' => 'Slip gaji anda'])</h1>
     <p style="font-size:13.5px;color:var(--muted);margin:0;">@include('partials.t', [
-        'en' => 'You have left '.$currentTenant->name.'. You can open your payslips here.',
-        'ms' => 'Anda telah meninggalkan '.$currentTenant->name.'. Anda boleh membuka slip gaji anda di sini.',
+        'en' => 'You no longer work at '.$currentTenant->name.'. You can still open your payslips here.',
+        'ms' => 'Anda tidak lagi bekerja di '.$currentTenant->name.'. Slip gaji anda masih boleh dibuka di sini.',
     ])</p>
 </div>
 
