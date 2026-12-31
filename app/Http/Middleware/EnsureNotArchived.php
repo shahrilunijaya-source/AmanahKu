@@ -19,8 +19,9 @@ use Symfony\Component\HttpFoundation\Response;
  * Allowed: the plain payslip page, and the PDF (show/preview) of their OWN payslip from a
  * finalized, published run. The app home and the old payslip-email link (payroll-my) send
  * them to that page or PDF. Logout, the workspace picker, password change and two-factor sit
- * outside the tenant group and are untouched; the security screen opens only while a workspace
- * that requires two-factor is still waiting for them to set it up.
+ * outside the tenant group and are untouched. A workspace that requires two-factor sends a
+ * leaver who has not set it up to the plain leaver.two-factor page (EnforceTwoFactor), never to
+ * the security screen: no screen inside the app shell is ever drawn for a leaver.
  *
  * Runs after ResolveTenant (which binds the `employee` attribute) and company.active. Scoped
  * per tenant, so someone who left one company keeps full access to another where they are
@@ -30,7 +31,7 @@ use Symfony\Component\HttpFoundation\Response;
 class EnsureNotArchived
 {
     /** Tenant routes a leaver may open. Everything else is refused. */
-    private const LEAVER_ALLOWED = ['leaver.payslips', 'payroll.payslips.pdf', 'payroll.payslips.preview'];
+    private const LEAVER_ALLOWED = ['leaver.payslips', 'leaver.two-factor', 'payroll.payslips.pdf', 'payroll.payslips.preview'];
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -59,10 +60,6 @@ class EnsureNotArchived
             if (in_array($screen, [null, 'dash', 'dashboard', 'payroll-my'], true)) {
                 return redirect()->route('leaver.payslips');
             }
-            // A workspace that requires two-factor sends them here to set it up before anything else.
-            if ($screen === 'security' && EnforceTwoFactor::owesEnrolment($request->user(), app(CurrentTenant::class)->get())) {
-                return $next($request);
-            }
         }
 
         if (! in_array($route, self::LEAVER_ALLOWED, true)) {
@@ -71,7 +68,7 @@ class EnsureNotArchived
 
         // The PDF routes: only their own payslip, from a run issued to staff.
         $payslip = $request->route('payslip');
-        if ($route !== 'leaver.payslips') {
+        if (in_array($route, ['payroll.payslips.pdf', 'payroll.payslips.preview'], true)) {
             $payslip = $payslip instanceof Payslip ? $payslip : Payslip::find($payslip);
             $own = $payslip !== null
                 && $payslip->tenant_id === $employee->tenant_id

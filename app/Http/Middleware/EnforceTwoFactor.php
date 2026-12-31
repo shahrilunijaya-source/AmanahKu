@@ -38,9 +38,30 @@ class EnforceTwoFactor
             return $next($request);
         }
 
-        if (self::owesEnrolment($user, $tenant) && ! $this->onAllowlist($request)) {
+        $leaver = self::isLeaverIn($user, $tenant);
+        $required = app(FeatureManager::class)->value($tenant, 'security.2fa') === 'required';
+
+        // A leaver keeps two-factor once a workspace requires it: turning a confirmed one off
+        // is refused (cancelling a setup still in progress is not).
+        if ($leaver && $required && $request->routeIs('two-factor.disable') && $user->two_factor_confirmed_at !== null) {
+            abort(403, 'Your workspace requires two-factor authentication.');
+        }
+
+        if (self::owesEnrolment($user, $tenant) && ! $this->onAllowlist($request, $leaver)) {
             if ($request->expectsJson()) {
                 abort(403, 'Two-factor authentication is required for this workspace.');
+            }
+
+            // A leaver sets it up on the plain page next to their payslips, never inside the app
+            // shell, and then goes on to the payslip they asked for.
+            if ($leaver) {
+                // Only a payslip address is remembered, so a page typed on the way cannot replace it.
+                if ($request->isMethod('GET') && ($request->routeIs('leaver.payslips', 'payroll.payslips.pdf', 'payroll.payslips.preview')
+                    || ($request->routeIs('app.screen') && $request->route('screen') === 'payroll-my'))) {
+                    session(['leaver_2fa_intended' => $request->fullUrl()]);
+                }
+
+                return redirect()->route('leaver.two-factor');
             }
 
             return redirect()->route('app.screen', 'security')
@@ -58,11 +79,22 @@ class EnforceTwoFactor
         return ! $enrolled && app(FeatureManager::class)->value($tenant, 'security.2fa') === 'required';
     }
 
+    /** Someone who has left this workspace (Employee::hasLeft); a super admin never is. */
+    public static function isLeaverIn(User $user, Tenant $tenant): bool
+    {
+        return ! $user->isSuperAdmin() && (bool) $user->employeeFor($tenant)?->hasLeft();
+    }
+
     /** The security screen GET + the 2FA/escape routes a non-enrolled user may still reach. */
-    private function onAllowlist(Request $request): bool
+    private function onAllowlist(Request $request, bool $leaver = false): bool
     {
         if ($request->routeIs(self::ALLOWED)) {
             return true;
+        }
+
+        // A leaver enrols on their own plain page; the security screen is not theirs.
+        if ($leaver) {
+            return $request->routeIs('leaver.two-factor', 'password.confirm', 'password.confirm.store', 'password.confirmation');
         }
 
         // The security screen itself (GET /app/security) — that is where they enrol.

@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\EnforceTwoFactor;
 use App\Models\Payslip;
+use App\Tenancy\CurrentTenant;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -42,6 +44,34 @@ class LeaverPayslipController extends Controller
             'pageTitle' => 'Your payslips',
             'payslips' => $payslips,
             'hasOtherCompanies' => $request->user()->tenants()->count() > 1,
+        ]);
+    }
+
+    /**
+     * Two-factor setup for a leaver whose workspace requires it (EnforceTwoFactor sends them
+     * here): the enrolment steps only, through Fortify's own endpoints. Once it is on, the
+     * recovery codes are shown once with a button on to the payslip they had asked for.
+     */
+    public function twoFactor(Request $request): View|RedirectResponse
+    {
+        if (! $request->attributes->get('leaver')) {
+            return redirect()->route('app.screen', 'security');
+        }
+
+        $user = $request->user();
+        $enabled = $user->two_factor_secret !== null;
+        $confirmed = $enabled && $user->two_factor_confirmed_at !== null;
+        $justConfirmed = session('status') === 'two-factor-authentication-confirmed';
+
+        if (! $justConfirmed && ! EnforceTwoFactor::owesEnrolment($user, app(CurrentTenant::class)->get())) {
+            return redirect()->to(session()->pull('leaver_2fa_intended', route('leaver.payslips')));
+        }
+
+        return view('screens.leaver-two-factor', [
+            'pageTitle' => 'Two-factor sign-in',
+            'enabled' => $enabled,
+            'confirmed' => $confirmed,
+            'continueTo' => $confirmed ? session()->pull('leaver_2fa_intended', route('leaver.payslips')) : null,
         ]);
     }
 }

@@ -895,6 +895,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/app/payroll/forms/sip2/pdf', [PayrollStaffFormController::class, 'sip2Pdf'])->name('payroll.sip2.pdf');
         // The one page a person who has left can open: their own issued payslips (EnsureNotArchived).
         Route::get('/app/my-payslips', [LeaverPayslipController::class, 'index'])->name('leaver.payslips');
+        // Two-factor setup for a leaver whose workspace requires it, on the same plain page.
+        Route::get('/app/my-payslips/two-factor', [LeaverPayslipController::class, 'twoFactor'])->name('leaver.two-factor');
         // Payslip PDF — own payslip (finalized only) for anyone, any payslip for HR/management.
         Route::get('/app/payroll/payslips/{payslip}/pdf', [PayrollPdfController::class, 'show'])->name('payroll.payslips.pdf');
         Route::get('/app/payroll/payslips/{payslip}/preview', [PayrollPdfController::class, 'preview'])->name('payroll.payslips.preview');

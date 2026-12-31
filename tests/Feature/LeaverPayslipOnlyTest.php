@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Http\Middleware\EnsureNotArchived;
+use App\Models\AppNotification;
+use App\Models\Conversation;
 use App\Models\Employee;
+use App\Models\Message;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Models\Tenant;
@@ -23,6 +26,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
+use PragmaRX\Google2FA\Google2FA;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
@@ -175,7 +179,7 @@ class LeaverPayslipOnlyTest extends TestCase
 
         $this->assertGreaterThan(300, $checked);
         sort($passed);
-        $this->assertSame(['GET leaver.payslips', 'GET payroll.payslips.pdf', 'GET payroll.payslips.preview'], $passed);
+        $this->assertSame(['GET leaver.payslips', 'GET leaver.two-factor', 'GET payroll.payslips.pdf', 'GET payroll.payslips.preview'], $passed);
     }
 
     /** The same walk over real HTTP: nothing but the payslip routes answers a leaver with success. */
@@ -192,7 +196,10 @@ class LeaverPayslipOnlyTest extends TestCase
                 $status = $response->getStatusCode();
                 $label = $method.' '.$uri.' ('.$route->getName().')';
 
-                if (in_array($route->getName(), $allowed, true)) {
+                if ($route->getName() === 'leaver.two-factor') {
+                    // Nothing to set up in a company that does not require two-factor.
+                    $this->assertSame(route('leaver.payslips'), $response->headers->get('Location'), $label);
+                } elseif (in_array($route->getName(), $allowed, true)) {
                     $this->assertSame(200, $status, $label);
                 } elseif ($route->getName() === 'app.screen' && $status === 302) {
                     // Only the home screen redirects, and only to the payslip page.
@@ -305,13 +312,149 @@ class LeaverPayslipOnlyTest extends TestCase
         $this->asUser($noRecord)->get(route('leaver.payslips'))->assertRedirect(route('app.screen', 'payroll-my'));
     }
 
-    public function test_a_leaver_owing_two_factor_can_reach_the_security_screen_only_then(): void
-    {
-        $this->asLeaver()->get('/app/security')->assertForbidden();
+    // ── Two-factor, required by the company (checker blocker on 654ef109) ──
 
+    private const MARKER = 'ZZ-PRIVATE-MARKER-1354';
+
+    private function requireTwoFactor(): void
+    {
         app(FeatureManager::class)->setTenant($this->tenant, 'security.2fa', 'required');
-        $this->asLeaver()->get('/app/my-payslips')->assertRedirect(route('app.screen', 'security'));
-        $this->asLeaver()->get('/app/security')->assertOk();
+    }
+
+    private function enrol(User $user): void
+    {
+        $user->forceFill([
+            'two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'),
+            'two_factor_recovery_codes' => encrypt(json_encode(['aaaa-bbbb'])),
+            'two_factor_confirmed_at' => now(),
+        ])->save();
+    }
+
+    /** A notification and a message that only the app shell would ever draw. */
+    private function seedPrivateText(User $user, Employee $employee): void
+    {
+        app(CurrentTenant::class)->set($this->tenant);
+        AppNotification::forceCreate(['tenant_id' => $this->tenant->id, 'user_id' => $user->id, 'title' => self::MARKER.' notice', 'body' => self::MARKER]);
+        $other = $this->employee($this->tenant, null);
+        $conversation = Conversation::create(['tenant_id' => $this->tenant->id, 'employee_low_id' => min($employee->id, $other->id),
+            'employee_high_id' => max($employee->id, $other->id), 'last_message_at' => now()]);
+        Message::create(['tenant_id' => $this->tenant->id, 'conversation_id' => $conversation->id, 'sender_id' => $other->id, 'body' => self::MARKER.' message']);
+    }
+
+    /**
+     * Every page a leaver can be answered on, followed through any redirect. Whatever comes
+     * back with 200 or 403 must be a plain page: no marker text, no app shell, no menu.
+     */
+    private function assertOnlyPlainPages(User $user, string $case): void
+    {
+        $other = $this->slip($this->tenant, $this->colleague, '2026-08');
+        $urls = ['/app', '/app/dash', '/app/security', '/app/leave', '/app/messages', '/app/notifications', '/app/payroll-my',
+            route('leaver.payslips'), route('leaver.two-factor'), route('leaver.payslips', ['payslip' => $this->ownOf($user)->id]),
+            route('payroll.payslips.preview', $this->ownOf($user)), route('payroll.payslips.pdf', $this->ownOf($user)),
+            route('payroll.payslips.preview', $other), '/app/payroll/payslips/999999/preview', '/app/payroll/runs/1/payslips-pdf'];
+
+        foreach ($urls as $url) {
+            $response = $this->asUser($user)->followingRedirects()->get($url);
+            $label = $case.' '.$url;
+            $this->assertContains($response->getStatusCode(), [200, 403, 404], $label);
+            if (str_contains((string) $response->headers->get('content-type'), 'pdf')) {
+                continue;
+            }
+            $html = (string) $response->getContent();
+            $this->assertStringNotContainsString(self::MARKER, $html, $label);
+            $this->assertStringNotContainsString('uj-sidebar', $html, $label);
+            $this->assertStringNotContainsString('My Work', $html, $label);
+            $this->assertStringNotContainsString(route('app.screen', 'security'), $html, $label);
+        }
+    }
+
+    /** @var array<int, Payslip> */
+    private array $ownSlips = [];
+
+    private function ownOf(User $user): Payslip
+    {
+        return $this->ownSlips[$user->id];
+    }
+
+    public function test_hr_manager_and_staff_leavers_resigned_or_archived_enrolled_or_not_only_ever_get_plain_pages(): void
+    {
+        $this->requireTwoFactor();
+
+        foreach (['hr', 'manager', 'employee'] as $role) {
+            foreach (['resigned' => ['status' => 'resigned', 'resigned_at' => '2026-11-01', 'last_working_day' => '2026-11-30'], 'archived' => ['archived_at' => now()]] as $how => $left) {
+                foreach ([false, true] as $enrolled) {
+                    $case = $role.' '.$how.' '.($enrolled ? 'enrolled' : 'not enrolled');
+                    $user = $this->user(Str::slug($case).'@example.com', $this->tenant, $role);
+                    $employee = $this->employee($this->tenant, $user, $left);
+                    $this->ownSlips[$user->id] = $this->slip($this->tenant, $employee, '2026-11');
+                    $this->seedPrivateText($user, $employee);
+                    if ($enrolled) {
+                        $this->enrol($user);
+                    }
+
+                    $this->assertOnlyPlainPages($user, $case);
+
+                    // Not enrolled: everything leads to the plain setup page, never the security screen.
+                    if (! $enrolled) {
+                        $this->asUser($user)->get(route('payroll.payslips.preview', $this->ownOf($user)))->assertRedirect(route('leaver.two-factor'));
+                        $this->asUser($user)->get('/app/security')->assertRedirect(route('leaver.two-factor'));
+                        $this->asUser($user)->get(route('leaver.two-factor'))->assertOk()->assertSee('Set up two-factor')->assertSee('Sediakan dua faktor');
+                    } else {
+                        $this->asUser($user)->get(route('payroll.payslips.preview', $this->ownOf($user)))->assertOk();
+                        $this->asUser($user)->get('/app/security')->assertForbidden();
+                    }
+                }
+            }
+        }
+    }
+
+    public function test_an_enrolled_leaver_cannot_turn_two_factor_off_and_one_who_did_gets_only_the_setup_page(): void
+    {
+        $this->requireTwoFactor();
+        $this->enrol($this->leaverUser);
+        $this->seedPrivateText($this->leaverUser, $this->leaver);
+
+        $this->asLeaver()->withSession(['auth.password_confirmed_at' => time()])
+            ->delete('/user/two-factor-authentication')->assertForbidden();
+        $this->asLeaver()->deleteJson('/user/two-factor-authentication')->assertForbidden();
+        $this->assertNotNull($this->leaverUser->fresh()->two_factor_confirmed_at);
+
+        // Turned off some other way (or before this rule): the leaver must set it up again, on the plain page.
+        $this->leaverUser->forceFill(['two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null])->save();
+        $this->ownSlips[$this->leaverUser->id] = $this->own;
+        $this->assertOnlyPlainPages($this->leaverUser, 'turned off');
+        $this->asLeaver()->get(route('payroll.payslips.preview', $this->own))->assertRedirect(route('leaver.two-factor'));
+
+        // Staff who still work there keep today's security screen and may turn it off as before.
+        $staffUser = $this->user('staff2fa@example.com', $this->tenant, 'employee');
+        $this->employee($this->tenant, $staffUser);
+        $this->asUser($staffUser)->get('/app/leave')->assertRedirect(route('app.screen', 'security'));
+    }
+
+    public function test_a_leaver_sets_up_two_factor_on_the_plain_page_and_goes_on_to_the_payslip_asked_for(): void
+    {
+        $this->requireTwoFactor();
+        $this->seedPrivateText($this->leaverUser, $this->leaver);
+        $pdf = route('payroll.payslips.preview', $this->own);
+
+        $this->asLeaver()->get($pdf)->assertRedirect(route('leaver.two-factor'));
+        // A page typed on the way does not replace the payslip they asked for.
+        $this->get('/app/leave')->assertRedirect(route('leaver.two-factor'));
+        $this->get(route('leaver.two-factor'))->assertOk()->assertSee('Set up two-factor')->assertDontSee(self::MARKER);
+
+        $this->withSession(['auth.password_confirmed_at' => time()])
+            ->from(route('leaver.two-factor'))->post('/user/two-factor-authentication')->assertRedirect(route('leaver.two-factor'));
+        $this->get(route('leaver.two-factor'))->assertOk()->assertSee('Confirm and turn on')->assertSee(route('two-factor.qr-code'))->assertDontSee(self::MARKER);
+
+        $code = app(Google2FA::class)->getCurrentOtp(decrypt($this->leaverUser->fresh()->two_factor_secret));
+        $this->from(route('leaver.two-factor'))->post('/user/confirmed-two-factor-authentication', ['code' => $code])
+            ->assertRedirect(route('leaver.two-factor'));
+        $this->assertNotNull($this->leaverUser->fresh()->two_factor_confirmed_at);
+
+        $this->get(route('leaver.two-factor'))->assertOk()->assertSee('Continue to your payslips')
+            ->assertSee($pdf, false)->assertSee(route('two-factor.recovery-codes'))->assertDontSee(self::MARKER);
+        $this->get($pdf)->assertOk()->assertHeader('content-type', 'application/pdf');
+        $this->get(route('leaver.two-factor'))->assertRedirect(route('leaver.payslips'));
     }
 
     // ── The email ────────────────────────────────────────────────────────────
