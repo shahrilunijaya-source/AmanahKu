@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="csrf-token" content="{{ csrf_token() }}">
+    @if (\App\Support\WebPushSender::configured())<meta name="webpush-key" content="{{ config('services.webpush.public_key') }}" data-user="{{ auth()->id() }}">@endif
     <title>{{ $pageTitle ?? 'Amanahku' }} · Amanahku</title>
     {{-- Self-hosted Poppins + JetBrains Mono. Vite emits the @font-face rules as a
          non-entry chunk, so @vite never links them: without this line every page
@@ -206,7 +207,7 @@
                 || (($screen ?? null) === 'claims-all' && in_array(request()->query('tab'), [null, 'all'], true))
                 || ($screen ?? null) === 'claims-settings');
         @endphp
-        <main class="uj-main {{ $embed ? '' : 'uj-measured' }} {{ $isWide ? 'uj-main--wide' : '' }} {{ $hasPins ? 'uj-main--pinned' : '' }}" style="{{ $embed ? 'padding:16px 18px 24px;' : 'flex:1;overflow-y:auto;padding:0 28px 48px;' }}">
+        <main class="uj-main {{ $embed ? '' : 'uj-measured' }} {{ $isWide ? 'uj-main--wide' : '' }} {{ ! $embed && ($screen ?? null) === 'setup' ? 'uj-main--wide uj-main--full' : '' }} {{ $hasPins ? 'uj-main--pinned' : '' }}" style="{{ $embed ? 'padding:16px 18px 24px;' : 'flex:1;overflow-y:auto;padding:0 28px 48px;' }}">
             @unless ($embed)
                 @yield('hero')
             @endunless
@@ -249,6 +250,7 @@
                                  heading reading "Messages"), and the sidebar already marks where
                                  you are. --}}
                             @unless ($screen === 'dash' || ($bareHead ?? false))
+                                @include('partials.settings-back')
                                 <div x-data="{ t: { en: @js($pageTitle), ms: @js($pageTitleMs) }, s: { en: @js($pageSub), ms: @js($pageSubMs) }, s0: { en: @js($pageSub), ms: @js($pageSubMs) } }"
                                      {{-- A screen may swap the intro line for one of its tabs (the claims screen's All claims). --}}
                                      @uj-page-sub.window="s = $event.detail || s0">

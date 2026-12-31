@@ -259,6 +259,20 @@ class SetupGuideTest extends TestCase
 
     // ── Dock rendering ────────────────────────────────────────────────────────
 
+    public function test_dock_starts_as_a_pill_on_phones_and_counts_steps_done_of_all(): void
+    {
+        [$tenant, $hr] = $this->company(1);
+
+        $html = $this->actingAs($hr)->withSession(['current_tenant' => $tenant->id])
+            ->get('/app/dash')->assertOk()->getContent();
+
+        // No saved choice: a narrow screen starts collapsed; a saved choice still wins.
+        $this->assertStringContainsString("saved === null ? window.matchMedia('(max-width: 640px)').matches : saved === '1'", $html);
+        // One count everywhere: done of total, as the bar and the pill show it, not the position of the current step.
+        $this->assertStringContainsString("g.doneCount + (en ? ' of ' : ' daripada ') + g.total + (en ? ' done' : ' selesai')", $html);
+        $this->assertStringNotContainsString('g.index', $html);
+    }
+
     public function test_dock_renders_for_hr_on_a_fresh_tenant_with_the_ordered_step_json(): void
     {
         [$tenant, $hr] = $this->company(1);

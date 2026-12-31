@@ -56,7 +56,12 @@
     // stale localStorage 'branches' from before the move would select a tab that no longer
     // exists, so fall back to 'sites'.
 @endphp
-<div x-data="{ tab: (['sites','wfh','arr'].includes(localStorage.getItem('attTab')) ? localStorage.getItem('attTab') : 'sites') }" x-init="$watch('tab', v => localStorage.setItem('attTab', v))">
+@php
+    // A ?tab= in the link (Settings rows for client sites, work from home, staff arrangements)
+    // wins over the tab this browser remembered.
+    $attendanceTab = in_array(request()->query('tab'), ['sites', 'wfh', 'arr'], true) ? request()->query('tab') : null;
+@endphp
+<div x-data="{ tab: @js($attendanceTab) ?? (['sites','wfh','arr'].includes(localStorage.getItem('attTab')) ? localStorage.getItem('attTab') : 'sites') }" x-init="$watch('tab', v => localStorage.setItem('attTab', v))">
 
 {{-- 1. Lateness — above the tabs on purpose. This one setting governs every arrangement,
      and it used to sit inside the Work from home card, where nobody looking for it would

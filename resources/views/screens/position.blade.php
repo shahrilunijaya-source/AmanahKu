@@ -56,8 +56,13 @@
     <div class="uj-card uj-stat" style="flex:1;min-width:160px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Unassigned' : 'Belum ditetapkan'">Unassigned</span></div><div class="uj-stat-value" style="color:{{ $unassigned > 0 ? 'var(--amber)' : 'var(--muted)' }};">{{ $unassigned }}</div></div>
 </div>
 
+@php
+    // ?tab= opens that tab (Settings links straight to the rate card or the bands);
+    // without it the screen keeps its own default.
+    $positionTab = in_array(request()->query('tab'), ['rates', 'bands', 'assign'], true) ? request()->query('tab') : ($emptyState ? 'bands' : 'rates');
+@endphp
 <div x-data="{
-        tab: '{{ $emptyState ? 'bands' : 'rates' }}',
+        tab: @js($positionTab),
         showAdd: {{ $emptyState ? 'true' : 'false' }},
         bandFilter: '',
         staffFilter: ''

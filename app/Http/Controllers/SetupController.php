@@ -20,6 +20,8 @@ use App\Models\StaffLevel;
 use App\Models\TimesheetCategory;
 use App\Services\FeatureManager;
 use App\Services\Payroll\PayrollReadiness;
+use App\Support\SettingsHome;
+use App\Support\SettingsValues;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -245,12 +247,54 @@ class SetupController extends Controller
         ];
     }
 
-    /** Data for the setup wizard screen. */
+    /**
+     * What /app/setup shows. Finished (completed_at set): Settings, or the steps again with
+     * ?view=steps ("Open setup guide"). Not finished: the steps, or Settings with
+     * ?view=settings ("All settings"). Finished is completed_at and nothing else, so a
+     * company that finished keeps Settings whatever its step count is today.
+     *
+     * @return 'settings'|'steps'|'guide'
+     */
+    public function mode(Request $request): string
+    {
+        $view = $request->query('view');
+
+        if (CompanySetupProgress::forCurrentTenant()->completed_at !== null) {
+            return $view === 'steps' ? 'guide' : 'settings';
+        }
+
+        return $view === 'settings' ? 'settings' : 'steps';
+    }
+
+    /** Data for the setup wizard screen, or for Settings once setup is finished. */
     public function screenData(Request $request): array
     {
+        $mode = $this->mode($request);
+        $progress = CompanySetupProgress::forCurrentTenant();
+
+        if ($mode === 'settings') {
+            // Not finished yet: the "All settings" side still says how far setup is.
+            $c = $progress->completed_at === null ? $this->compute() : null;
+
+            return [
+                'setupMode' => $mode,
+                'setupDone' => $c['done'] ?? null,
+                'setupTotal' => $c['total'] ?? null,
+                'setupComplete' => $progress->completed_at !== null,
+                'setupCompletedAt' => $progress->completed_at,
+                'settingsGroups' => $groups = SettingsHome::groups($request),
+                'settingsValues' => ($values = app(SettingsValues::class))->for(
+                    app(CurrentTenant::class)->get(),
+                    collect($groups)->flatten(1)->pluck('rows')->flatten(1)->pluck('id')->all(),
+                ),
+                'settingsYearly' => $values->yearly(app(CurrentTenant::class)->get()),
+            ];
+        }
+
         $c = $this->compute();
 
         return [
+            'setupMode' => $mode,
             'setupDomains' => $c['domains'],
             'setupSteps' => $c['rows'],
             'setupDone' => $c['done'],
@@ -260,6 +304,8 @@ class SetupController extends Controller
             'setupComplete' => $c['complete'],
             'setupCriticalDone' => $c['criticalDone'],
             'setupBlocking' => $c['blocking'],
+            'setupCriticalTotal' => count(array_filter($c['rows'], fn ($r) => $r['critical'])),
+            'setupCompletedAt' => $progress->completed_at,
         ];
     }
 
@@ -292,22 +338,26 @@ class SetupController extends Controller
             : array_values(array_merge($steps, [$key]));
         $progress->update(['steps' => $steps]);
 
-        return back()->with('ok', 'Setup updated.');
+        return back()->with('ok', ['en' => 'Setup updated.', 'ms' => 'Persediaan dikemas kini.']);
     }
 
-    /** Mark the whole wizard complete (only when every step is done). */
+    /**
+     * Mark setup finished: /app/setup becomes Settings and the guide dock goes. Allowed
+     * once the 6 required steps are done (Adri, 30 Dec 2026); the optional ones can be
+     * done later from the guide, which Settings opens again.
+     */
     public function finish(Request $request): RedirectResponse
     {
         $this->authorizeAdmin($request);
 
-        if (! $this->compute()['allDone']) {
-            return back()->with('error', 'Complete every step before finishing setup.');
+        if (! $this->compute()['criticalDone']) {
+            return back()->with('error', 'Finish the 6 required steps before finishing setup.');
         }
 
         CompanySetupProgress::forCurrentTenant()->update(['completed_at' => now()]);
         AuditLog::record('Completed company setup');
 
-        return back()->with('ok', 'Setup complete — your workspace is ready.');
+        return redirect()->route('app.screen', 'setup')->with('ok', ['en' => 'Setup complete — your workspace is ready.', 'ms' => 'Persediaan selesai — ruang kerja anda sudah sedia.']);
     }
 
     private function authorizeAdmin(Request $request): void

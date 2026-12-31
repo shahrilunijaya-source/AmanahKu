@@ -2,6 +2,14 @@
 
 return [
 
+    // Web Push (clock-out reminder to a closed app). Generate the pair once per environment;
+    // the private key lives only in the server's .env. Any of the three empty = feature off.
+    'webpush' => [
+        'public_key' => env('WEBPUSH_PUBLIC_KEY'),
+        'private_key' => env('WEBPUSH_PRIVATE_KEY'),
+        'subject' => env('WEBPUSH_SUBJECT'),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Third Party Services

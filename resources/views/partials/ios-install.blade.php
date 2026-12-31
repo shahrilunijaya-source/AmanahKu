@@ -24,8 +24,8 @@
              x-text="$store.ui.lang==='en' ? 'Get clock reminders on this iPhone' : 'Dapatkan peringatan jam di iPhone ini'">Get clock reminders on this iPhone</div>
         <div style="font-size:12px;color:var(--body);margin-top:2px;line-height:1.45;"
              x-text="$store.ui.lang==='en'
-                ? 'Tap Share, then Add to Home Screen. Reminders only work from the installed app on iPhone.'
-                : 'Tekan Kongsi, kemudian Tambah ke Skrin Utama. Peringatan hanya berfungsi dari aplikasi yang dipasang di iPhone.'">Tap Share, then Add to Home Screen.</div>
+                ? 'Tap Share, then Add to Home Screen. Reminders only work from the installed app on iPhone (iOS 16.4 or later): open it from the new icon and turn reminders on there.'
+                : 'Tekan Kongsi, kemudian Tambah ke Skrin Utama. Peringatan hanya berfungsi dari aplikasi yang dipasang di iPhone (iOS 16.4 atau lebih baharu): buka dari ikon baharu itu dan hidupkan peringatan di sana.'">Tap Share, then Add to Home Screen.</div>
     </div>
     <button type="button" @click="dismiss()" class="uj-banner-dismiss"
             :aria-label="$store.ui.lang==='en' ? 'Dismiss' : 'Tutup'">

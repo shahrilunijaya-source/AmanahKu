@@ -82,6 +82,7 @@ use App\Http\Controllers\ProbationController;
 use App\Http\Controllers\ProfileTestController;
 use App\Http\Controllers\ProgressionController;
 use App\Http\Controllers\ProjectController;
+use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\ReactionController;
 use App\Http\Controllers\RecruitmentController;
 use App\Http\Controllers\RecurringTaskController;
@@ -118,6 +119,7 @@ use App\Http\Controllers\WorkforceController;
 use App\Http\Controllers\WorkItemController;
 use App\Http\Controllers\WorkRecordController;
 use App\Http\Controllers\WrappedController;
+use App\Http\Middleware\ReturnToSettings;
 use App\Support\Changelog;
 use App\Support\ExperienceOptions;
 use Illuminate\Http\Request;
@@ -248,7 +250,8 @@ Route::middleware('auth')->group(function () {
     // Everything inside the shell is tenant-scoped. company.active blocks suspended/
     // expired companies; module.enabled 404s any /app/* path (screen OR write route)
     // whose owning module is disabled for the tenant.
-    Route::middleware(['tenant', 'company.active', 'not.archived', 'module.enabled'])->group(function () {
+    // ReturnToSettings: a setting saved from a screen opened by a Settings row lands back on Settings.
+    Route::middleware(['tenant', 'company.active', 'not.archived', 'module.enabled', ReturnToSettings::class])->group(function () {
         // Write-paths (state-changing) — defined before the catch-all screen route.
         Route::post('/app/dashboard/prefs', [AppController::class, 'updateDashboardPrefs'])->name('dashboard.prefs.update');
         Route::get('/app/audit/export', [AppController::class, 'auditExport'])->name('audit.export');
@@ -303,6 +306,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/attendance/clock', [AttendanceController::class, 'clock'])
             ->middleware('throttle:20,1,clock')
             ->name('attendance.clock');
+        // A fresh CSRF token for a clock page left open for hours, fetched just before the
+        // punch is sent; a signed-out or workspace-less session answers 401 / a redirect.
+        Route::get('/app/attendance/token', [AttendanceController::class, 'token'])->name('attendance.token');
         // Auth-gated clock selfie stream from the private disk — {slot} is 'in' or 'out' (AK-SEC-05).
         Route::get('/app/attendance/photos/{record}/{slot}', [AttendanceController::class, 'photo'])->name('attendance.photo');
         // Attendance setup (client sites + work arrangements) — privileged; screen GET is role-gated in AppController.
@@ -490,6 +496,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/app/notifications/read', [NotificationController::class, 'markRead'])->name('notifications.read');
         Route::post('/app/notifications/{notification}/read', [NotificationController::class, 'readOne'])->name('notifications.read-one');
         Route::get('/app/notifications/unseen', [NotificationController::class, 'unseen'])->middleware('throttle:120,1,notif-unseen')->name('notifications.unseen');
+        // Web Push: this browser's subscription, so a clock-out reminder reaches a closed app.
+        Route::post('/app/push-subscriptions', [PushSubscriptionController::class, 'store'])->middleware('throttle:10,1,push-sub')->name('push.subscribe');
+        Route::post('/app/push-subscriptions/delete', [PushSubscriptionController::class, 'destroy'])->middleware('throttle:10,1,push-sub')->name('push.unsubscribe');
         Route::get('/app/notifications/summary', [NotificationController::class, 'summary'])->middleware('throttle:120,1,notif-summary')->name('notifications.summary');
         // Roster (shift scheduling)
         Route::post('/app/roster', [RosterController::class, 'store'])->name('roster.store');

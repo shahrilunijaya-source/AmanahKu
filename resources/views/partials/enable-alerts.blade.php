@@ -19,9 +19,13 @@
         <div style="font-size:13px;font-weight:600;color:var(--ink);"
              x-text="$store.ui.lang==='en' ? 'Turn on clock reminders' : 'Hidupkan peringatan jam'">Turn on clock reminders</div>
         <div style="font-size:12px;color:var(--body);margin-top:2px;line-height:1.45;"
-             x-text="$store.ui.lang==='en'
-                ? 'Get a notification when you forget to clock in or out. Only works while Amanahku is open.'
-                : 'Dapatkan pemberitahuan apabila anda terlupa masuk atau keluar. Hanya berfungsi semasa Amanahku dibuka.'">Get a notification when you forget to clock in or out.</div>
+             x-text="$store.alerts.pushReady
+                ? ($store.ui.lang==='en'
+                    ? 'One tap: get a notification when you forget to clock out, even when Amanahku is closed.'
+                    : 'Satu tekan: dapatkan pemberitahuan apabila anda terlupa clock out, walaupun Amanahku ditutup.')
+                : ($store.ui.lang==='en'
+                    ? 'Get a notification when you forget to clock in or out. Only works while Amanahku is open.'
+                    : 'Dapatkan pemberitahuan apabila anda terlupa masuk atau keluar. Hanya berfungsi semasa Amanahku dibuka.')">Get a notification when you forget to clock in or out.</div>
     </div>
     <button type="button" @click="$store.alerts.enable()"
             class="uj-btn-ghost" style="height:34px;font-size:12px;padding:0 12px;flex-shrink:0;"
