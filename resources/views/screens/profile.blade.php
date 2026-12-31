@@ -56,7 +56,7 @@
         $stColor = ['active' => 'var(--success)', 'probation' => 'var(--amber)', 'on_leave' => 'var(--muted)', 'resigned' => 'var(--error)'][$p->status] ?? 'var(--success)';
         $fs = 'height:38px;padding:0 11px;border:1px solid var(--hairline);border-radius:8px;font-size:13px;background:#fff;color:var(--ink);outline:none;width:100%;';
     @endphp
-    <div x-data="{ editStatus: {{ $errors->has('status') ? 'true' : 'false' }}, edit: {{ ($errors->any() && ! $errors->has('status') && ! $errors->has('effective_on') && ! in_array(session('form'), ['personal', 'family', 'bank', 'work', 'asset'], true) && ! str_starts_with((string) session('form'), 'experience:')) ? 'true' : 'false' }}, editEmployment: {{ $errors->has('effective_on') ? 'true' : 'false' }}, editPersonal: {{ ($errors->any() && session('form') === 'personal') ? 'true' : 'false' }}, editBank: {{ ($errors->any() && session('form') === 'bank') ? 'true' : 'false' }} || (new URLSearchParams(location.search).get('edit') === 'bank' && (history.replaceState(null, '', location.href.replace('&edit=bank', '')), true)), editWork: {{ ($errors->any() && session('form') === 'work') ? 'true' : 'false' }} }" style="display:flex;flex-direction:column;gap:16px;">
+    <div x-data="{ editStatus: {{ $errors->has('status') ? 'true' : 'false' }}, edit: {{ ($errors->any() && ! $errors->has('status') && ! $errors->has('effective_on') && ! in_array(session('form'), ['personal', 'family', 'bank', 'work', 'asset'], true) && ! str_starts_with((string) session('form'), 'experience:')) ? 'true' : 'false' }}, editEmployment: {{ $errors->has('effective_on') ? 'true' : 'false' }}, editPersonal: {{ ($errors->any() && session('form') === 'personal') ? 'true' : 'false' }}, editBank: {{ ($errors->any() && session('form') === 'bank') ? 'true' : 'false' }} || (new URLSearchParams(location.search).get('edit') === 'bank' && (history.replaceState(null, '', location.href.replace('&edit=bank', '')), true)), editWork: {{ ($errors->any() && session('form') === 'work') ? 'true' : 'false' }}, init() { const u = new URL(location.href); const k = { personal: 'editPersonal', employment: 'editEmployment', work: 'editWork' }[u.searchParams.get('edit')]; if (k) { this[k] = true; u.searchParams.delete('edit'); history.replaceState(null, '', u); } } }" style="display:flex;flex-direction:column;gap:16px;">
 
         {{-- Cover controls. The cover picture itself is the full-width hero yielded in
              the layout (see @section('hero') above); this band only carries the pills. --}}
@@ -246,6 +246,7 @@
         @php
             $visibleGroups = \App\Support\ProfileGroups::visible(array_column($tabs, 0));
             $resolved = \App\Support\ProfileGroups::resolve(request()->query('tab'), $visibleGroups);
+            $fillCounts = collect($fillItems ?? [])->where('canFill', true)->countBy('group')->all();
             $multiSections = collect($visibleGroups)->filter(fn ($panels) => count($panels) > 1)->flatten()->all();
         @endphp
         <style>
@@ -274,20 +275,26 @@
                         :aria-selected="group === '{{ $gKey }}' ? 'true' : 'false'" :tabindex="group === '{{ $gKey }}' ? 0 : -1"
                         style="font-size:13px;padding:7px 14px;border-radius:7px;white-space:nowrap;cursor:pointer;border:0;transition:background .12s;"
                         :style="group === '{{ $gKey }}' ? { color:'#fff', background:'var(--red)', fontWeight:'600' } : { color:'var(--body)', background:'transparent', fontWeight:'400' }"
-                        x-text="$store.ui.lang==='en' ? @js($gEn) : @js($gMs)">{{ $gEn }}</button>
+                        ><span x-text="$store.ui.lang==='en' ? @js($gEn) : @js($gMs)">{{ $gEn }}</span>@if ($fillCounts[$gKey] ?? 0)<span data-group-count="{{ $gKey }}" aria-label="{{ $fillCounts[$gKey] }} to fill in" style="margin-left:6px;font-size:11px;font-weight:600;padding:1px 6px;border-radius:9999px;background:var(--amber-tint);color:var(--amber-ink);border:1px solid var(--amber-line);">{{ $fillCounts[$gKey] }}</span>@endif</button>
                 @endforeach
             </div>
             <div style="padding:8px 10px 0;">
                 <select class="uj-pg-select" data-group-select aria-label="Profile group" x-model="group" @change="go(group)" style="{{ $fs }}">
                     @foreach ($visibleGroups as $gKey => $gPanels)
                         @php [$gEn, $gMs] = \App\Support\ProfileGroups::GROUPS[$gKey]; @endphp
-                        <option value="{{ $gKey }}" x-text="$store.ui.lang==='en' ? @js($gEn) : @js($gMs)">{{ $gEn }}</option>
+                        <option value="{{ $gKey }}" x-text="($store.ui.lang==='en' ? @js($gEn) : @js($gMs)) + @js(($fillCounts[$gKey] ?? 0) ? ' ('.$fillCounts[$gKey].')' : '')">{{ $gEn }}@if ($fillCounts[$gKey] ?? 0) ({{ $fillCounts[$gKey] }})@endif</option>
                     @endforeach
                 </select>
             </div>
+            @foreach (array_keys($visibleGroups) as $gKey)
+                @if (($fillCounts[$gKey] ?? 0) > 0 && $gKey !== 'overview')
+                    @include('partials.profile.fill-strip', ['stripGroup' => $gKey])
+                @endif
+            @endforeach
 
             {{-- Overview · career timeline, employment details, skills tags, personality, interests, documents link-out --}}
             <div id="sec-overview" data-section="overview" x-show="has('overview')" class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'overview'])
+                @include('partials.profile.fill-card')
                 <div>
                     <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Employment' : 'Pekerjaan'">Employment</span></div>
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px 24px;font-size:13px;">

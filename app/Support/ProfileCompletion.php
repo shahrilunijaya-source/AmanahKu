@@ -158,6 +158,53 @@ class ProfileCompletion
         ];
     }
 
+    /**
+     * What is missing, one entry per item, for the "To fill in or update" card and the numbers on the profile's
+     * group bar. Built from the same four groups as groups(): identity, contact, bank and statutory, certificates
+     * and personality. `by` says who can fill it in (the person, or HR), `group` and `section` where it lives on the
+     * profile, `tab` the old tab key that opens it for editing (null when it is filled somewhere else).
+     *
+     * @return array<int, array{key:string,label:string,label_ms:string,group:string,section:string,by:string,edit:?string}>
+     */
+    public function missingItems(Employee $employee): array
+    {
+        $items = [];
+        $add = function (string $key, string $en, string $ms, string $group, string $section, string $by, ?string $edit = null) use (&$items): void {
+            $items[] = ['key' => $key, 'label' => $en, 'label_ms' => $ms, 'group' => $group, 'section' => $section, 'by' => $by, 'edit' => $edit];
+        };
+
+        foreach ([
+            ['nric', 'NRIC', 'No. KP', 'hr'], ['date_of_birth', 'Date of birth', 'Tarikh lahir', 'person'],
+            ['gender', 'Gender', 'Jantina', 'person'], ['marital_status', 'Marital status', 'Status perkahwinan', 'person'],
+            ['phone', 'Phone', 'Telefon', 'person'], ['address', 'Address', 'Alamat', 'person'],
+            ['emergency_contact_name', 'Emergency contact name', 'Nama kenalan kecemasan', 'person'],
+            ['emergency_contact_phone', 'Emergency contact phone', 'Telefon kenalan kecemasan', 'person'],
+        ] as [$field, $en, $ms, $by]) {
+            if (blank($employee->{$field})) {
+                $add($field, $en, $ms, 'personal', 'personal', $by, 'personal');
+            }
+        }
+
+        if ($this->payrollEnabled()) {
+            $employee->loadMissing('salaryStructure');
+            $s = $employee->salaryStructure;
+            foreach ([['bank_name', 'Bank name', 'Nama bank'], ['bank_account_no', 'Bank account no.', 'No. akaun bank'], ['epf_no', 'EPF no.', 'No. KWSP'], ['socso_no', 'SOCSO no.', 'No. PERKESO']] as [$field, $en, $ms]) {
+                if ($s === null || blank($s->{$field})) {
+                    $add($field, $en, $ms, 'pay', 'bank', 'hr', 'bank');
+                }
+            }
+        }
+
+        if (! $this->certsDone($employee)) {
+            $add('certificate', 'Certificate', 'Sijil', 'personal', 'experience', 'person');
+        }
+        if ($this->profileTestEnabled() && ! $this->personalityDone($employee)) {
+            $add('personality', 'Profile test', 'Ujian profil', 'overview', 'overview', 'person');
+        }
+
+        return $items;
+    }
+
     private function bankDone(Employee $employee): bool
     {
         $employee->loadMissing('salaryStructure');

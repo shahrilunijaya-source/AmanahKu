@@ -298,7 +298,28 @@ trait BuildsPeopleData
                 ->get()
             : collect();
 
+        // "To fill in or update": what is missing for THIS person, as the viewer may act on it. Not for a manager,
+        // and only in groups the viewer can open (plain management has no Pay and bank, so no bank items).
+        $isOwnProfile = $own && $e && $own->id === $e->id;
+        $fillItems = [];
+        if ($e && $canViewFull && ($isOwnProfile || $this->hasTenantRole($request, ['management', 'hr', 'director']))) {
+            $openGroups = ['overview' => true, 'personal' => (bool) $employmentGate, 'pay' => (bool) $bankGate];
+            foreach (app(ProfileCompletion::class)->missingItems($e) as $item) {
+                if (! ($openGroups[$item['group']] ?? false)) {
+                    continue;
+                }
+                $item['canFill'] = match (true) {
+                    $item['key'] === 'personality' => (bool) $isOwnProfile,
+                    $item['key'] === 'nric' => (bool) $canEdit,
+                    $item['group'] === 'pay' => (bool) $canEditSalaryStructure,
+                    default => (bool) $canEditPersonal,
+                };
+                $fillItems[] = $item;
+            }
+        }
+
         return array_merge([
+            'fillItems' => $fillItems,
             'profile' => $e,
             'awardBadges' => $awardBadges,
             'questBadges' => $questBadges,
