@@ -65,6 +65,6 @@
         </span>
     </div>
     <input type="search" name="q" value="{{ $filters['q'] }}" class="uj-ap-q"
-           :placeholder="$store.ui.lang==='en' ? 'Search name, staff ID or remark, then press Enter' : 'Cari nama, ID staf atau catatan, kemudian tekan Enter'"
+           :placeholder="$store.ui.lang==='en' ? 'Search name, ID or remark' : 'Cari nama, ID atau catatan'"
            :aria-label="$store.ui.lang==='en' ? 'Search' : 'Cari'">
 </form>

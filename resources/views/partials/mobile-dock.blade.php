@@ -41,7 +41,7 @@
                 <div class="uj-dockmore-sec">
                     <h2 x-text="$store.ui.lang==='en' ? @js($g['name']) : @js($g['ms'])">{{ $g['name'] }}</h2>
                     @if ($g['wait'] > 0)
-                        <span class="uj-nav-wait" style="margin-left:auto;">
+                        <span class="uj-nav-wait">
                             <span x-text="@js($g['wait']) + ($store.ui.lang==='en' ? ' waiting' : ' menunggu')">{{ $g['wait'] }}</span>
                         </span>
                     @endif
@@ -57,7 +57,7 @@
                     @endforeach
                 </div>
             @endforeach
-            <p class="uj-dockmore-key" x-text="$store.ui.lang==='en' ? 'A red number means that many items wait for you. A ring with Due is a reminder.' : 'Nombor merah bermaksud ada perkara menunggu anda. Cincin bertanda Perlu hantar ialah peringatan.'">A red number means that many items wait for you. A ring with Due is a reminder.</p>
+            <p class="uj-dockmore-key" x-text="$store.ui.lang==='en' ? 'A red number means that many items wait for you. A ring with Due is a reminder.' : 'Nombor merah bermaksud ada perkara menunggu anda. Tanda Hantar ialah peringatan.'">A red number means that many items wait for you. A ring with Due is a reminder.</p>
         </div>
     </div>
 

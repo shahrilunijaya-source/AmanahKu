@@ -31,7 +31,14 @@
                  31 Dec). The state the small words used to say is read aloud and is what the
                  button says: Clock in, Clock out, or Attendance once the day is done. --}}
             <div class="uj-sb-hide uj-sb-today-row">
-                <span class="uj-sb-clock">{{ $qci ?: '--:--' }}</span>
+                @if ($qco)
+                    <span class="uj-sb-clock uj-sb-clock-state"><small x-text="$store.ui.lang==='en' ? 'Out' : 'Keluar'">Out</small> {{ $qco }}</span>
+                @elseif ($qci)
+                    <span class="uj-sb-clock uj-sb-clock-state"><small x-text="$store.ui.lang==='en' ? 'In' : 'Masuk'">In</small> {{ $qci }}</span>
+                @else
+                    {{-- Not clocked in: the time now, ticking each minute (app timezone). It is never a clock-in time. --}}
+                    <span class="uj-sb-clock" x-data="ujNowClock(@js(config('app.timezone')))" x-text="t">{{ now()->format('H:i') }}</span>
+                @endif
                 <span class="uj-sr-only">
                     @if ($qco)
                         <span x-text="$store.ui.lang==='en' ? 'clocked out' : 'sudah keluar'">clocked out</span>
@@ -46,9 +53,9 @@
                     @if ($qco)
                         <span x-text="$store.ui.lang==='en' ? 'Attendance' : 'Kehadiran'">Attendance</span>
                     @elseif ($qci)
-                        <span x-text="$store.ui.lang==='en' ? 'Clock out' : 'Daftar keluar'">Clock out</span>
+                        <span x-text="$store.ui.lang==='en' ? 'Clock out' : 'Clock out'">Clock out</span>
                     @else
-                        <span x-text="$store.ui.lang==='en' ? 'Clock in' : 'Daftar masuk'">Clock in</span>
+                        <span x-text="$store.ui.lang==='en' ? 'Clock in' : 'Clock in'">Clock in</span>
                     @endif
                 </a>
             </div>
@@ -63,7 +70,12 @@
             {{-- Rail: the clock only. Everything else in the dock is a nav row. --}}
             <div class="uj-rail-only" style="flex-direction:column;align-items:center;gap:3px;padding:3px 0;">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="{{ $qci && ! $qco ? 'var(--success)' : ($qco ? 'var(--sidebar-dim)' : 'var(--red)') }}" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
-                <span style="font-family:var(--font-mono);font-size:var(--t-micro);font-weight:600;color:#fff;">{{ $qci ?: '--:--' }}</span>
+                @if ($qco || $qci)
+                    <span style="font-size:9px;line-height:1;color:var(--sidebar-dim);" x-text="$store.ui.lang==='en' ? '{{ $qco ? 'Out' : 'In' }}' : '{{ $qco ? 'Keluar' : 'Masuk' }}'">{{ $qco ? 'Out' : 'In' }}</span>
+                    <span style="font-family:var(--font-mono);font-size:var(--t-micro);font-weight:600;color:#fff;">{{ $qco ?: $qci }}</span>
+                @else
+                    <span style="font-family:var(--font-mono);font-size:var(--t-micro);font-weight:600;color:#fff;" x-data="ujNowClock(@js(config('app.timezone')))" x-text="t">{{ now()->format('H:i') }}</span>
+                @endif
             </div>
         </div>
     @endif

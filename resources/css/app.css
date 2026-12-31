@@ -611,6 +611,9 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
    Timesheet are ordinary nav rows — they used to live only here, which meant
    collapsing the sidebar hid three daily screens outright. */
 .uj-sb-today { margin: 0 12px 6px; padding: 12px 13px; border-radius: 12px; background: rgba(255, 255, 255, .045); border: 1px solid var(--sidebar-line); display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+.uj-sb-clock-state { display: inline-flex; flex-direction: column; gap: 3px; }
+.uj-sb-today-row .uj-sb-ghost { white-space: nowrap; flex-shrink: 0; }
+.uj-sb-clock small { font-family: var(--font-sans, inherit); font-size: 11px; font-weight: 500; color: var(--sidebar-dim); letter-spacing: 0; line-height: 1; }
 .uj-sb-clock { font-family: var(--font-mono); font-size: var(--t-xl); font-weight: 600; color: #fff; letter-spacing: -.02em; line-height: 1; }
 .uj-sb-ghost { flex: 1; height: 32px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid rgba(255, 255, 255, .16); border-radius: 8px; background: rgba(255, 255, 255, .05); color: #e9e7df; font-size: var(--t-sm); font-weight: 500; cursor: pointer; }
 .uj-sb-ghost:hover { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .28); }
@@ -852,6 +855,8 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
     .uj-dockmore-mark .uj-nav-wait, .uj-dockmore-mark .uj-nav-due { margin: 0; }
     .uj-dockmore-mark .uj-nav-due { background: #fff; color: var(--amber-ink); border-color: #c9a14d; }
     .uj-dockmore-mark { top: -7px; right: 8px; }
+    .uj-dockmore-tile:has(.uj-nav-due) { flex-wrap: wrap; row-gap: 2px; }
+    .uj-dockmore-mark:has(.uj-nav-due) { position: static; flex: 0 0 100%; padding-left: 44px; }
     .uj-dockmore-sec .uj-nav-wait { font-family: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; height: 20px; padding: 0 8px; margin-left: 0; }
     .uj-dockmore-ico {
         flex-shrink: 0; width: 34px; height: 34px; border-radius: 10px;

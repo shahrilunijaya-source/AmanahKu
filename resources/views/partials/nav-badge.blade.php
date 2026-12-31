@@ -35,7 +35,7 @@
         <span class="uj-nav-wait" aria-hidden="true" data-tip-en="{{ $tipEn }}" data-tip-ms="{{ $tipMs }}">{{ $n }}</span>
         <span class="uj-sr-only">, <span x-text="$store.ui.lang==='en' ? @js($tipEn) : @js($tipMs)">{{ $tipEn }}</span></span>
     @elseif ($due && $kind === 'row')
-        <span class="uj-nav-due" aria-hidden="true" x-text="$store.ui.lang==='en' ? 'Due' : 'Perlu hantar'">Due</span>
+        <span class="uj-nav-due" aria-hidden="true" x-text="$store.ui.lang==='en' ? 'Due' : 'Hantar'">Due</span>
         <span class="uj-sr-only">, <span x-text="$store.ui.lang==='en' ? @js($tipEn) : @js($tipMs)">{{ $tipEn }}</span></span>
     @elseif ($due)
         <span class="uj-nav-ring" aria-hidden="true"></span>

@@ -39,3 +39,11 @@ test('a page with no section leaves the open section where it is', () => {
     listeners['uj-nav-here']({ detail: { slug: '' } });
     expect(t.open).toBe('approvals');
 });
+
+test('clockNow gives HH:MM in the requested timezone', async () => {
+    const { clockNow } = await import('./sidebar-rail');
+    const d = new Date('2026-12-31T01:02:00Z');
+    expect(clockNow('Asia/Kuala_Lumpur', d)).toBe('09:02');
+    expect(clockNow('UTC', d)).toBe('01:02');
+    expect(clockNow('Not/AZone', d)).toMatch(/^\d\d:\d\d$/);
+});

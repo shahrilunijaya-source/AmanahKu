@@ -32,7 +32,28 @@ function remember(slug) {
     }
 }
 
+/** HH:MM now in the given timezone (the app's), so the box never shows the browser's zone by accident. */
+export function clockNow(zone, date = new Date()) {
+    try {
+        return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: zone }).format(date);
+    } catch {
+        return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+    }
+}
+
 export function registerSidebarRail(Alpine) {
+    // The sidebar clock when nobody has clocked in yet: the time now, refreshed each minute.
+    Alpine.data('ujNowClock', (zone) => ({
+        t: clockNow(zone),
+        timer: null,
+        init() {
+            this.timer = setInterval(() => { this.t = clockNow(zone); }, 10000);
+        },
+        destroy() {
+            clearInterval(this.timer);
+        },
+    }));
+
     Alpine.data('sbSec', () => ({
         fly: false,
 

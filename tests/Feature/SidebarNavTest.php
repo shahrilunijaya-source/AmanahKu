@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\Employee;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Support\Amanahku;
@@ -93,6 +94,46 @@ class SidebarNavTest extends TestCase
         $this->assertStringNotContainsString('amanahku-sb-style', $html);
         $this->assertStringNotContainsString('uj-sb-tree', $html);
         $this->assertStringNotContainsString('uj-tsbar', substr($html, strpos($html, '<aside'), strpos($html, '</aside>') - strpos($html, '<aside')));
+    }
+
+    /**
+     * The box never shows a dash and never lets the time now pass for a clock-in time:
+     * not clocked in = the time now + "Clock in"; clocked in = a labelled In time +
+     * "Clock out"; clocked out = a labelled Out time + Attendance.
+     */
+    public function test_the_clock_box_says_which_time_it_shows_in_each_state(): void
+    {
+        $user = $this->signIn('employee');
+        $employee = Employee::create([
+            'tenant_id' => Tenant::first()->id, 'user_id' => $user->id, 'name' => 'Ana',
+            'status' => 'active', 'workload' => 'green',
+        ]);
+
+        $box = function (): string {
+            $html = $this->get('/app/dash')->assertOk()->getContent();
+            $start = strpos($html, 'uj-sb-today-row');
+
+            return substr($html, $start, strpos($html, 'uj-rail-only', $start) - $start);
+        };
+
+        $idle = $box();
+        $this->assertStringNotContainsString('--:--', $idle);
+        $this->assertStringContainsString('ujNowClock', $idle);
+        $this->assertStringContainsString('Clock in', $idle);
+        $this->assertStringNotContainsString('Daftar masuk', $idle);
+
+        $record = $employee->attendanceRecords()->create(['date' => now()->toDateString(), 'clock_in' => '09:02:00']);
+        $in = $box();
+        $this->assertStringNotContainsString('ujNowClock', $in);
+        $this->assertStringContainsString('>Masuk</small>', str_replace(["'Masuk'", '"Masuk"'], '>Masuk</small>', $in));
+        $this->assertStringContainsString('09:02', $in);
+        $this->assertStringContainsString('Clock out', $in);
+
+        $record->update(['clock_out' => '17:31:00']);
+        $out = $box();
+        $this->assertStringContainsString('17:31', $out);
+        $this->assertStringContainsString('Keluar', $out);
+        $this->assertStringNotContainsString('ujNowClock', $out);
     }
 
     public function test_the_logo_ends_in_red_and_the_menu_keeps_the_new_names(): void
