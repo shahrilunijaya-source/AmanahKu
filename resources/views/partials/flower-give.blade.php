@@ -1,6 +1,5 @@
 {{--
-    "Give a flower" button + inline composer (CR-23), for the profile header
-    actions row (next to Message / Org chart) on someone ELSE's profile. On
+    "Give a flower" button + inline composer (CR-23), for the header of the Wall card on someone ELSE's profile. On
     success it swaps the Wall card (partials.wall, id uj-wall-{recipient}) by
     outerHTML rather than reloading — same pattern the dashboard birthday band
     uses for its wishes region.
@@ -39,7 +38,7 @@
         given: {{ ($alreadyGaveThisMonth ?? false) ? 'true' : 'false' }},
      }" style="display:inline-flex;align-items:center;">
     <template x-if="!giving">
-        <button type="button" class="uj-btn-ghost" style="height:38px;padding:0 14px;font-size:13px;"
+        <button type="button" class="uj-btn-ghost pf-btn sm"
                 @click="giving = true" :disabled="left === 0 || given">
             <span x-text="$store.ui.lang==='en' ? 'Give a flower \u{1F338}' : 'Beri bunga \u{1F338}'">Give a flower 🌸</span>
             <span style="color:var(--muted-soft);margin-left:6px;font-size:11px;">

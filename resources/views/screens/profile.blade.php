@@ -56,73 +56,11 @@
         $stColor = ['active' => 'var(--success)', 'probation' => 'var(--amber)', 'on_leave' => 'var(--muted)', 'resigned' => 'var(--error)'][$p->status] ?? 'var(--success)';
         $fs = 'height:38px;padding:0 11px;border:1px solid var(--hairline);border-radius:8px;font-size:13px;background:#fff;color:var(--ink);outline:none;width:100%;';
     @endphp
-    <div x-data="{ editStatus: {{ $errors->has('status') ? 'true' : 'false' }}, edit: {{ ($errors->any() && ! $errors->has('status') && ! $errors->has('effective_on') && ! in_array(session('form'), ['personal', 'family', 'bank', 'work', 'asset'], true) && ! str_starts_with((string) session('form'), 'experience:')) ? 'true' : 'false' }}, editEmployment: {{ $errors->has('effective_on') ? 'true' : 'false' }}, editPersonal: {{ ($errors->any() && session('form') === 'personal') ? 'true' : 'false' }}, editBank: {{ ($errors->any() && session('form') === 'bank') ? 'true' : 'false' }} || (new URLSearchParams(location.search).get('edit') === 'bank' && (history.replaceState(null, '', location.href.replace('&edit=bank', '')), true)), editWork: {{ ($errors->any() && session('form') === 'work') ? 'true' : 'false' }}, init() { const u = new URL(location.href); const k = { personal: 'editPersonal', employment: 'editEmployment', work: 'editWork' }[u.searchParams.get('edit')]; if (k) { this[k] = true; u.searchParams.delete('edit'); history.replaceState(null, '', u); } } }" style="display:flex;flex-direction:column;gap:16px;">
+    <div x-data="{ editStat: false, editSalary: false, editStatus: {{ $errors->has('status') ? 'true' : 'false' }}, edit: {{ ($errors->any() && ! $errors->has('status') && ! $errors->has('effective_on') && ! in_array(session('form'), ['personal', 'family', 'bank', 'work', 'asset'], true) && ! str_starts_with((string) session('form'), 'experience:')) ? 'true' : 'false' }}, editEmployment: {{ $errors->has('effective_on') ? 'true' : 'false' }}, editPersonal: {{ ($errors->any() && session('form') === 'personal') ? 'true' : 'false' }}, editBank: {{ ($errors->any() && session('form') === 'bank') ? 'true' : 'false' }} || (new URLSearchParams(location.search).get('edit') === 'bank' && (history.replaceState(null, '', location.href.replace('&edit=bank', '')), true)), editWork: {{ ($errors->any() && session('form') === 'work') ? 'true' : 'false' }}, init() { const u = new URL(location.href); const k = { personal: 'editPersonal', employment: 'editEmployment', work: 'editWork', statutory: 'editStat' }[u.searchParams.get('edit')]; if (k) { this[k] = true; u.searchParams.delete('edit'); history.replaceState(null, '', u); } } }" style="display:flex;flex-direction:column;gap:16px;">
 
-        {{-- Cover controls. The cover picture itself is the full-width hero yielded in
-             the layout (see @section('hero') above); this band only carries the pills. --}}
-        @if ($isOwn)
-            <div x-data="{ pick: {{ ($p->cover_path && ! $errors->has('photo') && ! $errors->has('preset')) ? 'false' : 'true' }} }" @cover-pick.window="pick = !pick">
-                <div x-show="pick" x-transition.opacity.duration.150ms>@include('partials.profile-cover-picker', ['employee' => $p])</div>
-                @if ($p->cover_path)
-                    @include('partials.profile-cover-actions', ['employee' => $p, 'isOwn' => true])
-                @endif
-            </div>
-        @elseif ($p->cover_path && $canEdit)
-            @include('partials.profile-cover-actions', ['employee' => $p, 'isOwn' => false])
-        @endif
-        <div class="uj-card" style="padding:24px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;">
-            <div style="width:76px;height:76px;flex-shrink:0;border-radius:50%;background:{{ $p->avatar_color }};color:#fff;font-size:26px;font-weight:600;display:flex;align-items:center;justify-content:center;">{{ $p->initials }}</div>
-            <div style="flex:1;min-width:220px;">
-                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                    <h3 style="font-size:19px;font-weight:600;color:var(--ink);margin:0;">{{ $p->display_name }}</h3>
-                    <span style="display:inline-block;font-size:11px;font-weight:600;color:{{ $stColor }};background:var(--canvas);padding:3px 11px;border-radius:9999px;">{{ $stOpts[$p->status] ?? ucfirst($p->status) }}</span>
-                    @if ($p->payroll_only && ($canSetPayrollOnly ?? false))<span class="uj-stamp" data-tone="amber" :title="$store.ui.lang==='en'?'Paid every month, hidden from attendance, timesheets and reports':'Dibayar setiap bulan, disembunyikan daripada kehadiran, lembaran masa dan laporan'" x-text="$store.ui.lang==='en'?'Payroll only':'Gaji sahaja'">Payroll only</span>@endif
-                </div>
-                <p style="font-size:13.5px;color:var(--muted);margin:5px 0 0;">{{ $p->positionBand?->title ?? '—' }}</p>
-                <p style="font-size:12.5px;color:var(--muted);margin:3px 0 0;">{{ $p->department?->name }}@if ($p->branch) · {{ $p->branch->name }}@endif</p>
-                @include('partials.awards.badges', ['awardBadges' => $awardBadges ?? collect()])
-                @include('partials.awards.side-quest-badges', ['questBadges' => $questBadges ?? collect()])
-                <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--muted);">
-                    <span><span x-text="$store.ui.lang==='en' ? 'Staff ID' : 'ID Staf'">Staff ID</span>: <span style="font-family:var(--font-mono);color:var(--ink);">{{ $p->staff_id ?? '—' }}</span></span>
-                    <span><span x-text="$store.ui.lang==='en' ? 'Joined' : 'Menyertai'">Joined</span>: <span style="font-family:var(--font-mono);color:var(--ink);">{{ $p->joined_at?->format('d M Y') ?? '—' }}</span></span>
-                </div>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;max-width:100%;">
-                @if (($msgEnabled ?? false) && ! $isOwn)
-                    <a href="{{ route('app.screen', 'messages') }}?to={{ $p->id }}" class="uj-btn-primary" style="height:38px;padding:0 16px;font-size:13px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;"><span x-text="$store.ui.lang==='en' ? 'Message' : 'Mesej'">Message</span></a>
-                @endif
-                @if ($canGiveFlower ?? false)
-                    @include('partials.flower-give', ['employee' => $p, 'flowersLeft' => $flowersLeft ?? 0, 'alreadyGaveThisMonth' => $alreadyGaveThisMonth ?? false])
-                @endif
-                @if ($canEdit)<button type="button" @click="edit = true" class="uj-btn-ghost" style="height:38px;padding:0 16px;font-size:13px;"><span x-text="$store.ui.lang==='en' ? 'Edit' : 'Sunting'">Edit</span></button>@endif
-                @if ($canEdit)@include('partials.profile.account-actions')@endif
-                <a href="{{ route('app.screen', 'orgchart') }}" class="uj-btn-ghost" style="height:38px;padding:0 16px;font-size:13px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;"><span x-text="$store.ui.lang==='en' ? 'Org chart' : 'Carta organisasi'">Org chart</span></a>
-            </div>
-            @if ($isOwn)
-                <a href="{{ route('welcome.show') }}" class="uj-btn-ghost" style="display:inline-flex;align-items:center;justify-content:center;height:32px;font-size:12px;padding:0 12px;text-decoration:none;">
-                    <span x-text="$store.ui.lang==='en' ? 'Edit my personal details' : 'Sunting butiran peribadi saya'">Edit my personal details</span>
-                </a>
-            @endif
-        </div>
+        @include('partials.profile.styles')
+        @include('partials.profile.top')
 
-        @if ($isOwn)
-        {{-- CR-31 "Keep it plain": same prefs key as the dashboard picker
-             (App\Support\DashboardPrefs), posts to the same route. --}}
-        <div x-data="{ plain: {{ ($keepItPlain ?? false) ? 'true' : 'false' }} }" style="padding:12px 4px 0;">
-            <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;">
-                <input type="checkbox" x-model="plain" style="margin-top:3px;"
-                       @change="fetch('/app/dashboard/prefs', {
-                           method: 'POST',
-                           headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content },
-                           body: JSON.stringify({ plain: plain }),
-                       }).catch(() => {})">
-                <span>
-                    <b style="display:block;font-size:13px;color:var(--ink);" x-text="$store.ui.lang==='en' ? 'Keep it plain' : 'Biar ringkas'">Keep it plain</b>
-                    <small style="font-size:12px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'No animations, no cheeky messages, anywhere.' : 'Tiada animasi, tiada mesej nakal, di mana-mana.'">No animations, no cheeky messages, anywhere.</small>
-                </span>
-            </label>
-        </div>
-        @endif
 
         {{-- Edit modal — teleported to body + centered. Route/method/field names unchanged. --}}
         @if ($canEdit)
@@ -168,24 +106,6 @@
             </template>
         @endif
 
-        {{-- Stat row --}}
-        <div style="display:flex;gap:16px;flex-wrap:wrap;">
-            <div class="uj-card" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Annual leave' : 'Cuti tahunan'">Annual leave</span></div>@php $annualRow = $p->annualLeaveRow(); $trimDays = fn (float $d) => rtrim(rtrim(number_format($d, 1), '0'), '.'); @endphp<div class="uj-stat-value" style="font-size:22px;">{{ $trimDays($p->annualLeaveBalance()) }}@if ($annualRow && $annualRow->effectiveEntitlement() > 0)<span style="font-size:13px;color:var(--muted);font-weight:400;"> / {{ $trimDays($annualRow->effectiveEntitlement()) }}</span>@endif <span style="font-size:12px;color:var(--muted);font-weight:400;"><span x-text="$store.ui.lang==='en' ? 'days' : 'hari'">days</span></span></div></div>
-            @if ($kpiGate ?? false)
-            <div class="uj-card" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'KPI · H1' : 'KPI · H1'">KPI · H1</span></div><div class="uj-stat-value" style="font-size:22px;color:var(--success);">{{ $p->kpi_pct }}%</div></div>
-            @endif
-            <div class="uj-card" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Open tasks' : 'Tugas terbuka'">Open tasks</span></div><div class="uj-stat-value" style="font-size:22px;">{{ $p->workItems->whereIn('status', ['todo','prog','review'])->count() }}</div></div>
-            @if ($viewedCompletion ?? null)
-            <div class="uj-card" data-fact="completion" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Profile complete' : 'Profil lengkap'">Profile complete</span></div><div class="uj-stat-value" style="font-size:22px;">{{ $viewedCompletion['pct'] }}%</div></div>
-            @else
-            <div class="uj-card" data-fact="status" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Status' : 'Status'">Status</span></div><div style="font-size:15px;font-weight:600;color:{{ $stColor }};margin-top:5px;">{{ $stOpts[$p->status] ?? ucfirst($p->status) }}@if ($p->status === 'probation' && $p->confirmed_at === null) <span style="font-weight:400;font-size:12px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'not confirmed' : 'belum disahkan'">not confirmed</span></span>@endif</div></div>
-            @endif
-        </div>
-
-        {{-- Wall (CR-13 wishes + CR-23 flowers): everything this person has received,
-             newest first. Always included (the give-a-flower button above targets it
-             by id); the partial itself hides when there is nothing on it yet. --}}
-        @include('partials.wall', ['employee' => $p, 'wall' => $wall ?? collect(), 'canHideFlowers' => $canHideFlowers ?? false])
 
         @php
             // Read-only lookup maps for the profile tabs (mirrors the standalone screens).
@@ -259,30 +179,28 @@
             <div style="height:14px;width:80%;background:var(--hairline-soft);border-radius:6px;"></div>
             <div style="height:14px;width:65%;background:var(--hairline-soft);border-radius:6px;"></div>
         </div>
-        <div class="uj-card" data-profile-groups data-active-group="{{ $resolved['group'] }}" data-active-section="{{ $resolved['section'] }}" x-data="profileGroups({ group: @js($resolved['group']), section: @js($resolved['section']), map: @js($visibleGroups), names: @js(collect(\App\Support\ProfileGroups::GROUPS)->map(fn ($g) => [$g[0], $g[1]])->all()), sections: @js(\App\Support\ProfileGroups::SECTIONS) })">
+        <div class="pf-stack" data-profile-groups data-active-group="{{ $resolved['group'] }}" data-active-section="{{ $resolved['section'] }}" x-data="profileGroups({ group: @js($resolved['group']), section: @js($resolved['section']), map: @js($visibleGroups), names: @js(collect(\App\Support\ProfileGroups::GROUPS)->map(fn ($g) => [$g[0], $g[1]])->all()), sections: @js(\App\Support\ProfileGroups::SECTIONS) })">
             @if ($resolved['notice'])
                 <div role="status" data-tab-notice style="margin:10px 10px 0;padding:10px 14px;border:1px solid var(--amber-line);background:var(--amber-tint);color:var(--amber-ink);border-radius:8px;font-size:13px;" x-data="{ open: true }" x-show="open">
                     <span x-text="$store.ui.lang==='en' ? 'That page of this profile does not exist or is not open to you, so Overview is shown.' : 'Halaman profil itu tiada atau tidak dibuka kepada anda, jadi Ringkasan dipaparkan.'">That page of this profile does not exist or is not open to you, so Overview is shown.</span>
                 </div>
             @endif
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--hairline);padding-right:8px;">
-            <div class="uj-pg-bar" x-ref="bar" role="tablist" @keydown.arrow-right.prevent="move(1)" @keydown.arrow-left.prevent="move(-1)" style="display:flex;gap:4px;padding:6px;flex-wrap:wrap;flex:1;">
+            <div class="pf-nav">
+            <div class="pf-tabs uj-pg-bar" x-ref="bar" role="tablist" @keydown.arrow-right.prevent="move(1)" @keydown.arrow-left.prevent="move(-1)">
                 @foreach ($visibleGroups as $gKey => $gPanels)
                     @php [$gEn, $gMs] = \App\Support\ProfileGroups::GROUPS[$gKey]; @endphp
                     <button type="button" role="tab" class="uj-pg-btn" data-group="{{ $gKey }}" @click="go('{{ $gKey }}')"
                         :aria-selected="group === '{{ $gKey }}' ? 'true' : 'false'" :tabindex="group === '{{ $gKey }}' ? 0 : -1"
-                        style="font-size:13px;padding:7px 14px;border-radius:7px;white-space:nowrap;cursor:pointer;border:0;transition:background .12s;"
-                        :style="group === '{{ $gKey }}' ? { color:'#fff', background:'var(--red)', fontWeight:'600' } : { color:'var(--body)', background:'transparent', fontWeight:'400' }"
-                        ><span x-text="$store.ui.lang==='en' ? @js($gEn) : @js($gMs)">{{ $gEn }}</span>@if ($fillCounts[$gKey] ?? 0)<span data-group-count="{{ $gKey }}" aria-label="{{ $fillCounts[$gKey] }} to fill in" style="margin-left:6px;font-size:11px;font-weight:600;padding:1px 6px;border-radius:9999px;background:var(--amber-tint);color:var(--amber-ink);border:1px solid var(--amber-line);">{{ $fillCounts[$gKey] }}</span>@endif</button>
+                        ><span x-text="$store.ui.lang==='en' ? @js($gEn) : @js($gMs)">{{ $gEn }}</span>@if ($fillCounts[$gKey] ?? 0)<span class="n" data-group-count="{{ $gKey }}" aria-label="{{ $fillCounts[$gKey] }} to fill in">{{ $fillCounts[$gKey] }}</span>@endif</button>
                 @endforeach
             </div>
-            <div class="uj-pg-find" style="margin-left:auto;width:260px;max-width:100%;position:relative;">
+            <label class="pf-find uj-pg-find">
+                <svg class="pf-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
                 <input type="search" data-find-input x-model="q" @input="search()" @focus="index = null" @keydown.escape="clear()" autocomplete="off"
-                    :placeholder="$store.ui.lang==='en' ? 'Find a field…' : 'Cari medan…'" :aria-label="$store.ui.lang==='en' ? 'Find a field' : 'Cari medan'"
-                    class="uj-pg-btn" style="{{ $fs }}" />
+                    :placeholder="$store.ui.lang==='en' ? 'Find a field, e.g. phone' : 'Cari medan, cth. telefon'" :aria-label="$store.ui.lang==='en' ? 'Find a field' : 'Cari medan'" />
+            </label>
             </div>
-            </div>
-            <div x-show="q.trim() !== ''" x-cloak data-find-results role="region" aria-live="polite" style="padding:10px 14px;border-bottom:1px solid var(--hairline);">
+            <div x-show="q.trim() !== ''" x-cloak data-find-results role="region" aria-live="polite" class="uj-card" style="padding:12px 20px;">
                 <template x-if="results.length === 0">
                     <div data-find-empty style="text-align:left;font-size:13px;color:var(--body);">
                         <div style="font-weight:600;color:var(--ink);" x-text="$store.ui.lang==='en' ? 'No field matches that' : 'Tiada medan yang sepadan'">No field matches that</div>
@@ -306,7 +224,7 @@
                     </template>
                 </ul>
             </div>
-            <div style="padding:8px 10px 0;">
+            <div>
                 <select class="uj-pg-select" data-group-select aria-label="Profile group" x-model="group" @change="go(group)" style="{{ $fs }}">
                     @foreach ($visibleGroups as $gKey => $gPanels)
                         @php [$gEn, $gMs] = \App\Support\ProfileGroups::GROUPS[$gKey]; @endphp
@@ -320,91 +238,39 @@
                 @endif
             @endforeach
 
-            {{-- Overview · career timeline, employment details, skills tags, personality, interests, documents link-out --}}
-            <div id="sec-overview" data-section="overview" x-show="has('overview')" class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'overview'])
-                @include('partials.profile.fill-card')
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Employment' : 'Pekerjaan'">Employment</span></div>
-                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px 24px;font-size:13px;">
-                        <div style="display:flex;flex-direction:column;gap:3px;min-width:0;"><span style="font-size:11px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'Department' : 'Jabatan'">Department</span></span><span style="color:var(--ink);font-weight:500;">{{ $p->department?->name ?? '—' }}</span></div>
-                        <div style="display:flex;flex-direction:column;gap:3px;min-width:0;"><span style="font-size:11px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'Branch' : 'Cawangan'">Branch</span></span><span style="color:var(--ink);font-weight:500;">{{ $p->branch?->name ?? '—' }}</span></div>
-                        <div style="display:flex;flex-direction:column;gap:3px;min-width:0;"><span style="font-size:11px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'Reports to' : 'Melapor kepada'">Reports to</span></span><span style="color:var(--ink);font-weight:500;">{{ $p->reportsTo?->name ?? '—' }}</span></div>
-                        <div style="display:flex;flex-direction:column;gap:3px;min-width:0;"><span style="font-size:11px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'Employment type' : 'Jenis pekerjaan'">Employment type</span></span><span style="color:var(--ink);font-weight:500;">{{ $p->employmentType?->name ?? '—' }}</span></div>
-                    </div>
-                </div>
-
-                @if ($p->skills)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Skills' : 'Kemahiran'">Skills</span></div>
-                    <div style="display:flex;flex-wrap:wrap;gap:7px;">@foreach ($p->skills as $s)<span style="font-size:12px;color:var(--ink);background:var(--canvas);border:1px solid var(--hairline);padding:5px 11px;border-radius:9999px;">{{ $s }}</span>@endforeach</div>
-                </div>
-                @endif
-
-                @if ($pers && ($profileTestGate ?? false))
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:14px;"><span x-text="$store.ui.lang==='en' ? 'Personality profile' : 'Profil personaliti'">Personality profile</span></div>
-                    <div style="margin-bottom:14px;">
-                        <div style="font-size:16px;font-weight:600;color:var(--ink);">{{ $pers['type'] ?? '' }}</div>
-                        <div style="font-size:12.5px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'Spirit animal:' : 'Haiwan semangat:'">Spirit animal:</span> <span style="color:var(--red);font-weight:500;">{{ $pers['animal'] ?? '' }}</span></div>
-                    </div>
-                    <div style="display:flex;flex-direction:column;gap:11px;">
-                        @foreach (($pers['traits'] ?? []) as $tr)
-                            <div><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="font-size:12px;color:var(--body);">{{ $tr['label'] }}</span><span style="font-size:11px;color:var(--muted);font-family:var(--font-mono);">{{ $tr['pct'] }}%</span></div><div class="uj-progress"><span style="width:{{ $tr['pct'] }}%;background:{{ Amanahku::SWATCH[$tr['color']] ?? 'var(--success)' }};"></span></div></div>
-                        @endforeach
-                    </div>
-                    <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--hairline-soft);font-size:12px;color:var(--body);line-height:1.5;">{{ $pers['blurb'] ?? '' }}</div>
-                </div>
-                @endif
-                @if ($isOwn && ($profileTestGate ?? false))
-                <div>
-                    {{-- CR-15: the test lost its sidebar row, so the profile page links to it. --}}
-                    <a href="{{ route('app.screen', 'profile-test') }}" class="uj-btn-ghost" style="display:inline-flex;height:36px;align-items:center;padding:0 16px;font-size:13px;text-decoration:none;"><span x-text="$store.ui.lang==='en' ? @js($pers ? 'Retake the Profile Test' : 'Take the Profile Test') : @js($pers ? 'Ambil semula Ujian Profil' : 'Ambil Ujian Profil')">{{ $pers ? 'Retake the Profile Test' : 'Take the Profile Test' }}</span></a>
-                </div>
-                @endif
-
-                @if ($p->interests)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Career interests' : 'Minat kerjaya'">Career interests</span></div>
-                    <div style="display:flex;flex-wrap:wrap;gap:7px;">@foreach ($p->interests as $i)<span style="font-size:12px;color:var(--red);background:var(--red-tint);padding:5px 11px;border-radius:9999px;font-weight:500;">{{ $i }}</span>@endforeach</div>
-                </div>
-                @endif
-
-                <div>
-                    <a href="{{ route('app.screen', 'documents') }}" class="uj-btn-ghost" style="display:inline-flex;height:36px;align-items:center;padding:0 16px;font-size:13px;text-decoration:none;"><span x-text="$store.ui.lang==='en' ? 'Open Documents' : 'Buka Dokumen'">Open Documents</span></a>
-                </div>
-            </div>
+            @include('partials.profile.overview')
 
             @if ($employmentGate ?? false)
                 {{-- Employment · the Worksy employment record; Timeline · one card per progression row --}}
-                <div id="sec-employment" data-section="employment" x-show="has('employment')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'employment'])@include('partials.profile.employment-tab')</div>
-                <div id="sec-timeline" data-section="timeline" x-show="has('timeline')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.timeline-tab')</div>
+                <div id="sec-employment" data-section="employment" x-show="has('employment')" x-cloak class="pf-stack">@include('partials.profile.employment-tab')</div>
+                <div id="sec-timeline" data-section="timeline" x-show="has('timeline')" x-cloak class="pf-stack">@include('partials.profile.timeline-tab')</div>
             @endif
 
             @if ($personalGate ?? false)
                 {{-- Personal · Worksy personal information; Family · parents, spouse, children, dependents --}}
-                <div id="sec-personal" data-section="personal" x-show="has('personal')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'personal'])@include('partials.profile.personal-tab')</div>
-                <div id="sec-family" data-section="family" x-show="has('family')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'family'])@include('partials.profile.family-tab')</div>
+                <div id="sec-personal" data-section="personal" x-show="has('personal')" x-cloak class="pf-stack">@include('partials.profile.personal-tab')</div>
+                <div id="sec-family" data-section="family" x-show="has('family')" x-cloak class="pf-stack">@include('partials.profile.family-tab')</div>
             @endif
 
             @if ($bankGate ?? false)
                 {{-- Bank & Statutory · the salary structure (SalaryStructure) as Worksy shows it --}}
-                <div id="sec-bank" data-section="bank" x-show="has('bank')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'bank'])@include('partials.profile.bank-tab')</div>
+                <div id="sec-bank" data-section="bank" x-show="has('bank')" x-cloak class="pf-stack">@include('partials.profile.bank-tab')</div>
             @endif
             @if ($experienceGate ?? false)
                 {{-- Experience · TP3, previous employment, education, certificates, awards, languages, training, skills --}}
-                <div id="sec-experience" data-section="experience" x-show="has('experience')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'experience'])@include('partials.profile.experience-tab')</div>
+                <div id="sec-experience" data-section="experience" x-show="has('experience')" x-cloak class="pf-stack">@include('partials.profile.experience-tab')</div>
             @endif
             @if ($workGate ?? false)
                 {{-- Work · work details, work location, assets --}}
-                <div id="sec-workinfo" data-section="workinfo" x-show="has('workinfo')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.work-tab')</div>
+                <div id="sec-workinfo" data-section="workinfo" x-show="has('workinfo')" x-cloak class="pf-stack">@include('partials.profile.work-tab')</div>
             @endif
             @if ($attachmentGate ?? false)
                 {{-- Dokumen · the person's document folder (HR/management only), same as Peti Dokumen --}}
-                <div id="sec-attachment" data-section="attachment" x-show="has('attachment')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'attachment'])@include('partials.profile.attachment-tab')</div>
+                <div id="sec-attachment" data-section="attachment" x-show="has('attachment')" x-cloak class="pf-stack">@include('partials.profile.attachment-tab')</div>
             @endif
 
             {{-- Tasks · work items + assigned-tasks box with the Assign modal --}}
-            <div id="sec-work" data-section="work" x-show="has('work')" x-cloak style="padding:6px 0;">@include('partials.profile.section-head', ['k' => 'work'])
+            <div id="sec-work" data-section="work" x-show="has('work')" x-cloak class="pf-stack"><section class="uj-card pf-card" data-card="tasks" style="padding-bottom:12px;"><div class="pf-sh"><h3>{!! \App\Support\ProfileText::l('Tasks', 'Tugas') !!}</h3></div>
                 <div data-workload-row style="display:flex;gap:28px;flex-wrap:wrap;padding:12px 20px 4px;font-size:13px;color:var(--muted);">
                     <span><span x-text="$store.ui.lang==='en' ? 'Workload' : 'Beban kerja'">Workload</span>: <b style="color:{{ Amanahku::SWATCH[$p->workload] }};">● {{ $p->workload_label }}</b></span>
                 </div>
@@ -502,11 +368,11 @@
                     </template>
                 </div>
                 @endif
-            </div>
+            </section></div>
 
             {{-- Leave & Attendance · balances by type, request history, this-month attendance --}}
             @if ($leaveGate ?? false)
-            <div id="sec-leave" data-section="leave" x-show="has('leave')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'leave'])
+            <div id="sec-leave" data-section="leave" x-show="has('leave')" x-cloak class="pf-stack">
                 <div>
                     @php
                         $thisYear = now()->year;
@@ -536,8 +402,9 @@
                     </div>
                 </div>
 
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Leave request history' : 'Sejarah permohonan cuti'">Leave request history</span></div>
+                <section class="uj-card pf-card" data-card="b0">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Leave request history' : 'Sejarah permohonan cuti'">Leave request history</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($leaveHistory ?? [] as $lr)
                         @php [$lcol, $len, $lms] = $leaveSt[$lr->status] ?? ['var(--muted)', ucfirst($lr->status), ucfirst($lr->status)]; @endphp
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
@@ -566,10 +433,12 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No leave requests yet.' : 'Tiada permohonan cuti lagi.'">No leave requests yet.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
 
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Attendance · this month' : 'Kehadiran · bulan ini'">Attendance · this month</span></div>
+                <section class="uj-card pf-card" data-card="b1">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Attendance · this month' : 'Kehadiran · bulan ini'">Attendance · this month</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($attendance ?? [] as $a)
                         @php
                             $aLate = $a->status === 'late';
@@ -586,13 +455,14 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No attendance recorded this month.' : 'Tiada kehadiran direkod bulan ini.'">No attendance recorded this month.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
             </div>
             @endif
 
             {{-- KPI History · objectives with progress (hidden when Performance module is off) --}}
             @if ($kpiGate ?? false)
-            <div id="sec-kpi" data-section="kpi" x-show="has('kpi')" x-cloak style="padding:6px 0;">@include('partials.profile.section-head', ['k' => 'kpi'])
+            <div id="sec-kpi" data-section="kpi" x-show="has('kpi')" x-cloak class="pf-stack"><section class="uj-card pf-card" data-card="kpi" style="padding-bottom:8px;"><div class="pf-sh"><h3>KPI</h3></div>
                 @forelse ($p->kpiItems as $k)
                     <div style="padding:13px 20px;border-bottom:1px solid var(--hairline-soft);">
                         <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:7px;">
@@ -604,15 +474,16 @@
                 @empty
                     <div style="padding:32px 20px;text-align:center;font-size:13px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'No KPI objectives set.' : 'Tiada objektif KPI ditetapkan.'">No KPI objectives set.</div>
                 @endforelse
-            </div>
+            </section></div>
             @endif
 
             {{-- Performance · goals, reviews, probation, skill matrix --}}
             @if ($perfShow)
-            <div id="sec-performance" data-section="performance" x-show="has('performance')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'performance'])
+            <div id="sec-performance" data-section="performance" x-show="has('performance')" x-cloak class="pf-stack">
                 @if ($goalsGate ?? false)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Goals' : 'Matlamat'">Goals</span></div>
+                <section class="uj-card pf-card" data-card="b2">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Goals' : 'Matlamat'">Goals</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($goals ?? [] as $g)
                         <div style="padding:11px 0;border-top:1px solid var(--hairline-soft);">
                             <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:6px;">
@@ -624,12 +495,14 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No goals set.' : 'Tiada matlamat ditetapkan.'">No goals set.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
                 @endif
 
                 @if ($reviewsGate ?? false)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Performance reviews' : 'Penilaian prestasi'">Performance reviews</span></div>
+                <section class="uj-card pf-card" data-card="b3">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Performance reviews' : 'Penilaian prestasi'">Performance reviews</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($reviews ?? [] as $r)
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $r->acknowledged_at ? 'var(--success)' : 'var(--amber)' }};"></span>
@@ -642,12 +515,14 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No performance reviews yet.' : 'Tiada penilaian prestasi lagi.'">No performance reviews yet.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
                 @endif
 
                 @if ($probationGate ?? false)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Probation' : 'Percubaan'">Probation</span></div>
+                <section class="uj-card pf-card" data-card="b4">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Probation' : 'Percubaan'">Probation</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($probation ?? [] as $pr)
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $probSt[$pr->status] ?? 'var(--muted)' }};"></span>
@@ -660,12 +535,14 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No probation record.' : 'Tiada rekod percubaan.'">No probation record.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
                 @endif
 
                 @if ($skillsGate ?? false)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Skill matrix' : 'Matriks kemahiran'">Skill matrix</span></div>
+                <section class="uj-card pf-card" data-card="b5">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Skill matrix' : 'Matriks kemahiran'">Skill matrix</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($skills ?? [] as $es)
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $es->verified ? 'var(--success)' : 'var(--muted-soft)' }};"></span>
@@ -677,17 +554,19 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No skills recorded.' : 'Tiada kemahiran direkodkan.'">No skills recorded.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
                 @endif
             </div>
             @endif
 
             {{-- Money · payslips, claims, loans, overtime --}}
             @if ($moneyShow)
-            <div id="sec-money" data-section="money" x-show="has('money')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'money'])
+            <div id="sec-money" data-section="money" x-show="has('money')" x-cloak class="pf-stack">
                 @if ($payrollGate ?? false)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Payslips' : 'Slip gaji'">Payslips</span></div>
+                <section class="uj-card pf-card" data-card="b6">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Payslips' : 'Slip gaji'">Payslips</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($payslips ?? [] as $ps)
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:var(--success);"></span>
@@ -704,12 +583,14 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No payslips yet.' : 'Tiada slip gaji lagi.'">No payslips yet.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
                 @endif
 
                 @if ($claimsGate ?? false)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Claims' : 'Tuntutan'">Claims</span></div>
+                <section class="uj-card pf-card" data-card="b7">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Claims' : 'Tuntutan'">Claims</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($claims ?? [] as $cl)
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $claimSt[$cl->status] ?? 'var(--muted)' }};"></span>
@@ -725,12 +606,14 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No claims yet.' : 'Tiada tuntutan lagi.'">No claims yet.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
                 @endif
 
                 @if ($loansGate ?? false)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Loans & advances' : 'Pinjaman & pendahuluan'">Loans & advances</span></div>
+                <section class="uj-card pf-card" data-card="b8">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Loans & advances' : 'Pinjaman & pendahuluan'">Loans & advances</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($loans ?? [] as $ln)
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $loanSt[$ln->status] ?? 'var(--muted)' }};"></span>
@@ -746,12 +629,14 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No loans or advances.' : 'Tiada pinjaman atau pendahuluan.'">No loans or advances.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
                 @endif
 
                 @if ($overtimeGate ?? false)
-                <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Overtime' : 'Kerja lebih masa'">Overtime</span></div>
+                <section class="uj-card pf-card" data-card="b9">
+                    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Overtime' : 'Kerja lebih masa'">Overtime</span></h3></div>
+                    <div style="padding:0 20px 16px;">
                     @forelse ($overtime ?? [] as $ot)
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $otSt[$ot->status] ?? 'var(--muted)' }};"></span>
@@ -764,7 +649,8 @@
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No overtime records.' : 'Tiada rekod kerja lebih masa.'">No overtime records.</p>
                     @endforelse
-                </div>
+                    </div>
+                </section>
                 @endif
             </div>
             @endif

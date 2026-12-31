@@ -88,7 +88,7 @@ class BankStatutoryTabTest extends TestCase
             ->assertDontSee('Zakat · SKBBK')
             ->assertDontSee('Zakat / SKBBK')
             ->assertSeeInOrder(['SOCSO / EIS', 'SKBBK (Lindung 24 Jam)', 'Zakat (monthly)'], false)
-            ->assertSeeInOrder(['EPF · SOCSO / EIS', 'name="skbbk_opt_in"', '<div class="uj-section-head">Zakat</div>'], false);
+            ->assertSeeInOrder(['EPF · SOCSO / EIS', 'name="skbbk_opt_in"', '>Zakat</h3>'], false);
     }
 
     /** The payroll wizard's "Set up pay" link adds edit=bank, which opens the form once and then drops itself from the URL. */

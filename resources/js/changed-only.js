@@ -29,6 +29,7 @@ export function registerChangedOnly(Alpine) {
         snapshot: {},
         was: {},
         count: 0,
+        summary: '',
 
         init() {
             const form = this.$el;
@@ -39,6 +40,7 @@ export function registerChangedOnly(Alpine) {
             form.addEventListener('input', () => this.refresh());
             form.addEventListener('change', () => this.refresh());
             form.addEventListener('submit', () => this.prune());
+            form.addEventListener('reset', () => setTimeout(() => this.refresh()));
             window.addEventListener('beforeunload', (e) => {
                 if (form.dataset.dirty === 'true') {
                     e.preventDefault();
@@ -89,21 +91,40 @@ export function registerChangedOnly(Alpine) {
             const changed = changedNames(this.snapshot, current);
             this.count = changed.length;
             const en = Alpine.store('ui').lang === 'en';
+            const names = [];
             for (const name of Object.keys(current)) {
-                const box = wrappers[name].closest('div');
+                const card = wrappers[name].closest('.pf-f');
+                const box = card || wrappers[name].closest('div');
                 let mark = box.querySelector(':scope > [data-changed-mark]');
                 if (changed.includes(name)) {
+                    // Drawn fields (.pf-f) get the design's "Changed" tag on the label and "Was: x" underneath; plain ones a single line.
+                    const label = card?.querySelector(':scope > label');
+                    if (label) {
+                        label.querySelector('.chgtag')?.remove();
+                        names.push(label.textContent.trim());
+                        const tag = document.createElement('span');
+                        tag.className = 'chgtag';
+                        tag.textContent = en ? 'Changed' : 'Diubah';
+                        label.appendChild(tag);
+                        card.classList.add('chg');
+                    }
                     if (!mark) {
                         mark = document.createElement('div');
                         mark.setAttribute('data-changed-mark', '');
-                        mark.style.cssText = 'font-size:11px;color:var(--amber-ink);margin-top:3px;';
+                        mark.className = card ? 'was' : '';
+                        if (!card) {
+                            mark.style.cssText = 'font-size:11px;color:var(--amber-ink);margin-top:3px;';
+                        }
                         box.appendChild(mark);
                     }
-                    mark.textContent = (en ? 'Changed · was: ' : 'Diubah · asal: ') + this.was[name];
-                } else if (mark) {
-                    mark.remove();
+                    mark.textContent = (card ? (en ? 'Was: ' : 'Asal: ') : (en ? 'Changed · was: ' : 'Diubah · asal: ')) + this.was[name];
+                } else {
+                    mark?.remove();
+                    card?.querySelector(':scope > label .chgtag')?.remove();
+                    card?.classList.remove('chg');
                 }
             }
+            this.summary = names.join(', ');
             this.$el.dataset.dirty = this.count > 0 ? 'true' : 'false';
             // Looked up each time: a teleported form can be re-created, so a stored button would go stale.
             const submit = this.$el.querySelector('[type=submit]');

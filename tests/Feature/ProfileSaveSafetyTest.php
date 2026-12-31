@@ -70,6 +70,40 @@ class ProfileSaveSafetyTest extends TestCase
         $this->assertSame('3000.00', (string) $e->salary);
     }
 
+    public function test_pay_mode_is_ignored_from_plain_management_and_taken_from_hr_and_directors(): void
+    {
+        $this->actor('management');
+        $e = $this->subject(['pay_mode' => 'monthly']);
+        $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-03-01', 'division' => 'North', 'pay_mode' => 'hourly'])->assertSessionHasNoErrors();
+        $this->assertSame(['North', 'monthly'], [$e->fresh()->division, $e->fresh()->pay_mode]);
+
+        foreach (['hr', 'director'] as $i => $role) {
+            $this->actor($role);
+            $mode = ['daily', 'hourly'][$i];
+            $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-04-0'.($i + 1), 'pay_mode' => $mode])->assertSessionHasNoErrors();
+            $this->assertSame($mode, $e->fresh()->pay_mode);
+        }
+    }
+
+    public function test_the_job_record_saves_staff_id_joined_date_and_work_arrangement_with_the_job_fields(): void
+    {
+        $this->actor('hr');
+        $e = $this->subject();
+        $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-03-01', 'division' => 'North', 'staff_id' => 'ZZ-9', 'work_arrangement' => 'hybrid', 'joined_at' => '2025-01-02'])->assertSessionHasNoErrors();
+        $e->refresh();
+        $this->assertSame(['North', 'ZZ-9', 'hybrid', '2025-01-02'], [$e->division, $e->staff_id, $e->work_arrangement, $e->joined_at->toDateString()]);
+        $this->assertSame('Subject Demo', $e->name);
+    }
+
+    public function test_a_refused_fact_saves_nothing_from_the_job_record(): void
+    {
+        $this->actor('hr');
+        $e = $this->subject();
+        $other = Employee::create(['tenant_id' => $this->tenant->id, 'name' => 'Other Demo', 'status' => 'active', 'workload' => 'green', 'staff_id' => 'TAKEN-1']);
+        $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-03-01', 'division' => 'North', 'staff_id' => $other->staff_id])->assertSessionHasErrors('staff_id');
+        $this->assertNotSame('North', $e->fresh()->division);
+    }
+
     public function test_hr_can_still_change_payment_term_and_method(): void
     {
         $this->actor('hr');
@@ -186,8 +220,8 @@ class ProfileSaveSafetyTest extends TestCase
         $this->actor('hr');
         $html = $this->get("/app/profile?emp={$e->id}&tab=bank")->assertOk()->getContent();
         $this->assertStringContainsString('Citizenship status for payroll', $html);
-        // Exactly one control with that name inside the bank form (the Personal form has its own, for the country).
-        $bankForm = substr($html, $start = strpos($html, '/app/payroll/salary'), strpos($html, '</form>', $start) - $start);
+        // Exactly one control with that name inside the tax, EPF and SOCSO form (the Personal form has its own, for the country).
+        $bankForm = substr($html, $start = strpos($html, 'data-card="statutory"'), strpos($html, '</section>', $start) - $start);
         $this->assertSame(1, substr_count($bankForm, 'name="nationality"'));
         $this->assertStringContainsString('data-citizen-mismatch', $html);
 

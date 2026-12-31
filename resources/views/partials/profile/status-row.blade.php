@@ -1,12 +1,5 @@
-{{-- Job record > Status, with "Change status" for HR and management. The modal posts to the same route as the old header modal
+{{-- Job record > "Change status" dialog for HR and management (the button is in the card head; the Status row is in employment-rows). The dialog posts to the same route as the old header modal
      (employees.update): name and status only, every other field is absent and so left as it is. Expects $p, $stOpts, $stColor, $fs, $canEditEmployment. --}}
-<div data-status-row style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px;">
-    <span style="font-size:11px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'Status' : 'Status'">Status</span></span>
-    <span style="font-weight:600;color:{{ $stColor }};">{{ $stOpts[$p->status] ?? ucfirst($p->status) }}</span>
-    @if ($canEditEmployment ?? false)
-        <button type="button" @click="editStatus = true" class="uj-btn-ghost" style="height:30px;padding:0 12px;font-size:12px;"><span x-text="$store.ui.lang==='en' ? 'Change status' : 'Ubah status'">Change status</span></button>
-    @endif
-</div>
 @if ($canEditEmployment ?? false)
     <template x-teleport="body">
     <div x-show="editStatus" x-cloak @click.self="editStatus = false" @keydown.escape.window="editStatus = false"

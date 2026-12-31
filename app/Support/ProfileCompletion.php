@@ -190,7 +190,7 @@ class ProfileCompletion
             $s = $employee->salaryStructure;
             foreach ([['bank_name', 'Bank name', 'Nama bank'], ['bank_account_no', 'Bank account no.', 'No. akaun bank'], ['epf_no', 'EPF no.', 'No. KWSP'], ['socso_no', 'SOCSO no.', 'No. PERKESO']] as [$field, $en, $ms]) {
                 if ($s === null || blank($s->{$field})) {
-                    $add($field, $en, $ms, 'pay', 'bank', 'hr', 'bank');
+                    $add($field, $en, $ms, 'pay', 'bank', 'hr', in_array($field, ['epf_no', 'socso_no'], true) ? 'statutory' : 'bank');
                 }
             }
         }

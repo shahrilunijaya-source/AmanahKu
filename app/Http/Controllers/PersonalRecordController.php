@@ -48,6 +48,8 @@ class PersonalRecordController extends Controller
         ];
         if ($isHr) {
             $rules += [
+                // The display name lives here now (one place to edit it); the header form is gone.
+                'name' => ['required', 'string', 'max:120'],
                 'nric' => ['nullable', 'string', 'max:20'],
                 'passport_no' => ['nullable', 'string', 'max:40'],
                 'passport_expiry' => ['nullable', 'date'],
@@ -64,6 +66,9 @@ class PersonalRecordController extends Controller
         // Only keys that were actually sent change; validated() already drops anything not in
         // $rules, which is what silently strips nric/passport from a self-edit.
         $data = array_intersect_key($validator->validated(), $request->all());
+        if (isset($data['name'])) {
+            $data['initials'] = EmployeeController::initials($data['name']);
+        }
         $employee->update(array_map(fn ($v) => $v === '' ? null : $v, $data));
 
         AuditLog::record('Updated personal details', $employee->name);

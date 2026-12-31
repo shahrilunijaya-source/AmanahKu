@@ -1,11 +1,13 @@
-{{-- "To fill in or update": what is missing for the person on this page. Only for the viewers the controller built $fillItems for. --}}
+{{-- "To fill in or update": what is missing for the person on this page, for the viewers the controller built $fillItems for. --}}
+@php use App\Support\ProfileText as T; @endphp
 @if (! empty($fillItems))
-    <div data-fill-card style="border:1px solid var(--amber-line);background:var(--amber-tint);border-radius:10px;padding:14px 18px;">
-        <div style="font-size:13px;font-weight:600;color:var(--amber-ink);"><span x-text="$store.ui.lang==='en' ? 'To fill in or update' : 'Perlu diisi atau dikemas kini'">To fill in or update</span> · {{ count($fillItems) }}</div>
-        <ul style="list-style:none;margin:8px 0 0;padding:0;columns:2 320px;column-gap:32px;">
+    <section class="uj-card pf-card pf-need" data-fill-card>
+        <div class="pf-sh"><svg class="pf-ico ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.01"/></svg><h3>{!! T::l('To fill in or update', 'Perlu diisi atau dikemas kini') !!} · {{ count($fillItems) }}</h3></div>
+        <div class="pf-lst">
             @foreach ($fillItems as $item)
                 @include('partials.profile.fill-item', ['item' => $item])
             @endforeach
-        </ul>
-    </div>
+        </div>
+        <div class="pf-foot">{!! $isOwn ? T::l('You can fill in your own part. HR fills in the rest.', 'Anda boleh mengisi bahagian anda. HR mengisi yang lain.') : T::l('You can fill these in from the group named on each line.', 'Anda boleh mengisi ini dari kumpulan yang dinamakan pada setiap baris.') !!}</div>
+    </section>
 @endif

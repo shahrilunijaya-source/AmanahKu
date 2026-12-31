@@ -69,10 +69,10 @@ class ProfileFillCardTest extends TestCase
         $this->assertStringContainsString('data-fill-item="emergency_contact_phone"', $html);
         // Their own phone and the profile test are theirs; NRIC, bank and statutory numbers are HR's.
         foreach (['nric', 'bank_account_no', 'epf_no', 'socso_no'] as $key) {
-            $this->assertMatchesRegularExpression('/data-fill-item="'.$key.'"(?:(?!<\/li>).)*data-fill-waiting/s', $html, $key);
-            $this->assertDoesNotMatchRegularExpression('/data-fill-item="'.$key.'"(?:(?!<\/li>).)*data-fill-button/s', $html, $key);
+            $this->assertMatchesRegularExpression('/data-fill-item="'.$key.'"(?:(?!<\/div>).)*data-fill-waiting/s', $html, $key);
+            $this->assertDoesNotMatchRegularExpression('/data-fill-item="'.$key.'"(?:(?!<\/div>).)*data-fill-button/s', $html, $key);
         }
-        $this->assertMatchesRegularExpression('/data-fill-item="emergency_contact_phone"(?:(?!<\/li>).)*data-fill-button/s', $html);
+        $this->assertMatchesRegularExpression('/data-fill-item="emergency_contact_phone"(?:(?!<\/div>).)*data-fill-button/s', $html);
         // The pay group holds only HR's items for staff, so no number there.
         $this->assertStringNotContainsString('data-group-count="pay"', $html);
         $this->assertStringContainsString('data-group-count="personal"', $html);

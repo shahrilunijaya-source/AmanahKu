@@ -1030,7 +1030,7 @@ class EmployeeController extends Controller
         return $fields;
     }
 
-    private function initials(string $name): string
+    public static function initials(string $name): string
     {
         $parts = preg_split('/\s+/', trim($name)) ?: [];
         $first = mb_substr($parts[0] ?? '', 0, 1);

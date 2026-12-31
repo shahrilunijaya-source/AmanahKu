@@ -12,6 +12,7 @@ use App\Services\Payroll\BackPay;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /** Employment tab save on the profile. Progression actions live in ProgressionController. */
@@ -28,10 +29,35 @@ class EmploymentRecordController extends Controller
         $data = $request->validate($this->rules($tenantId, $employee) + ['effective_on' => ['required', 'date']]);
         $fields = self::fields($data, $this->canSeePay($request));
 
+        // Staff ID, joined date, confirmation date and work arrangement are edited here too (one place per fact).
+        // They are saved by EmployeeController::update, so its rules (unique ID, joined/confirmed date checks, the
+        // Timeline rows, Undo confirmation for probation) stay in one place. Both saves happen together or not at all.
+        $factKeys = ['staff_id', 'joined_at', 'confirmed_at', 'work_arrangement'];
+        $facts = $request->only($factKeys);
+
+        DB::beginTransaction();
         try {
-            $service->update($employee, $data['effective_on'], $fields, $data['employment_remark'] ?? null, $request->attributes->get('employee'));
+            if ($facts !== []) {
+                $sub = $request->duplicate(null, $facts + ['name' => $employee->name, 'status' => $employee->status]);
+                $response = app(EmployeeController::class)->update($sub, $employee);
+                if ($request->session()->get('errors')?->any()) {
+                    DB::rollBack();
+
+                    return $response;
+                }
+                $employee->refresh();
+            }
+            if ($fields !== [] || ($data['employment_remark'] ?? null) !== null) {
+                $service->update($employee, $data['effective_on'], $fields, $data['employment_remark'] ?? null, $request->attributes->get('employee'));
+            }
+            DB::commit();
         } catch (EmploymentTransitionException $ex) {
+            DB::rollBack();
+
             return back()->withInput()->withErrors(['effective_on' => $ex->getMessage()]);
+        } catch (\Throwable $ex) {
+            DB::rollBack();
+            throw $ex;
         }
 
         return redirect(route('app.screen', 'profile').'?emp='.$employee->id.'&tab=employment')->with('ok', $employee->name.' updated.'.BackPay::noteSuffix());
@@ -120,8 +146,8 @@ class EmploymentRecordController extends Controller
     {
         $fields = array_intersect_key($data, array_flip(Employee::EMPLOYMENT_FIELDS));
         if (! $canSetSalary) {
-            // Pay of others is for HR and directors: salary, and since Dec 2026 payment term and method too.
-            unset($fields['salary'], $fields['payment_term'], $fields['payment_method']);
+            // Pay of others is for HR and directors: salary, pay mode, payment term and payment method.
+            unset($fields['salary'], $fields['pay_mode'], $fields['payment_term'], $fields['payment_method']);
         }
 
         return array_map(fn ($v) => $v === '' ? null : $v, $fields);
