@@ -473,7 +473,11 @@ trait BuildsWorkData
             }));
     }
 
-    private function claimsData(Request $request, ?Employee $employee): array
+    /**
+     * @param  string  $page  own (My Claims), queue (Approvals > Claims) or all (Payroll & Claims > All Claims):
+     *                        each page reads only its own part
+     */
+    private function claimsData(Request $request, ?Employee $employee, string $page = 'own'): array
     {
         ['applyFor' => $applyFor, 'onBehalfStaff' => $onBehalfStaff] = $this->onBehalfData($request, $employee);
         // Who verified, approved or declined each claim, for the status timeline.
@@ -523,7 +527,7 @@ trait BuildsWorkData
             ];
         }
 
-        if ($isApprover) {
+        if ($isApprover && $page === 'queue') {
             // Every list on the Approvals tab reads the same filter bar (period, dates, search).
             $filters = $this->approvalFilters($request);
             $filter = fn (Builder $q) => $this->applyApprovalFilters($q, $filters, 'date', 'date', ['title', 'reason', 'type']);
@@ -546,7 +550,7 @@ trait BuildsWorkData
                 ->flatMap(fn (string $key) => $data[$key] ?? collect())
         )) : [];
 
-        if ($privileged) {
+        if ($privileged && $page === 'all') {
             // Company-wide claims ledger, management/hr only: one payroll month in three steps,
             // with filters and paging (ClaimLedger). Its rows read the same ClaimPayroll
             // answer, added to the map the timeline partial reads.
@@ -577,7 +581,10 @@ trait BuildsWorkData
         return $data;
     }
 
-    private function leaveData(Request $request, ?Employee $employee): array
+    /**
+     * @param  bool  $queues  false on My Leave (own things only): the review queues are not read at all
+     */
+    private function leaveData(Request $request, ?Employee $employee, bool $queues = true): array
     {
         // Balances are kept per year: this year's rows exist before anything reads them (the
         // approval rows included), even if the 1 January job has not run yet.
@@ -597,14 +604,14 @@ trait BuildsWorkData
         $filters = $this->approvalFilters($request);
         $filter = fn (Builder $q) => $this->applyApprovalFilters($q, $filters, 'date_from', 'date_to', ['reason', 'leaveType.name']);
         $actors = ['leaveType', 'verifiedBy:id,name,position_id', 'approvedBy:id,name,position_id', 'rejectedBy:id,name,position_id'];
-        $settledLeave = fn (array $statuses) => $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts.leaveType', ...$actors]), $request))
+        $settledLeave = fn (array $statuses) => ! $queues ? collect() : $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts.leaveType', ...$actors]), $request))
             ->whereNull('part_of_id')->whereIn('status', $statuses)->latest('date_from')->get();
         $givesFinalApproval = $this->hasTenantRole($request, Permissions::FINAL_APPROVAL_ROLES);
         // Pending rows name the superior(s) they wait for (Employee::verifiers()).
         $superiors = ['employee.reportsTo', 'employee.additionalManagers'];
-        $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
-        $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
-        $leaveAwaitingVerification = $givesFinalApproval
+        $leaveToVerify = ! $queues ? collect() : $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
+        $leaveToApprove = ! $queues ? collect() : $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
+        $leaveAwaitingVerification = $queues && $givesFinalApproval
             ? $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts', ...$superiors, ...$actors]), $request))
                 ->where('status', 'submitted')
                 ->whereIn('employee_id', Employee::active()->select('id'))
@@ -620,7 +627,7 @@ trait BuildsWorkData
             ->flatMap(fn ($list) => $list->pluck('employee_id')));
         // HR and the directors can narrow Approved to 2027 leave the old code took from 2026
         // (the same rule as leave:correct-year-charges, which stays the way to correct it).
-        $seesPaidFromLegacy = $this->hasTenantRole($request, ['hr', 'director']);
+        $seesPaidFromLegacy = $queues && $this->hasTenantRole($request, ['hr', 'director']);
         $leavePaidFromLegacy = $seesPaidFromLegacy ? $leaveApproved->filter(fn ($r) => $r instanceof LeaveRequest && $leaveFacts->paidFromLegacyYear($r))->values() : collect();
         $onlyPaidFromLegacy = $seesPaidFromLegacy && $request->boolean('early');
 

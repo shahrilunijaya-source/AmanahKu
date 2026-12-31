@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { isPartialLink, shouldRefetchOnPopstate, buildSig } from './partial-nav';
+import { isPartialLink, shouldRefetchOnPopstate, buildSig, isQueueUrl } from './partial-nav';
 
 const ORIGIN = 'http://localhost:9100';
 
@@ -80,4 +80,12 @@ test('a deploy that rehashes the JS bundle changes the signature, forcing a relo
     const before = docWith([['src', '/build/assets/app-D9S8jG0k.js']]);
     const after = docWith([['src', '/build/assets/app-8THJz1Lg.js']]);
     expect(buildSig(before)).not.toBe(buildSig(after));
+});
+
+test('isQueueUrl: only the three approvals pages get a loading and error state', () => {
+    globalThis.window ??= { location: { origin: ORIGIN } };
+    expect(isQueueUrl(`${ORIGIN}/app/approvals-leave`)).toBe(true);
+    expect(isQueueUrl('/app/approvals-timesheet')).toBe(true);
+    expect(isQueueUrl('/app/leave')).toBe(false);
+    expect(isQueueUrl('/app/approvals-claims/extra')).toBe(false);
 });

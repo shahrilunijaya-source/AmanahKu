@@ -312,7 +312,7 @@ class PayrollAbsentController extends Controller
         return response()->json([
             'month' => $rows->where('in_month', true)->values(),
             'year' => $rows->where('in_month', false)->values(),
-            'approvals_url' => url('/app/leave').'?'.http_build_query(['tab' => 'approvals', 'q' => $employee->staff_id ?: $employee->name]),
+            'approvals_url' => url('/app/approvals-leave').'?'.http_build_query(['q' => $employee->staff_id ?: $employee->name]),
             // The month day by day for the calendar on Review, loaded when the person's row opens.
             'calendar' => $absentDays->calendar($employee, $period),
         ]);

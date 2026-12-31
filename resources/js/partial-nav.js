@@ -90,6 +90,26 @@ function syncNavState(doc) {
         if (on === undefined) { return; }
         a.toggleAttribute('data-on', on);
     });
+
+    // The section that holds the page: lit, and (via the event) opened by the tree.
+    const here = new Map();
+    doc.querySelectorAll('.uj-nav-tree [data-sec]').forEach((b) => here.set(b.getAttribute('data-sec'), b.hasAttribute('data-here')));
+    let slug = '';
+    document.querySelectorAll('.uj-nav-tree [data-sec]').forEach((b) => {
+        const on = here.get(b.getAttribute('data-sec')) === true;
+        b.toggleAttribute('data-here', on);
+        if (on) { slug = b.getAttribute('data-sec'); }
+    });
+
+    // Red numbers and Due marks, matched by key, so they follow what the page just read.
+    const marks = new Map();
+    doc.querySelectorAll('[data-nav-badge]').forEach((m) => { if (!marks.has(m.dataset.navBadge)) { marks.set(m.dataset.navBadge, m.innerHTML); } });
+    document.querySelectorAll('[data-nav-badge]').forEach((m) => {
+        const html = marks.get(m.dataset.navBadge);
+        if (html !== undefined) { m.innerHTML = html; } else if (m.tagName === 'SPAN') { m.innerHTML = ''; }
+    });
+
+    window.dispatchEvent(new CustomEvent('uj-nav-here', { detail: { slug } }));
 }
 
 /**
@@ -151,6 +171,20 @@ function morphSwap(link, swap) {
     transition.finished.finally(() => { if (card) { card.style.viewTransitionName = ''; } });
 }
 
+/** Approvals pages (leave, claims, timesheet) get a loading and an error state on partial loads. */
+export function isQueueUrl(url) {
+    try { return /^\/app\/approvals-[a-z]+\/?$/.test(new URL(url, window.location.origin).pathname); } catch { return false; }
+}
+
+/** Fill <main> from a <template id>; the optional retry is wired to its [data-retry] button. */
+function showTemplate(main, id, retry = null) {
+    const tpl = document.getElementById(id);
+    if (!tpl) { return false; }
+    main.replaceChildren(tpl.content.cloneNode(true));
+    if (retry) { main.querySelector('[data-retry]')?.addEventListener('click', retry); }
+    return true;
+}
+
 async function go(url, { push = true, morph = null } = {}) {
     const main = document.querySelector(MAIN);
     if (!main) { window.location.assign(url); return; }
@@ -159,6 +193,10 @@ async function go(url, { push = true, morph = null } = {}) {
     controller = new AbortController();
 
     main.setAttribute('data-nav-busy', '');
+    // Approvals pages read their queues from the server and can take a moment: show the
+    // skeleton in the page area while they load (a full page load has none).
+    const queueScreen = isQueueUrl(url);
+    if (queueScreen) { showTemplate(main, 'uj-ap-loading'); }
 
     let doc;
     try {
@@ -184,6 +222,9 @@ async function go(url, { push = true, morph = null } = {}) {
     } catch (e) {
         if (e.name === 'AbortError') { return; }
         main.removeAttribute('data-nav-busy');
+        // A queue page that fails says so, with a way to try again, instead of leaving the
+        // page for a blank reload.
+        if (queueScreen && showTemplate(main, 'uj-ap-error', () => go(url, { push, morph }))) { return; }
         window.location.assign(url);
         return;
     }

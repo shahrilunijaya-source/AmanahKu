@@ -1,19 +1,22 @@
 @extends('layouts.app')
 
 {{--
-    Claims — four tabs, brought up to the Leave screen's structure and polish
-    (public/_claims-revamp.html is the approved mock).
+    Claims — one view, three pages (public/_claims-revamp.html is the approved mock).
 
-      Claim back   staff — one claim, asked as three questions (partials.claims-apply)
-      My claims    staff — spend-by-category ledger + own claims with an approval timeline
-      Approvals    superior/management — the verify and approve queues
-      All claims   management/hr — the HR view: by payroll, what is stuck, who approved (partials.claims-hr-ledger)
+    My Claims (screen `claims`), a person's OWN things only, two tabs:
+      Claim back   one claim, asked as three questions (partials.claims-apply)
+      My claims    spend-by-category ledger + own claims with an approval timeline
 
-    Approvals renders only when a queue has rows; All claims only for privileged
-    viewers. Non-approvers get neither key from claimsData(), so neither tab.
+    Approvals > Claims (screen `approvals-claims`), other people's claims:
+      the verify and approve queues, as Waiting and Decided
 
-    Tabs are client-side (partial-nav only intercepts sidebar links). `?tab=` seeds
-    the opening tab so a notification can deep-link into Approvals.
+    Payroll & Claims > All Claims (screen `claims-all`), management/hr:
+      the HR view: by payroll, what is stuck, who approved (partials.claims-hr-ledger)
+
+    AppController::screen sends the old `?tab=approvals` / `?tab=all` addresses and the
+    `claims-approvals` / `claim-approvals` slugs to the page that now holds them, so
+    notification links still land on the queue. Tabs are client-side (partial-nav only
+    intercepts sidebar links).
 --}}
 
 @php
@@ -40,6 +43,12 @@
 
     $isApprover = $isApprover ?? false;
     $privileged = $privileged ?? false;
+    // Which of the three pages this is. Each shows its own part only.
+    $queueMode = ($screen ?? 'claims') === 'approvals-claims';
+    $allMode = ($screen ?? 'claims') === 'claims-all';
+    $ownMode = ! $queueMode && ! $allMode;
+    $showQueue = $queueMode && $isApprover;
+    $showAll = $allMode && $privileged;
     // Whether the "pays next run" payroll suffix means anything for this tenant: it
     // can be switched off, and this screen must not promise a payroll run that never
     // happens (defaults to on, matching today's behaviour, if the caller omits it).
@@ -93,21 +102,10 @@
 
     // The tab belongs to anyone who can approve, not to whoever happens to have
     // something pending — a cleared queue must not take the decision history with it.
-    $tabs = array_merge(['apply', 'mine'], $isApprover ? ['approvals'] : [], $privileged ? ['all'] : []);
+    $tabs = $queueMode ? ['approvals'] : ($allMode ? ['all'] : ['apply', 'mine']);
     $requested = request()->query('tab');
-    // The Claims menu under Pay & Benefits opens this screen on its own tab.
-    $defaultTab = match ($screen ?? null) {
-        'claims-approvals' => 'approvals',
-        'claims-all' => 'all',
-        default => 'apply',
-    };
-    $defaultTab = in_array($defaultTab, $tabs, true) ? $defaultTab : 'apply';
+    $defaultTab = $queueMode ? 'approvals' : ($allMode ? 'all' : 'apply');
     $initialTab = in_array($requested, $tabs, true) ? $requested : $defaultTab;
-    // The claim-approvals slug opens straight on the queue when there is one,
-    // unless the link names a tab (the ledger's month picker reloads onto ?tab=all).
-    if (($screen ?? null) === 'claim-approvals' && $reviewCount > 0 && ! in_array($requested, $tabs, true)) {
-        $initialTab = 'approvals';
-    }
     // "Claim again" on a declined claim reopens the form filled in from it. Only the viewer's
     // own declined claims qualify, so nothing of anyone else's is ever prefilled.
     $claimAgain = request()->filled('again') ? $myClaims->first(fn ($c) => $c->id === (int) request('again') && $c->status === 'rejected') : null;
@@ -313,6 +311,31 @@
     }
 </style>
 
+@if ($showQueue)
+@include('partials.guide', [
+    'key' => 'approvals-claims',
+    'en'  => [
+        'title' => 'Approvals: claims',
+        'body'  => 'Other people\'s claims wait here for you. Waiting is what needs your decision; Decided is what you already did. The red number beside this page in the menu counts what is waiting.',
+        'who'   => 'Managers verify · Directors approve',
+        'steps' => [
+            'Open Waiting and pick a request.',
+            'Verify it, or give the final approval if that is your role. Say why when you reject one.',
+            'Use Decided to look back at what you already did.',
+        ],
+    ],
+    'ms'  => [
+        'title' => 'Kelulusan: tuntutan',
+        'body'  => 'Tuntutan orang lain menunggu anda di sini. Menunggu ialah yang perlukan keputusan anda; Diputuskan ialah yang sudah anda buat. Nombor merah di sebelah halaman ini dalam menu mengira yang sedang menunggu.',
+        'who'   => 'Pengurus sahkan · Pengarah luluskan',
+        'steps' => [
+            'Buka Menunggu dan pilih satu permohonan.',
+            'Sahkan, atau beri kelulusan akhir jika itu peranan anda. Nyatakan sebab jika anda menolak.',
+            'Guna Diputuskan untuk melihat semula apa yang sudah anda putuskan.',
+        ],
+    ],
+])
+@else
 @include('partials.guide', [
     'key' => 'claims',
     'en'  => [
@@ -338,7 +361,7 @@
         ],
     ],
     // The All claims tab speaks to HR; the screen switches the copy with the tab.
-    'alt' => $privileged ? [
+    'alt' => $showAll ? [
         'en' => [
             'title' => 'All claims',
             'body' => 'Each payroll month and the claims in it, from approval to payment.',
@@ -362,6 +385,8 @@
     ] : null,
     'altOn' => $initialTab === 'all',
 ])
+
+@endif
 
 <div class="uj-lv uj-cl" x-data="{
         tab: @js($initialTab),
@@ -396,6 +421,7 @@
         },
     }" x-init="measure(); $watch('$store.ui.lang', () => tabInView())">
 
+    @if ($ownMode)
     <div class="uj-lv-tabs" role="tablist">
         <button type="button" class="uj-lv-tab" role="tab" :data-on="tab === 'apply' ? '' : null"
                 :aria-selected="tab === 'apply'" @click="go('apply')"
@@ -403,21 +429,6 @@
         <button type="button" class="uj-lv-tab" role="tab" :data-on="tab === 'mine' ? '' : null"
                 :aria-selected="tab === 'mine'" @click="go('mine')"
                 x-text="$store.ui.lang==='en' ? 'My claims' : 'Tuntutan saya'">My claims</button>
-        @if ($isApprover)
-            <button type="button" class="uj-lv-tab" role="tab" :data-on="tab === 'approvals' ? '' : null"
-                    :aria-selected="tab === 'approvals'" @click="go('approvals')">
-                {{-- A manager recommends, they don't approve — so the tab says what they do. --}}
-                <span x-text="$store.ui.lang==='en' ? {{ Js::from($tabWordEn) }} : {{ Js::from($tabWordMs) }}">{{ $tabWordEn }}</span>
-                @if ($reviewCount > 0)
-                    <span class="uj-lv-tab-n">{{ $reviewCount }}</span>
-                @endif
-            </button>
-        @endif
-        @if ($privileged)
-            <button type="button" class="uj-lv-tab" role="tab" :data-on="tab === 'all' ? '' : null"
-                    :aria-selected="tab === 'all'" @click="go('all')"
-                    x-text="$store.ui.lang==='en' ? 'All claims' : 'Semua tuntutan'">All claims</button>
-        @endif
     </div>
 
     {{-- ── Claim back ── --}}
@@ -595,19 +606,22 @@
         </div>
     </div>
 
+    @endif
+
     {{-- ── Approvals ── --}}
-    @if ($isApprover)
+    @if ($showQueue)
         {{-- `st` is the status pill, `queue` the verify/approve split inside Pending. Opens
              on the pill in the URL (the filter bar keeps it), else Pending when anything
              waits, else Approved, so an idle approver lands on something. --}}
         @php
             $stInitial = in_array(request()->query('st'), ['pending', 'approved', 'rejected', 'cancelled'], true)
-                ? request()->query('st') : ($reviewCount > 0 ? 'pending' : 'approved');
+                ? request()->query('st') : 'pending';
         @endphp
         <div role="tabpanel" x-show="tab === 'approvals'" x-cloak
              x-data="{ st: @js($stInitial), queue: @js($verifyCount > 0 ? 'verify' : 'approve') }"
              class="uj-lv-panel">
             @include('partials.approval-toolbar', [
+                'queue' => true,
                 'counts' => ['pending' => $reviewCount, 'approved' => $claimsApproved->count(), 'rejected' => $claimsRejected->count(), 'cancelled' => $claimsCancelled->count()],
                 'filters' => $approvalFilters,
                 'periodEn' => 'Trans. date',
@@ -641,9 +655,7 @@
                 @endif
 
                 @if ($reviewCount === 0)
-                    <div class="uj-card uj-lv-empty">
-                        <span x-text="$store.ui.lang==='en' ? 'Nothing is waiting on you.' : 'Tiada apa-apa menunggu anda.'">Nothing is waiting on you.</span>
-                    </div>
+                    @include('partials.approval-empty', ['kind' => 'claims'])
                 @endif
             </div>
 
@@ -663,7 +675,7 @@
     @endif
 
     {{-- ── All claims — the HR view (management / hr): each payroll month in three steps ── --}}
-    @if ($privileged)
+    @if ($showAll)
         <div role="tabpanel" x-show="tab === 'all'" x-cloak class="uj-lv-panel">
             @include('partials.claims-hr-ledger')
         </div>

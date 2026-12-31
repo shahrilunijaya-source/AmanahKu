@@ -76,20 +76,10 @@
         toggleSb() {
             this.sbCollapsed = !this.sbCollapsed;
             localStorage.setItem('amanahku-sb-collapsed', this.sbCollapsed ? '1' : '0');
-        },
-        /* Which sidebar layout: 'tree' (every section listed down the column, its
-           screens expanding in place on hover) or 'sections' (rows are sections and
-           the screens open in a panel beside them). The tree is the default — it is
-           the layout people already know. Follows the browser, same as the collapse
-           state above, not the account, so a different machine starts on the default. */
-        sbStyle: localStorage.getItem('amanahku-sb-style') === 'sections' ? 'sections' : 'tree',
-        toggleSbStyle() {
-            this.sbStyle = this.sbStyle === 'tree' ? 'sections' : 'tree';
-            localStorage.setItem('amanahku-sb-style', this.sbStyle);
         } }"
      id="uj-shell"
      @keydown.window.ctrl.b.prevent="toggleSb()" @keydown.window.meta.b.prevent="toggleSb()"
-     :class="{ 'uj-sb-collapsed': sbCollapsed, 'uj-sb-tree': sbStyle === 'tree' }"
+     :class="{ 'uj-sb-collapsed': sbCollapsed }"
      class="{{ trim(($wp ? 'uj-has-wallpaper ' : '').($onDark ? 'uj-on-dark ' : '').($hero ? 'uj-has-cover ' : '').($coverDark ? 'uj-cover-dark' : '')) }}"
      {{-- No bottom dock inside an embedded panel, so nothing there should reserve
           room for one (see --uj-dock-h in app.css). --}}
@@ -203,8 +193,7 @@
             // The claims screen's All claims tab is a wide table; its other tabs keep the
             // focused measure (the screen toggles the class as tabs change).
             $isWide = ! $embed && (in_array($screen ?? null, $wideScreens, true)
-                || (in_array($screen ?? null, ['claims', 'claim-approvals', 'claims-approvals'], true) && request()->query('tab') === 'all')
-                || (($screen ?? null) === 'claims-all' && in_array(request()->query('tab'), [null, 'all'], true))
+                || ($screen ?? null) === 'claims-all'
                 || ($screen ?? null) === 'claims-settings');
         @endphp
         <main class="uj-main {{ $embed ? '' : 'uj-measured' }} {{ $isWide ? 'uj-main--wide' : '' }} {{ ! $embed && ($screen ?? null) === 'setup' ? 'uj-main--wide uj-main--full' : '' }} {{ $hasPins ? 'uj-main--pinned' : '' }}" style="{{ $embed ? 'padding:16px 18px 24px;' : 'flex:1;overflow-y:auto;padding:0 28px 48px;' }}">
@@ -686,5 +675,23 @@
     @if (session('dev_now'))<button type="submit" name="now" value="" style="font:inherit">real</button>@endif
 </form>
 @endif
+    {{-- Approvals pages on a partial load (resources/js/partial-nav.js): loading, and error with a retry. --}}
+    <template id="uj-ap-loading">
+        <div class="uj-fade" role="status" aria-live="polite" style="max-width:920px;margin:0 auto;padding:24px 0;">
+            <span class="uj-sr-only" x-text="$store.ui.lang==='en' ? 'Loading' : 'Memuatkan'">Loading</span>
+            <div style="height:28px;width:220px;border-radius:8px;background:var(--hairline);margin-bottom:18px;"></div>
+            @foreach (range(1, 4) as $i)
+                <div style="height:64px;border-radius:14px;background:var(--hairline-soft);border:1px solid var(--hairline);margin-bottom:10px;"></div>
+            @endforeach
+        </div>
+    </template>
+    <template id="uj-ap-error">
+        <div class="uj-fade" role="alert" style="max-width:920px;margin:24px auto;text-align:center;background:var(--card);border:1px solid var(--hairline);border-radius:16px;padding:56px 24px;">
+            <div aria-hidden="true" style="width:48px;height:48px;border-radius:50%;background:var(--red-tint);color:var(--red);display:flex;align-items:center;justify-content:center;margin:0 auto 14px;font-weight:700;letter-spacing:2px;">&middot;&middot;&middot;</div>
+            <h1 style="font-size:var(--t-lg);font-weight:600;margin:0 0 6px;" x-text="$store.ui.lang==='en' ? 'This page did not load' : 'Halaman ini tidak dapat dimuatkan'">This page did not load</h1>
+            <p style="color:var(--muted);margin:0 0 16px;" x-text="$store.ui.lang==='en' ? 'Check your connection, then try again.' : 'Semak sambungan anda, kemudian cuba lagi.'">Check your connection, then try again.</p>
+            <button type="button" data-retry class="uj-btn uj-btn-primary" style="padding:10px 18px;" x-text="$store.ui.lang==='en' ? 'Try again' : 'Cuba lagi'">Try again</button>
+        </div>
+    </template>
 </body>
 </html>

@@ -66,14 +66,42 @@ final class ApprovalQueue
         ];
     }
 
-    /** @return Collection<int, TimesheetDay> */
-    private function waitingDays(Employee $manager): Collection
+    /**
+     * The Decided tab: days from the same people that were approved or sent back, newest
+     * first, the last 60 days. Whoever decided them.
+     *
+     * @return Collection<int, TimesheetDay>
+     */
+    public function decided(Employee $manager, int $limit = 100): Collection
     {
-        $reportIds = Employee::active()->attendanceTracked()
+        $reportIds = $this->reportIds($manager);
+        if ($reportIds->isEmpty()) {
+            return collect();
+        }
+
+        return TimesheetDay::with('timesheet.employee')
+            ->whereIn('status', [TimesheetDay::STATUS_APPROVED, TimesheetDay::STATUS_RETURNED])
+            ->whereHas('timesheet', fn ($q) => $q->whereIn('employee_id', $reportIds))
+            ->where('entry_date', '>=', now()->subDays(60)->toDateString())
+            ->orderByDesc('entry_date')
+            ->limit($limit)
+            ->get();
+    }
+
+    /** @return Collection<int, int> */
+    private function reportIds(Employee $manager): Collection
+    {
+        return Employee::active()->attendanceTracked()
             ->whereKeyNot($manager->id)
             ->where(fn ($q) => $q->where('reports_to_id', $manager->id)
                 ->orWhereHas('additionalManagers', fn ($m) => $m->whereKey($manager->id)))
             ->pluck('id');
+    }
+
+    /** @return Collection<int, TimesheetDay> */
+    private function waitingDays(Employee $manager): Collection
+    {
+        $reportIds = $this->reportIds($manager);
 
         if ($reportIds->isEmpty()) {
             return collect();

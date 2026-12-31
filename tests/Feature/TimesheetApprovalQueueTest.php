@@ -124,25 +124,32 @@ class TimesheetApprovalQueueTest extends TestCase
         $this->assertNull($days[1]['returnReason']);
     }
 
-    public function test_to_approve_tab_renders_waiting_days_and_opens_by_default(): void
+    public function test_approvals_page_renders_waiting_days(): void
     {
         $this->day($this->staff, '2026-09-08');
         $this->day($this->staff, '2026-09-09');
 
-        $this->actingInTenantAs($this->manager)->get('/app/timesheet-reports')
+        $this->actingInTenantAs($this->manager)->get('/app/approvals-timesheet')
             ->assertOk()
-            ->assertSee('id="tr-tab-approve"', false)
-            ->assertSee("tab: 'approve'", false)
+            ->assertViewHas('screen', 'approvals-timesheet')
             ->assertSee('data-approval-day="'.$this->staff->id.'|2026-09-08"', false)
             ->assertSee('data-approval-day="'.$this->staff->id.'|2026-09-09"', false);
     }
 
-    public function test_to_approve_tab_is_hidden_when_nothing_is_waiting(): void
+    public function test_approvals_page_opens_with_an_empty_state_when_nothing_is_waiting(): void
     {
+        $this->actingInTenantAs($this->manager)->get('/app/approvals-timesheet')
+            ->assertOk()
+            ->assertSee('Nothing waiting for you')
+            ->assertDontSee('data-approval-day=', false);
+
+        // The old report page no longer carries the queue; its old tab link opens the new page.
         $this->actingInTenantAs($this->manager)->get('/app/timesheet-reports')
             ->assertOk()
             ->assertDontSee('id="tr-tab-approve"', false)
             ->assertSee("tab: 'week'", false);
+        $this->actingInTenantAs($this->manager)->get('/app/timesheet-reports?tab=approve')
+            ->assertOk()->assertViewHas('screen', 'approvals-timesheet');
     }
 
     public function test_dashboard_shows_a_timesheet_row_while_days_are_waiting(): void
@@ -153,7 +160,7 @@ class TimesheetApprovalQueueTest extends TestCase
         $this->actingInTenantAs($this->manager)->get('/app/dash')
             ->assertOk()
             ->assertSee('2 timesheet days from 1 person')
-            ->assertSee('tab=approve', false);
+            ->assertSee('/app/approvals-timesheet', false);
     }
 
     public function test_dashboard_has_no_timesheet_row_when_nothing_is_waiting(): void
@@ -162,6 +169,6 @@ class TimesheetApprovalQueueTest extends TestCase
 
         $this->actingInTenantAs($this->manager)->get('/app/dash')
             ->assertOk()
-            ->assertDontSee('tab=approve', false);
+            ->assertDontSee('timesheet days from');
     }
 }

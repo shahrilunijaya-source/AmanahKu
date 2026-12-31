@@ -12,11 +12,10 @@ use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 /**
- * The desktop sidebar's shape: a column of SECTIONS, with the screens inside one
- * reachable only from the panel that opens beside the row. That is easy to undo by
- * accident: drop the panel and the nav quietly loses every link but the section
- * rows. The sidebar is desktop-only — below 900px it does not render and the bottom
- * dock takes over, see MobileDockTest.
+ * The desktop sidebar: a column of SECTIONS that open in place, by click only, and a rail
+ * (Ctrl+B) whose icons open a flyout by click. Every screen stays reachable from both, the
+ * section of the current page is open and lit on load, and closed sections are `inert`.
+ * Below 900px the sidebar does not render and the bottom dock takes over, see MobileDockTest.
  */
 class SidebarNavTest extends TestCase
 {
@@ -46,45 +45,70 @@ class SidebarNavTest extends TestCase
         return substr($html, $start, $end - $start);
     }
 
-    public function test_section_panel_carries_that_sections_screens(): void
+    public function test_tree_and_rail_flyout_both_carry_every_screen(): void
     {
         $this->signIn();
 
         $nav = $this->desktopNav();
+        $tree = substr($nav, strpos($nav, 'class="uj-nav-tree"'), strpos($nav, 'class="uj-nav-sections"') - strpos($nav, 'class="uj-nav-tree"'));
+        $rail = substr($nav, strpos($nav, 'class="uj-nav-sections"'));
 
-        $this->assertStringContainsString('uj-fly-grid', $nav, 'The section panel is gone — the desktop nav has no links left.');
+        $this->assertStringContainsString('uj-fly-grid', $rail, 'The rail flyout is gone: collapsed, the nav has no links left.');
 
-        // My Work's own screens, plus two that hang off a group (Oversight's
-        // reports, Offboarding's clearance) — a group keeps one cell and opens its
-        // screens in a sub-panel, so they are still linked from the desktop nav.
-        foreach (['attendance', 'timesheets', 'leave', 'claims', 'attendance-report', 'resignation'] as $screen) {
-            $this->assertStringContainsString(route('app.screen', ['screen' => $screen]), $nav,
-                sprintf('%s is not linked anywhere in the desktop nav.', $screen));
+        foreach (['attendance', 'timesheets', 'leave', 'claims', 'approvals-leave', 'approvals-claims', 'approvals-timesheet', 'attendance-report', 'resignation'] as $screen) {
+            $href = route('app.screen', ['screen' => $screen]);
+            $this->assertStringContainsString($href, $tree, sprintf('%s is not linked in the tree.', $screen));
+            $this->assertStringContainsString($href, $rail, sprintf('%s is not linked in the rail flyout.', $screen));
         }
-
-        $this->assertStringContainsString('uj-fly-sub', $nav,
-            "A group's sub-panel is gone. Oversight and Offboarding hold one cell each and open their screens beside it.");
     }
 
-    public function test_listed_down_layout_reaches_every_screen_the_panel_does(): void
+    public function test_sections_open_by_click_only_and_the_current_one_is_open_and_lit(): void
     {
         $this->signIn();
 
-        $nav = $this->desktopNav();
-        $tree = substr($nav, strpos($nav, 'class="uj-nav-tree"'));
+        $html = $this->get('/app/attendance')->assertOk()->getContent();
+        $nav = substr($html, strpos($html, 'class="uj-sb-nav"'), strpos($html, '</nav>', strpos($html, 'class="uj-sb-nav"')) - strpos($html, 'class="uj-sb-nav"'));
 
-        // Same screens as the panel test, drawn the other way. A group's children are
-        // indented under it here rather than waiting behind a second hover.
-        foreach (['attendance', 'timesheets', 'leave', 'claims', 'attendance-report', 'resignation'] as $screen) {
-            $this->assertStringContainsString(route('app.screen', ['screen' => $screen]), $tree,
-                sprintf('%s is not linked in the listed-down sidebar.', $screen));
+        // Nothing in the menu opens on hover.
+        foreach (['@mouseenter', '@mouseover', '@pointerenter', 'x-on:mouseenter', 'x-on:mouseover'] as $hover) {
+            $this->assertStringNotContainsString($hover, $nav, "The menu must not open on hover ($hover).");
         }
+        $this->assertStringContainsString('@click="toggle(', $nav);
+        $this->assertStringContainsString('aria-controls="uj-k-my-work"', $nav);
 
-        // A group (Oversight, Offboarding) opens the way its section does — pointing at
-        // it drops its screens open. Showing them outright makes the section tower over
-        // the others for screens most people never open.
-        $this->assertStringContainsString('openKid', $tree,
-            'A group in the listed-down sidebar shows its screens outright instead of opening on hover.');
+        // The current page's section is open and lit; the others are inert while closed.
+        $this->assertMatchesRegularExpression('/data-sec="my-work"[^>]*data-here/', $nav);
+        $this->assertMatchesRegularExpression('/class="uj-tree-kids is-open" id="uj-k-my-work"/', $nav);
+        $this->assertMatchesRegularExpression('/class="uj-tree-kids " id="uj-k-approvals"[^>]*\binert\b/s', $nav);
+        $this->assertMatchesRegularExpression('/aria-expanded="true"[^>]*data-here|data-sec="my-work"[^>]*aria-expanded="true"/s', $nav);
+    }
+
+    public function test_the_layout_swap_is_gone_and_the_clock_box_has_no_date_or_timesheet_bar(): void
+    {
+        $this->signIn();
+
+        $html = $this->get('/app/dash')->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('toggleSbStyle', $html);
+        $this->assertStringNotContainsString('amanahku-sb-style', $html);
+        $this->assertStringNotContainsString('uj-sb-tree', $html);
+        $this->assertStringNotContainsString('uj-tsbar', substr($html, strpos($html, '<aside'), strpos($html, '</aside>') - strpos($html, '<aside')));
+    }
+
+    public function test_the_logo_ends_in_red_and_the_menu_keeps_the_new_names(): void
+    {
+        $this->signIn();
+
+        $html = $this->get('/app/dash')->assertOk()->getContent();
+
+        $this->assertStringContainsString('Amanah<span style="color:var(--red);">ku</span>', $html);
+        $names = collect(Amanahku::nav())->pluck('section')->unique()->values()->all();
+        foreach (['My Work', 'Approvals', 'Company', 'Projects', 'Helpdesk', 'Payroll & Claims', 'Reports'] as $name) {
+            $this->assertContains($name, $names);
+        }
+        foreach (['My Team', 'Insights'] as $gone) {
+            $this->assertNotContains($gone, $names);
+        }
     }
 
     /**

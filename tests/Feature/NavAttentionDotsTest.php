@@ -68,7 +68,7 @@ class NavAttentionDotsTest extends TestCase
         $boss = $this->member('Boss', 'manager');
         $this->settleKnowledge($me);
 
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
 
         $card = WorkItem::create([
             'tenant_id' => $this->tenant->id, 'employee_id' => $me->id,
@@ -76,11 +76,11 @@ class NavAttentionDotsTest extends TestCase
             'assigned_by_id' => $boss->id, 'assigned_at' => now(),
         ]);
 
-        $this->dash($me)->assertOk()->assertSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertSee('uj-nav-wait');
 
         // Picking it up is the acknowledgement — the dot goes.
         $card->update(['status' => 'prog']);
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
     }
 
     public function test_a_card_you_made_yourself_never_dots(): void
@@ -93,7 +93,7 @@ class NavAttentionDotsTest extends TestCase
             'title' => 'My own note', 'status' => 'todo',
         ]);
 
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
     }
 
     public function test_a_ticket_assigned_to_you_dots_helpdesk_until_it_is_picked_up(): void
@@ -102,7 +102,7 @@ class NavAttentionDotsTest extends TestCase
         $raiser = $this->member('Raiser');
         $this->settleKnowledge($me);
 
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
 
         $ticket = Ticket::create([
             'tenant_id' => $this->tenant->id, 'employee_id' => $raiser->id,
@@ -110,10 +110,10 @@ class NavAttentionDotsTest extends TestCase
             'description' => 'Will not boot.', 'category' => 'IT', 'status' => 'open',
         ]);
 
-        $this->dash($me)->assertOk()->assertSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertSee('uj-nav-wait');
 
         $ticket->update(['status' => 'in_progress']);
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
     }
 
     public function test_an_event_that_tags_you_dots_until_you_rsvp(): void
@@ -127,14 +127,14 @@ class NavAttentionDotsTest extends TestCase
             'tagged_employee_ids' => [$me->id],
         ]);
 
-        $this->dash($me)->assertOk()->assertSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertSee('uj-nav-wait');
 
         EventRsvp::create([
             'tenant_id' => $this->tenant->id, 'company_event_id' => $event->id,
             'employee_id' => $me->id, 'response' => 'going',
         ]);
 
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
     }
 
     public function test_an_event_that_does_not_tag_you_is_silent(): void
@@ -149,7 +149,7 @@ class NavAttentionDotsTest extends TestCase
             'tagged_employee_ids' => [$other->id],
         ]);
 
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
     }
 
     public function test_a_past_event_is_silent(): void
@@ -163,7 +163,7 @@ class NavAttentionDotsTest extends TestCase
             'tagged_employee_ids' => [$me->id],
         ]);
 
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
     }
 
     public function test_the_knowledge_bank_dots_in_the_last_week_until_you_log_a_lesson(): void
@@ -172,10 +172,10 @@ class NavAttentionDotsTest extends TestCase
 
         // Six days left in the month — the nudge window.
         $this->travelTo(now()->endOfMonth()->subDays(6)->setTime(9, 0));
-        $this->dash($me)->assertOk()->assertSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertSee('uj-nav-due');
 
         $this->settleKnowledge($me);
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-due');
     }
 
     public function test_the_knowledge_bank_stays_quiet_earlier_in_the_month(): void
@@ -184,7 +184,7 @@ class NavAttentionDotsTest extends TestCase
 
         // Owed but not yet due — mid-month is nobody's emergency.
         $this->travelTo(now()->startOfMonth()->addDays(9)->setTime(9, 0));
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-due');
     }
 
     public function test_your_own_tot_slot_dots_once_it_is_inside_a_fortnight(): void
@@ -200,15 +200,15 @@ class NavAttentionDotsTest extends TestCase
             'tenant_id' => $this->tenant->id, 'year' => (int) $far->year, 'month' => (int) $far->month,
             'status' => 'planned', 'presenter_employee_id' => $me->id,
         ]);
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
 
         // Move it to whichever month holds a first Saturday inside the next fortnight.
         $session->update(['year' => $soon[0], 'month' => $soon[1]]);
-        $this->dash($me)->assertOk()->assertSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertSee('uj-nav-wait');
 
         // Once it has been delivered there is nothing left to prepare for.
         $session->update(['status' => 'done']);
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
     }
 
     public function test_your_tot_slot_still_dots_on_the_day_itself(): void
@@ -224,7 +224,7 @@ class NavAttentionDotsTest extends TestCase
             'status' => 'confirmed', 'presenter_employee_id' => $me->id,
         ]);
 
-        $this->dash($me)->assertOk()->assertSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertSee('uj-nav-wait');
     }
 
     public function test_somebody_elses_tot_slot_is_silent(): void
@@ -239,7 +239,7 @@ class NavAttentionDotsTest extends TestCase
             'status' => 'planned', 'presenter_employee_id' => $other->id,
         ]);
 
-        $this->dash($me)->assertOk()->assertDontSee('uj-nav-dot');
+        $this->dash($me)->assertOk()->assertDontSee('uj-nav-wait');
     }
 
     /**

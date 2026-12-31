@@ -160,7 +160,7 @@ class PayrollAbsentLeaveTest extends TestCase
         $this->assertCount(1, $json['year']);
         $this->assertSame(['approved', '2026-03-02', 2.0], [$json['year'][0]['status'], $json['year'][0]['from'], (float) $json['year'][0]['days']]);
         $this->assertStringNotContainsString('secret.pdf', json_encode($json));
-        $this->assertStringContainsString('tab=approvals', $json['approvals_url']);
+        $this->assertStringContainsString('approvals-leave', $json['approvals_url']);
         $this->assertStringContainsString('AC-Worker', $json['approvals_url']);
     }
 

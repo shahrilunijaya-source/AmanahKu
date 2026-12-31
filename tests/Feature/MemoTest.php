@@ -426,11 +426,11 @@ class MemoTest extends TestCase
         $memo = $this->memo();
         $this->travelTo(now()->startOfMonth()->addDays(9));
 
-        $this->as($this->ali)->get('/app/dash')->assertOk()->assertSee('data-memo-peek', false)->assertSee('uj-nav-dot');
+        $this->as($this->ali)->get('/app/dash')->assertOk()->assertSee('data-memo-peek', false)->assertSee('uj-nav-wait');
 
         $this->stamp($this->ali, $memo);
         $this->as($this->ali)->get('/app/dash')->assertOk()
-            ->assertDontSee('data-memo-peek', false)->assertDontSee('uj-nav-dot')->assertSee('Memo Cuti 2027');
+            ->assertDontSee('data-memo-peek', false)->assertDontSee('uj-nav-wait')->assertSee('Memo Cuti 2027');
     }
 
     public function test_plain_dashboards_list_the_memo_without_the_paper(): void

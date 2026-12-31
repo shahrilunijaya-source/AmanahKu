@@ -383,7 +383,7 @@ class ClaimApprovalRoutingTest extends TestCase
         $report = $this->member('employee', 'Reportee', $manager->id);
         $this->claim($report); // submitted — sits in the manager's verify queue
 
-        $this->actingAsEmployee($manager)->get('/app/claims')->assertOk()
+        $this->actingAsEmployee($manager)->get('/app/approvals-claims')->assertOk()
             ->assertViewHas('isApprover', true)
             ->assertViewHas('privileged', false)
             ->assertViewHas('claimsToVerify')
@@ -402,16 +402,16 @@ class ClaimApprovalRoutingTest extends TestCase
         $report = $this->member('employee', 'Reportee', $manager->id);
         $this->claim($report);
 
-        $this->actingAsEmployee($manager)->get('/app/claims')->assertOk()
+        $this->actingAsEmployee($manager)->get('/app/approvals-claims')->assertOk()
             ->assertViewHas('givesFinalApproval', false)
-            ->assertSee('To verify');
+            ->assertSee('You verify.');
 
         // A director signs off, so theirs keeps the stronger word.
         $mgmt = $this->member('management', 'Director');
 
-        $this->actingAsEmployee($mgmt)->get('/app/claims')->assertOk()
+        $this->actingAsEmployee($mgmt)->get('/app/approvals-claims')->assertOk()
             ->assertViewHas('givesFinalApproval', true)
-            ->assertSee('Approvals');
+            ->assertSee('You give the final approval.');
     }
 
     public function test_management_claims_screen_exposes_the_company_ledger_tab(): void
@@ -420,7 +420,7 @@ class ClaimApprovalRoutingTest extends TestCase
         $someone = $this->member('employee', 'Someone');
         $this->claim($someone);
 
-        $this->actingAsEmployee($mgmt)->get('/app/claims')->assertOk()
+        $this->actingAsEmployee($mgmt)->get('/app/claims-all')->assertOk()
             ->assertViewHas('isApprover', true)
             ->assertViewHas('privileged', true)
             ->assertSee('All claims')
@@ -433,7 +433,7 @@ class ClaimApprovalRoutingTest extends TestCase
         $someone = $this->member('employee', 'Someone');
         $this->claim($someone);
 
-        $this->actingAsEmployee($mgmt)->get('/app/claim-approvals')->assertOk()
+        $this->actingAsEmployee($mgmt)->get('/app/claims-all')->assertOk()
             ->assertViewHas('privileged', true)
             ->assertSee('All claims')
             ->assertSee('data-claims-hr', false);
@@ -452,19 +452,19 @@ class ClaimApprovalRoutingTest extends TestCase
         Claim::create(['tenant_id' => $this->tenant->id, 'employee_id' => $someone->id, 'type' => 'travel', 'title' => 'May trip',
             'amount' => 80, 'date' => '2026-05-12', 'status' => 'rejected', 'created_at' => '2026-05-12 09:00:00']);
 
-        $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all')->assertOk()
+        $this->actingAsEmployee($hr)->get('/app/claims-all')->assertOk()
             ->assertViewHas('claimsMonth', '2026-06')
             ->assertViewHas('allClaims', fn ($claims) => $claims->count() === 60)
             ->assertSee('data-flow-month="2026-06"', false);
 
-        $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all&pm=2026-05')
+        $this->actingAsEmployee($hr)->get('/app/claims-all?pm=2026-05')
             ->assertViewHas('allClaims', fn ($claims) => $claims->pluck('title')->all() === ['May trip']);
         // The month picker's older name still works.
-        $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all&claims_month=2026-05')
+        $this->actingAsEmployee($hr)->get('/app/claims-all?claims_month=2026-05')
             ->assertViewHas('allClaims', fn ($claims) => $claims->pluck('title')->all() === ['May trip']);
 
         // A malformed month falls back to this payroll month instead of erroring.
-        $this->actingAsEmployee($hr)->get('/app/claim-approvals?tab=all&pm=2026-13')
+        $this->actingAsEmployee($hr)->get('/app/claims-all?pm=2026-13')
             ->assertViewHas('claimsMonth', '2026-06');
     }
 
@@ -474,7 +474,7 @@ class ClaimApprovalRoutingTest extends TestCase
         $someone = $this->member('employee', 'Someone');
         $this->claim($someone);
 
-        $this->actingAsEmployee($hr)->get('/app/claim-approvals')->assertOk()
+        $this->actingAsEmployee($hr)->get('/app/claims-all')->assertOk()
             ->assertViewHas('privileged', true)
             ->assertSee('All claims')
             ->assertSee('data-claims-hr', false);
@@ -704,7 +704,7 @@ class ClaimApprovalRoutingTest extends TestCase
         $this->claim($manager, 'rejected', $manager->id, 'C')->update(['rejected_by_id' => $other->id, 'rejected_at' => now()]);
         $this->claim($manager, 'cancelled', null, 'D');
 
-        $this->actingAsEmployee($mgmt)->get('/app/claims')->assertOk()
+        $this->actingAsEmployee($mgmt)->get('/app/approvals-claims')->assertOk()
             ->assertViewHas('claimsApproved', fn ($c) => $c->count() === 2)
             ->assertViewHas('claimsRejected', fn ($c) => $c->count() === 1)
             ->assertViewHas('claimsCancelled', fn ($c) => $c->count() === 1);
@@ -721,7 +721,7 @@ class ClaimApprovalRoutingTest extends TestCase
 
         $this->claim($manager, 'paid', $manager->id)->update(['approved_by_id' => $mgmt->id, 'approved_at' => now()]);
 
-        $this->actingAsEmployee($mgmt)->get('/app/claims')->assertOk()
+        $this->actingAsEmployee($mgmt)->get('/app/approvals-claims')->assertOk()
             ->assertViewHas('claimsApproved', fn ($c) => $c->count() === 1)
             ->assertSee('paid', false);
     }
@@ -734,9 +734,9 @@ class ClaimApprovalRoutingTest extends TestCase
     {
         $mgmt = $this->member('management', 'Director');
 
-        $this->actingAsEmployee($mgmt)->get('/app/claims')->assertOk()
-            ->assertSee('Nothing is waiting on you.', false)
-            ->assertSee('No claims here for this filter.', false);
+        $this->actingAsEmployee($mgmt)->get('/app/approvals-claims')->assertOk()
+            ->assertSee('Nothing waiting for you')
+            ->assertSee('Decided');
     }
 
     /**
@@ -755,10 +755,10 @@ class ClaimApprovalRoutingTest extends TestCase
             $this->claim($who, 'approved', null)->update(['approved_by_id' => $mgmt->id, 'approved_at' => now()]);
         }
 
-        $this->actingAsEmployee($manager)->get('/app/claims')->assertOk()
+        $this->actingAsEmployee($manager)->get('/app/approvals-claims')->assertOk()
             ->assertViewHas('claimsApproved', fn ($c) => $c->pluck('employee_id')->all() === [$report->id]);
 
-        $this->actingAsEmployee($mgmt)->get('/app/claims')->assertOk()
+        $this->actingAsEmployee($mgmt)->get('/app/approvals-claims')->assertOk()
             ->assertViewHas('claimsApproved', fn ($c) => $c->count() === 3);
     }
 

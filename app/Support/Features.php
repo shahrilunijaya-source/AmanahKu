@@ -30,11 +30,11 @@ class Features
      */
     public const MODULES = [
         'module.roster' => ['Roster & Shifts', ['roster', 'shiftswap'], 1],
-        'module.leave' => ['Leave & Time-off', ['leave', 'calendar', 'leave-report'], 1],
+        'module.leave' => ['Leave & Time-off', ['leave', 'calendar', 'leave-report', 'approvals-leave'], 1],
         'module.overtime' => ['Overtime', ['overtime'], 1],
         'module.events' => ['Company Events', ['events'], 1],
         'module.bookings' => ['Room & Vehicle Booking', ['rooms', 'vehicles'], 2],
-        'module.payroll' => ['Payroll & Compensation', ['payroll', 'payroll-my', 'payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form'], 2],
+        'module.payroll' => ['Payroll & Compensation', ['payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form', 'payroll-my', 'payroll'], 2],
         'module.loans' => ['Loans & Advances', ['loans'], 2],
         'module.pettycash' => ['Petty Cash', ['pettycash'], 2],
         'module.benefits' => ['Benefits', ['benefits'], 2],
@@ -47,7 +47,7 @@ class Features
         'module.cases' => ['Disciplinary Cases', ['cases'], 2],
         'module.learning' => ['Training & Learning', ['training', 'learning', 'handbook'], 2],
         'module.documents' => ['Document Vault', ['documents'], 1],
-        'module.claims' => ['Claims', ['claims', 'claim-approvals', 'claims-approvals', 'claims-all', 'claims-settings'], 2],
+        'module.claims' => ['Claims', ['claims', 'claim-approvals', 'claims-approvals', 'claims-all', 'claims-settings', 'approvals-claims'], 2],
         'module.expenses' => ['Expense Reports & Travel', ['expenses', 'travel'], 2],
         'module.helpdesk' => ['Helpdesk', ['helpdesk'], 2],
         'module.assets' => ['Asset Register', ['assets'], 2],
