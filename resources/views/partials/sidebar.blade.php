@@ -13,7 +13,7 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16"></path></svg>
         </button>
     </div>
-    <div class="uj-sb-hide" style="padding:0 14px 8px;">@include('partials.env-badge', ['onDark' => true])</div>
+    <div class="uj-sb-hide uj-sb-envwrap" style="padding:0 14px 8px;">@include('partials.env-badge', ['onDark' => true])</div>
 
     {{-- ── TODAY — reports the clock state and nothing else. The three screens this
          dock used to be the only route to (attendance · T.A.A. · timesheet) are
@@ -37,7 +37,7 @@
                     <span class="uj-sb-clock uj-sb-clock-state"><small x-text="$store.ui.lang==='en' ? 'In' : 'Masuk'">In</small> {{ $qci }}</span>
                 @else
                     {{-- Not clocked in: the time now, ticking each minute (app timezone). It is never a clock-in time. --}}
-                    <span class="uj-sb-clock" x-data="ujNowClock(@js(config('app.timezone')))" x-text="t">{{ now()->format('H:i') }}</span>
+                    <span class="uj-sb-clock uj-sb-clock-state"><small x-text="$store.ui.lang==='en' ? 'Now' : 'Sekarang'">Now</small><span x-data="ujNowClock(@js(config('app.timezone')))" x-text="t">{{ now()->format('H:i') }}</span></span>
                 @endif
                 <span class="uj-sr-only">
                     @if ($qco)
@@ -74,6 +74,7 @@
                     <span style="font-size:9px;line-height:1;color:var(--sidebar-dim);" x-text="$store.ui.lang==='en' ? '{{ $qco ? 'Out' : 'In' }}' : '{{ $qco ? 'Keluar' : 'Masuk' }}'">{{ $qco ? 'Out' : 'In' }}</span>
                     <span style="font-family:var(--font-mono);font-size:var(--t-micro);font-weight:600;color:#fff;">{{ $qco ?: $qci }}</span>
                 @else
+                    <span style="font-size:9px;line-height:1;color:var(--sidebar-dim);" x-text="$store.ui.lang==='en' ? 'Now' : 'Sekarang'">Now</span>
                     <span style="font-family:var(--font-mono);font-size:var(--t-micro);font-weight:600;color:#fff;" x-data="ujNowClock(@js(config('app.timezone')))" x-text="t">{{ now()->format('H:i') }}</span>
                 @endif
             </div>

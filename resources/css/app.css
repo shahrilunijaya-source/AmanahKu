@@ -610,10 +610,12 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
 /* Today dock: reports clock state, navigates nowhere. Attendance, T.A.A. and
    Timesheet are ordinary nav rows — they used to live only here, which meant
    collapsing the sidebar hid three daily screens outright. */
-.uj-sb-today { margin: 0 12px 6px; padding: 12px 13px; border-radius: 12px; background: rgba(255, 255, 255, .045); border: 1px solid var(--sidebar-line); display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
-.uj-sb-clock-state { display: inline-flex; flex-direction: column; gap: 3px; }
-.uj-sb-today-row .uj-sb-ghost { white-space: nowrap; flex-shrink: 0; }
-.uj-sb-clock small { font-family: var(--font-sans, inherit); font-size: 11px; font-weight: 500; color: var(--sidebar-dim); letter-spacing: 0; line-height: 1; }
+.uj-sb-envwrap:not(:has(*)) { display: none; }
+.uj-sb-today { margin: 0 12px 6px; padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, .045); border: 1px solid var(--sidebar-line); display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+.uj-sb-clock-state { display: inline-flex; flex-direction: column; gap: 2px; font-size: 18px; }
+.uj-sb-today-row { min-height: 32px; }
+.uj-sb-today-row .uj-sb-ghost { white-space: nowrap; flex-shrink: 0; padding-left: 12px; padding-right: 12px; }
+.uj-sb-clock small { font-family: var(--font-sans, inherit); font-size: 10px; font-weight: 500; color: var(--sidebar-dim); letter-spacing: 0; line-height: 1; }
 .uj-sb-clock { font-family: var(--font-mono); font-size: var(--t-xl); font-weight: 600; color: #fff; letter-spacing: -.02em; line-height: 1; }
 .uj-sb-ghost { flex: 1; height: 32px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid rgba(255, 255, 255, .16); border-radius: 8px; background: rgba(255, 255, 255, .05); color: #e9e7df; font-size: var(--t-sm); font-weight: 500; cursor: pointer; }
 .uj-sb-ghost:hover { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .28); }
@@ -630,7 +632,7 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
 .uj-tsbar { height: 3px; border-radius: 9999px; background: rgba(255, 255, 255, .10); overflow: hidden; }
 .uj-tsbar > span { display: block; height: 100%; border-radius: 9999px; background: var(--amber); }
 
-.uj-sb-nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px 10px 14px; }
+.uj-sb-nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6px 10px 8px; }
 .uj-sb-nav::-webkit-scrollbar { width: 8px; }
 .uj-sb-nav::-webkit-scrollbar-thumb { background: #3a3730; border: 2px solid transparent; }
 /* Current page: soft wash, brand-red bar at the left edge and a soft red icon (Adri, 31 Dec).
@@ -706,8 +708,8 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
     .uj-tree-chev { transition: none; }
 }
 
-.uj-sb-foot { flex-shrink: 0; border-top: 1px solid var(--sidebar-line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.uj-sb-ws { display: flex; align-items: center; gap: 11px; padding: 8px 10px; margin-top: 8px; border-radius: 9px; text-decoration: none; }
+.uj-sb-foot { flex-shrink: 0; border-top: 1px solid var(--sidebar-line); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+.uj-sb-ws { display: flex; align-items: center; gap: 11px; padding: 6px 10px; margin-top: 0; border-radius: 9px; text-decoration: none; }
 .uj-sb-ws:hover { background: rgba(255, 255, 255, .06); }
 
 /* ── Rail (collapsed sidebar, desktop only) ──
