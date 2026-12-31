@@ -194,6 +194,44 @@ class ClaimHrCorrectionTest extends TestCase
         $this->as($this->hr)->get('/app/claims?tab=approvals')->assertOk()->assertDontSee('data-hr-correct=', false);
     }
 
+    public function test_whoever_may_not_change_an_approved_claim_is_told_who_can(): void
+    {
+        $claim = $this->claim();
+        $own = $this->claim(80, 'expense', $this->hr);
+        $notHr = ['Only HR can correct or cancel this claim.', 'Hanya HR boleh betulkan atau batalkan tuntutan ini.'];
+
+        $director = $this->as($this->director)->get('/app/claims?tab=all')->assertOk();
+        $director->assertSee('data-hr-who-may', false)->assertSee($notHr[0])->assertSee($notHr[1]);
+
+        // HR on their own claim: buttons on the other claim, the line on their own.
+        $this->as($this->hr)->get('/app/claims?tab=all')->assertOk()
+            ->assertSee('data-hr-correct="'.$claim->id.'"', false)
+            ->assertSee('Another HR person must change your own claim.')->assertSee('HR lain perlu mengubah tuntutan anda sendiri.')
+            ->assertDontSee($notHr[0]);
+
+        // Only for approved: a cancelled claim says nothing.
+        $claim->forceFill(['status' => 'cancelled'])->save();
+        $own->forceFill(['status' => 'cancelled'])->save();
+        $this->as($this->director)->get('/app/claims?tab=all')->assertOk()->assertDontSee('data-hr-who-may', false);
+    }
+
+    public function test_hr_with_a_limited_data_scope_is_told_they_need_all_staff(): void
+    {
+        $this->claim();
+        $this->hr->user->tenants()->updateExistingPivot($this->tenant->id, ['data_scope' => 'department']);
+
+        $this->as($this->hr)->get('/app/claims?tab=all')->assertOk()
+            ->assertSee('You need access to all staff to change this claim.')->assertSee('Anda perlu akses kepada semua staf untuk mengubah tuntutan ini.')
+            ->assertDontSee('data-hr-correct=', false);
+    }
+
+    public function test_the_claimant_sees_no_who_may_line_on_my_claims(): void
+    {
+        $this->claim();
+
+        $this->as($this->staff)->get('/app/claims')->assertOk()->assertDontSee('data-hr-who-may', false);
+    }
+
     public function test_correct_lowers_amount_and_moves_date_but_never_raises_the_sum(): void
     {
         $claim = $this->claim(100);
