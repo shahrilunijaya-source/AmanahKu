@@ -36,8 +36,6 @@ export function registerChangedOnly(Alpine) {
                 this.snapshot[name] = signature(controls);
                 this.was[name] = this.shown(controls);
             });
-            this.submitLabel = form.querySelector('[type=submit]');
-            this.submitText = this.submitLabel?.innerHTML;
             form.addEventListener('input', () => this.refresh());
             form.addEventListener('change', () => this.refresh());
             form.addEventListener('submit', () => this.prune());
@@ -47,6 +45,17 @@ export function registerChangedOnly(Alpine) {
                 }
             });
             this.refresh();
+        },
+        /** Controls drawn after the form opened (a template branch) get their snapshot the first time they are seen. */
+        remember(groups) {
+            groups.forEach(([name, controls]) => {
+                if (!(name in this.snapshot)) {
+                    this.snapshot[name] = signature(controls);
+                    this.was[name] = this.shown(controls);
+                }
+            });
+
+            return groups;
         },
         groups() {
             const byName = new Map();
@@ -73,7 +82,7 @@ export function registerChangedOnly(Alpine) {
         refresh() {
             const current = {};
             const wrappers = {};
-            this.groups().forEach(([name, controls]) => {
+            this.remember(this.groups()).forEach(([name, controls]) => {
                 current[name] = signature(controls);
                 wrappers[name] = controls.find((c) => c.type !== 'hidden');
             });
@@ -96,15 +105,18 @@ export function registerChangedOnly(Alpine) {
                 }
             }
             this.$el.dataset.dirty = this.count > 0 ? 'true' : 'false';
-            if (this.submitLabel) {
-                this.submitLabel.innerHTML = this.count > 0
+            // Looked up each time: a teleported form can be re-created, so a stored button would go stale.
+            const submit = this.$el.querySelector('[type=submit]');
+            if (submit) {
+                submit.dataset.defaultLabel ??= submit.innerHTML;
+                submit.innerHTML = this.count > 0
                     ? (en ? `Save ${this.count} change${this.count === 1 ? '' : 's'}` : `Simpan ${this.count} perubahan`)
-                    : this.submitText;
+                    : submit.dataset.defaultLabel;
             }
         },
         prune() {
             const current = {};
-            this.groups().forEach(([name, controls]) => {
+            this.remember(this.groups()).forEach(([name, controls]) => {
                 current[name] = { sig: signature(controls), controls };
             });
             for (const [name, { sig, controls }] of Object.entries(current)) {
