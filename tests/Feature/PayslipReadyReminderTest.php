@@ -81,15 +81,16 @@ class PayslipReadyReminderTest extends TestCase
         Notification::assertNothingSent();
     }
 
-    public function test_skips_an_archived_leaver_who_cannot_open_the_slip(): void
+    public function test_emails_an_archived_leaver_a_link_to_the_pdf(): void
     {
-        $this->slipIn('2026-12', true);
+        $slip = $this->slipIn('2026-12', true);
         $this->staff->forceFill(['archived_at' => now()])->save();
 
         $this->travelTo('2027-01-05 08:00:00');
         $this->artisan('payroll:payslip-ready')->assertExitCode(0);
 
-        Notification::assertNothingSent();
+        Notification::assertSentTo($this->staffUser, PayslipPublished::class,
+            fn (PayslipPublished $n) => $n->toMail($this->staffUser)->actionUrl === route('leaver.payslips', ['payslip' => $slip->id]));
     }
 
     public function test_skips_unpublished_runs_and_staff_without_a_login(): void

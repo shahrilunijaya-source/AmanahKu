@@ -87,7 +87,7 @@
             </div>
             @if ($leaverReady->isNotEmpty())
                 <form method="post" action="{{ route('leavers.apply') }}" style="display:flex;justify-content:flex-end;"
-                      @submit.prevent="$store.ask.form($el, { title: $store.ui.lang==='en' ? @js('Apply to '.$leaverReady->count().' '.($leaverReady->count() === 1 ? 'person' : 'people').'?') : @js('Guna untuk '.$leaverReady->count().' orang?'), body: $store.ui.lang==='en' ? 'Their leaving dates are recorded and they are archived on their last working day. Their logins close and open work goes to their manager.' : 'Tarikh berhenti mereka direkod dan mereka diarkibkan pada hari bekerja terakhir. Log masuk mereka ditutup dan kerja terbuka diserahkan kepada pengurus.', ok: $store.ui.lang==='en' ? 'Apply' : 'Guna' })">
+                      @submit.prevent="$store.ask.form($el, { title: $store.ui.lang==='en' ? @js('Apply to '.$leaverReady->count().' '.($leaverReady->count() === 1 ? 'person' : 'people').'?') : @js('Guna untuk '.$leaverReady->count().' orang?'), body: $store.ui.lang==='en' ? 'Their leaving dates are recorded and they are archived on their last working day. Their login then opens only their payslips, and open work goes to their manager.' : 'Tarikh berhenti mereka direkod dan mereka diarkibkan pada hari bekerja terakhir. Log masuk mereka kemudian hanya membuka slip gaji mereka, dan kerja terbuka diserahkan kepada pengurus.', ok: $store.ui.lang==='en' ? 'Apply' : 'Guna' })">
                     @csrf
                     @foreach ($leaverReady as $i => $r)
                         @foreach (['name', 'last_working_day', 'resigned_on', 'joined_on'] as $field)
@@ -143,7 +143,7 @@
             @if ($isArchived && ! $e->archived_at)
             {{-- Resigned but never archived (no offboarding case closed them out): offer the archive step itself, which also detaches their login and reporting lines. --}}
             <div style="display:flex;gap:8px;align-items:center;">
-                <form method="post" action="{{ route('employees.destroy', $e) }}" @submit.prevent="$store.ask.form($el, { title: $store.ui.lang==='en' ? @js('Archive '.$e->name.'?') : @js('Arkibkan '.$e->name.'?'), body: $store.ui.lang==='en' ? 'They have resigned. Archiving closes their login and hands any open work to their manager.' : 'Mereka telah berhenti. Mengarkib menutup log masuk mereka dan menyerahkan kerja terbuka kepada pengurus.', ok: $store.ui.lang==='en' ? 'Archive' : 'Arkibkan' })">
+                <form method="post" action="{{ route('employees.destroy', $e) }}" @submit.prevent="$store.ask.form($el, { title: $store.ui.lang==='en' ? @js('Archive '.$e->name.'?') : @js('Arkibkan '.$e->name.'?'), body: $store.ui.lang==='en' ? 'They have resigned. Once archived, their login opens only their payslips, and any open work goes to their manager.' : 'Mereka telah berhenti. Selepas diarkibkan, log masuk mereka hanya membuka slip gaji mereka, dan kerja terbuka diserahkan kepada pengurus.', ok: $store.ui.lang==='en' ? 'Archive' : 'Arkibkan' })">
                     @csrf
                     <button type="submit" class="uj-btn-ghost" style="height:30px;padding:0 14px;font-size:12px;"><span x-text="$store.ui.lang==='en' ? 'Archive' : 'Arkibkan'">Archive</span></button>
                 </form>

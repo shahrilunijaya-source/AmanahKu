@@ -2740,9 +2740,9 @@ class PayrollController extends Controller
     /**
      * Stamps published_at, sends the in-app notice and queues the PayslipPublished email
      * to every employee with a login, each about their own slip only (an employee with no
-     * user account gets neither and HR hands over the PDF). An archived leaver keeps the
-     * in-app notice but gets no email, since they can no longer open payroll-my or the PDF
-     * and the link would be dead. The emails go out only after the transaction commits, and
+     * user account gets neither and HR hands over the PDF). A leaver, archived or not, gets
+     * the email too: its link opens their payslip PDF, the one thing they can still open
+     * (EnsureNotArchived). The emails go out only after the transaction commits, and
      * a mail failure is reported but never undoes the publish. totals.emailed_on_publish
      * tells payroll:payslip-ready on the 5th not to send them again; a republish after
      * unlock emails again, as the slip has changed.
@@ -2791,7 +2791,7 @@ class PayrollController extends Controller
         foreach ($payslips as $payslip) {
             $employee = $payslip->employee;
             $user = $employee?->user;
-            if ($user === null || $employee->isArchived()) {
+            if ($user === null) {
                 continue;
             }
             try {

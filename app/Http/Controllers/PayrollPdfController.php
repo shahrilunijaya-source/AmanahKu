@@ -60,10 +60,14 @@ class PayrollPdfController extends Controller
     /**
      * HR's look at a payslip before it is issued: same PDF, opened in the browser, any run
      * status. A draft carries a DRAFT watermark so it can never pass for the official one.
+     * Also how a person who has left opens their own issued payslip; EnsureNotArchived has
+     * already held them to their own, published payslip.
      */
     public function preview(Request $request, Payslip $payslip): Response
     {
-        $this->authorizePay($request);
+        if (! $request->attributes->get('leaver')) {
+            $this->authorizePay($request);
+        }
         abort_unless($payslip->tenant_id === app(CurrentTenant::class)->id(), 403);
 
         // The balances shown are this year's, opened even if the 1 January job did not run.

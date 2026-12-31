@@ -552,12 +552,13 @@ class ClaimPayrollCutoffTest extends TestCase
         $leaverUser->tenants()->attach($this->tenant->id, ['role' => 'employee']);
         $late->employee->forceFill(['user_id' => $leaverUser->id])->save();
 
-        $this->actingAs($leaverUser)->withSession(['current_tenant' => $this->tenant->id])->get('/app/claims')->assertOk()
-            ->assertSee('data-pay-state="outside"', false)
-            ->assertSee("'Not in any payroll: HR to check' : 'Tiada dalam mana-mana gaji: HR perlu semak'", false)
-            ->assertSee('Approved. Not in any payroll: HR to check.')
-            ->assertSee('Diluluskan. Tiada dalam mana-mana gaji: HR perlu semak.')
-            ->assertDontSee('Goes into the January 2027 payroll');
+        // Since item 1354 a person who has left opens only their payslips, so the claims screen
+        // that drew this line for them is refused; the line itself is unchanged.
+        $this->actingAs($leaverUser)->withSession(['current_tenant' => $this->tenant->id])->get('/app/claims')->assertForbidden();
+
+        $entry = ClaimPayroll::forClaims(collect([$late]))[$late->id];
+        $this->assertSame(ClaimPayroll::STATE_OUTSIDE, $entry['state']);
+        $this->assertSame(['Not in any payroll: HR to check', 'Tiada dalam mana-mana gaji: HR perlu semak'], ClaimPayroll::stateText($entry));
     }
 
     // ── A final run and a monthly run for the same month ─────────

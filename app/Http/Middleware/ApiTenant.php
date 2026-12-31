@@ -85,10 +85,12 @@ class ApiTenant
 
             app(CurrentTenant::class)->set($tenant);
 
-            // An archived staff record must not act through a lingering API token — the API
-            // equivalent of EnsureNotArchived on the web stack. Treated as revoked membership (401).
+            // A person who has left (archived, resigned, past the last working day) must not
+            // act or read through a lingering API token or MCP: the API side of EnsureNotArchived,
+            // which leaves them only their payslips on the web. Treated as revoked membership (401).
+            // A super admin is held only to the archived check, as before.
             $employee = $tokenable->employeeFor($tenant);
-            if ($employee && $employee->isArchived()) {
+            if ($employee && ($tokenable->isSuperAdmin() ? $employee->isArchived() : $employee->hasLeft())) {
                 return $this->unauthenticated();
             }
 
