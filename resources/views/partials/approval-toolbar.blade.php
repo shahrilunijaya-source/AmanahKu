@@ -9,6 +9,9 @@
      plain GET form, so the server does the narrowing and the pill counts follow it;
      `st` rides along so the page comes back on the same pill. --}}
 @php
+    // `queue` = the Approvals pages: Waiting and Decided tabs on top, the status pills (without
+    // Pending, which Waiting already is) only while Decided is open.
+    $queue = $queue ?? false;
     $pills = [
         'pending' => ['Pending', 'Menunggu', null],
         'approved' => ['Approved', 'Diluluskan', 'ok'],
@@ -16,7 +19,20 @@
         'cancelled' => ['Cancelled', 'Dibatalkan', 'warn'],
     ];
 @endphp
-<div class="uj-lv-stbar">
+@if ($queue)
+    <div class="uj-lv-tabs" role="tablist">
+        <button type="button" class="uj-lv-tab" role="tab" :data-on="st === 'pending' ? '' : null"
+                :aria-selected="st === 'pending'" @click="st = 'pending'">
+            <span x-text="$store.ui.lang==='en' ? 'Waiting' : 'Menunggu'">Waiting</span>
+            @if ($counts['pending'] > 0)<span class="uj-lv-tab-n">{{ $counts['pending'] }}</span>@endif
+        </button>
+        <button type="button" class="uj-lv-tab" role="tab" :data-on="st !== 'pending' ? '' : null"
+                :aria-selected="st !== 'pending'" @click="if (st === 'pending') { st = 'approved' }"
+                x-text="$store.ui.lang==='en' ? 'Decided' : 'Sudah diputuskan'">Decided</button>
+    </div>
+    @php unset($pills['pending']); @endphp
+@endif
+<div class="uj-lv-stbar" @if ($queue) x-show="st !== 'pending'" x-cloak @endif>
     @foreach ($pills as $key => [$en, $ms, $tone])
         <button type="button" class="uj-lv-stchip" @if ($tone) data-tone="{{ $tone }}" @endif
                 :data-on="st === @js($key) ? '' : null" :aria-pressed="st === @js($key)" @click="st = @js($key)">
@@ -49,6 +65,6 @@
         </span>
     </div>
     <input type="search" name="q" value="{{ $filters['q'] }}" class="uj-ap-q"
-           :placeholder="$store.ui.lang==='en' ? 'Search name, staff ID or remark, then press Enter' : 'Cari nama, ID staf atau catatan, kemudian tekan Enter'"
+           :placeholder="$store.ui.lang==='en' ? 'Search name, ID or remark' : 'Cari nama, ID atau catatan'"
            :aria-label="$store.ui.lang==='en' ? 'Search' : 'Cari'">
 </form>

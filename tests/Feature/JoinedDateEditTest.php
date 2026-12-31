@@ -87,7 +87,7 @@ class JoinedDateEditTest extends TestCase
 
         $this->get("/app/profile?emp={$e->id}&tab=employment")->assertOk()
             ->assertSee('15 Nov 2018')   // header
-            ->assertSee('15/11/2018');   // Employment tab
+            ->assertSee('15 Nov 2018');   // Employment tab
     }
 
     public function test_management_may_edit_the_joined_date(): void

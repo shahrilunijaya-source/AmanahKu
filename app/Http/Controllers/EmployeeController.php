@@ -103,7 +103,7 @@ class EmployeeController extends Controller
         $this->nullifyEmptyFks($request);
 
         $data = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
+            'name' => ['sometimes', 'required', 'string', 'max:120'],
             'nickname' => ['nullable', 'string', 'max:60'],
             // Active-only, tenant-scoped uniqueness (AK-DB-03), ignoring this row itself.
             // Once the row has a login the address is also the username, so it must clear
@@ -138,8 +138,11 @@ class EmployeeController extends Controller
                     }
                 },
             ],
-            'status' => ['required', 'in:active,probation,on_leave,resigned'],
+            'status' => ['sometimes', 'required', 'in:active,probation,on_leave,resigned'],
         ]);
+        // A form that edits something else (the login e-mail, the status dialog) does not carry name or status: what is stored stays.
+        $data['name'] ??= $employee->name;
+        $data['status'] ??= $employee->status;
 
         // The login email is the username and where resets go: moving it is taking over the
         // account. Compared with the LOGIN's address, the one syncLoginEmail would overwrite,
@@ -317,6 +320,11 @@ class EmployeeController extends Controller
     {
         $this->authorizePermission('staff.delete');
         abort_unless($employee->tenant_id === app(CurrentTenant::class)->id(), 403);
+
+        // Nobody archives themselves: the button is hidden on one's own profile, and this is the server-side guard.
+        if ($request->attributes->get('employee')?->id === $employee->id) {
+            return back()->with('warn', app()->isLocale('ms') ? 'Anda tidak boleh mengarkibkan diri sendiri. Minta HR atau pengarah lain melakukannya.' : 'You cannot archive yourself. Ask another HR or director to do it.');
+        }
 
         // Archive + detach in one place — the same path the scheduled departed-staff job uses.
         $archiver->archive($employee);
@@ -1025,7 +1033,7 @@ class EmployeeController extends Controller
         return $fields;
     }
 
-    private function initials(string $name): string
+    public static function initials(string $name): string
     {
         $parts = preg_split('/\s+/', trim($name)) ?: [];
         $first = mb_substr($parts[0] ?? '', 0, 1);

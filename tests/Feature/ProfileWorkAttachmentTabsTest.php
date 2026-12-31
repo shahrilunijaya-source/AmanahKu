@@ -54,7 +54,7 @@ class ProfileWorkAttachmentTabsTest extends TestCase
         Asset::create(['tenant_id' => $this->tenant->id, 'employee_id' => $e->id, 'name' => 'Dell XPS', 'category' => 'laptop', 'status' => 'assigned', 'reference_no' => 'REF-3']);
         EmployeeDocument::create(['tenant_id' => $this->tenant->id, 'employee_id' => $e->id, 'title' => 'Offer letter', 'category' => 'Contract', 'file_path' => 'x/y.pdf', 'original_name' => 'y.pdf', 'mime' => 'application/pdf', 'size' => 10, 'uploaded_by_employee_id' => $e->id]);
         $this->get("/app/profile?emp={$e->id}")->assertOk()
-            ->assertSee('data-tab="workinfo"', false)->assertSee('data-tab="attachment"', false)->assertDontSee('data-tab="assets"', false)
+            ->assertSee('data-section="workinfo"', false)->assertSee('data-section="attachment"', false)->assertDontSee('data-section="assets"', false)
             ->assertSee('ATT-5')->assertSee('Dell XPS')->assertSee('REF-3')->assertSee("/app/employees/{$e->id}/work", false)
             ->assertSee('Offer letter')->assertSee('data-folder-count="1"', false);
     }
@@ -64,8 +64,8 @@ class ProfileWorkAttachmentTabsTest extends TestCase
     {
         $me = $this->login('employee', ['attendance_id' => 'ATT-9']);
         $this->get('/app/profile')->assertOk()
-            ->assertSee('data-tab="workinfo"', false)->assertSee('ATT-9')->assertDontSee("/app/employees/{$me->id}/work", false)
-            ->assertDontSee('data-tab="attachment"', false);
+            ->assertSee('data-section="workinfo"', false)->assertSee('ATT-9')->assertDontSee("/app/employees/{$me->id}/work", false)
+            ->assertDontSee('data-section="attachment"', false);
     }
 
     public function test_manager_sees_neither_tab_on_a_report(): void
@@ -73,6 +73,6 @@ class ProfileWorkAttachmentTabsTest extends TestCase
         $m = $this->login('manager');
         $e = $this->emp('Adibah', ['reports_to_id' => $m->id]);
         $this->get("/app/profile?emp={$e->id}")->assertOk()
-            ->assertDontSee('data-tab="workinfo"', false)->assertDontSee('data-tab="attachment"', false)->assertDontSee('data-tab="assets"', false);
+            ->assertDontSee('data-section="workinfo"', false)->assertDontSee('data-section="attachment"', false)->assertDontSee('data-section="assets"', false);
     }
 }

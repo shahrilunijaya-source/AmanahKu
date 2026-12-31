@@ -33,6 +33,7 @@ use App\Services\LeaveLedger;
 use App\Support\DashboardPrefs;
 use App\Support\LeaveFacts;
 use App\Support\Permissions;
+use App\Support\ProfileCompletion;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -297,7 +298,28 @@ trait BuildsPeopleData
                 ->get()
             : collect();
 
+        // "To fill in or update": what is missing for THIS person, as the viewer may act on it. Not for a manager,
+        // and only in groups the viewer can open (plain management has no Pay and bank, so no bank items).
+        $isOwnProfile = $own && $e && $own->id === $e->id;
+        $fillItems = [];
+        if ($e && $canViewFull && ($isOwnProfile || $this->hasTenantRole($request, ['management', 'hr', 'director']))) {
+            $openGroups = ['overview' => true, 'personal' => (bool) $employmentGate, 'pay' => (bool) $bankGate];
+            foreach (app(ProfileCompletion::class)->missingItems($e) as $item) {
+                if (! ($openGroups[$item['group']] ?? false)) {
+                    continue;
+                }
+                $item['canFill'] = match (true) {
+                    $item['key'] === 'personality' => (bool) $isOwnProfile,
+                    $item['key'] === 'nric' => (bool) $canEdit,
+                    $item['group'] === 'pay' => (bool) $canEditSalaryStructure,
+                    default => (bool) $canEditPersonal,
+                };
+                $fillItems[] = $item;
+            }
+        }
+
         return array_merge([
+            'fillItems' => $fillItems,
             'profile' => $e,
             'awardBadges' => $awardBadges,
             'questBadges' => $questBadges,
@@ -309,6 +331,7 @@ trait BuildsPeopleData
             'personalGate' => $employmentGate,
             'canEditPersonal' => $canEditPersonal,
             'canEditIdentity' => $canEdit,
+            'canRenameStaff' => $canEdit && (bool) ($tenantNow = app(CurrentTenant::class)->get()) && (bool) $request->user()?->canInTenant($tenantNow, 'staff.update'),
             'familyMembers' => $employmentGate ? $e->familyMembers : collect(),
             'bankGate' => $bankGate,
             'canEditSalaryStructure' => $canEditSalaryStructure,
@@ -328,12 +351,18 @@ trait BuildsPeopleData
             // inside the edit form, same rule as the directory column and the server-side write
             // guard in EmployeeController.
             'canSeeSalary' => $this->canSeePay($request),
+            // Payment term and method: HR, directors and the person themselves; not plain management.
+            'canSeePaymentTerms' => $this->canSeePay($request) || ($own && $e && $own->id === $e->id),
             'canSetPayrollOnly' => $this->hasTenantRole($request, ['director', 'hr']),
             // The login of an HR or director is handled only by the pay roles (password,
             // invite, login email): the buttons give way to a short reason, same rule as the
             // server guards in MemberController and EmployeeController.
             'payRoleLocked' => $e?->user_id && ! $this->mayAdministerLogin($request, User::find($e->user_id)),
             'canSeeMoney' => $canSeeMoney,
+            // The fourth profile fact: how complete THIS person's profile is, for them and for HR and directors only.
+            'viewedCompletion' => ($e && $canViewFull && ($this->hasTenantRole($request, ['director', 'hr']) || ($own && $own->id === $e->id)))
+                ? app(ProfileCompletion::class)->summary($e)
+                : null,
             'assignedTasks' => $assignedTasks,
             // CR-31: "Keep it plain" also lives on the profile screen, same prefs key as
             // the dashboard picker (App\Support\DashboardPrefs), own profile only.

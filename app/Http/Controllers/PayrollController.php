@@ -130,42 +130,42 @@ class PayrollController extends Controller
             throw new ValidationException($validator);
         }
         $data = $validator->validated();
-        // A legacy name like "MBB" saves as its list name, so it gets a bank code.
-        $bank = StatutoryOptions::bankFor($data['bank_name'] ?? null);
-        $isCustomEpf = ($data['epf_scheme'] ?? null) === 'custom';
-        $hasAdditionalEpf = ! $isCustomEpf && ($data['epf_scheme'] ?? null) !== 'exempt';
-
-        SalaryStructure::updateOrCreate(
-            ['tenant_id' => $tid, 'employee_id' => $data['employee_id']],
-            [
-                // 'allowances' is deliberately no longer written here — Fixed Transactions
-                // (storeFixedTransaction et al., below) are the single source for recurring
-                // earnings now. The column itself is left alone (see the migration
-                // 2026_08_25_200200): a finalized payslip's history and any rollback still
-                // want it there, just nothing writes or reads it going forward.
-                'effective_from' => $data['effective_from'] ?? now()->toDateString(),
-                'bank_name' => $bank ?? $data['bank_name'] ?? null,
-                // SWIFT/BIC for the agency upload files; "Other" has no code and stays null.
-                'bank_code' => $bank !== null ? StatutoryOptions::BANK_CODES[$bank] : null,
-                'bank_account_no' => $data['bank_account_no'] ?? null,
-                'epf_no' => $data['epf_no'] ?? null,
-                'socso_no' => $data['socso_no'] ?? null,
-                'nationality' => $data['nationality'] ?? 'citizen',
-                'tax_no' => $data['tax_no'] ?? null,
-                // marital_status/nric live on the Employee record now — see the reconcile
-                // migration 2026_08_25_200300 and PayrollController::buildPcbInputs().
-                'spouse_working' => $request->boolean('spouse_working'),
-                'children_relief_count' => $data['children_relief_count'] ?? 0,
-                'disabled_self' => $request->boolean('disabled_self'),
-                'disabled_spouse' => $request->boolean('disabled_spouse'),
-                'zakat_monthly' => $data['zakat_monthly'] ?? 0,
-                'zakat_authority' => $data['zakat_authority'] ?? null,
-                'skbbk_opt_in' => $request->boolean('skbbk_opt_in'),
-                'bank_holder_name' => $data['bank_holder_name'] ?? null,
-                'tax_resident' => $request->has('tax_resident') ? $request->boolean('tax_resident') : true,
-                'tax_category' => $data['tax_category'] ?? null,
-                'employee_tax_status' => $data['employee_tax_status'] ?? null,
-                'child_relief_breakdown' => self::childRelief($data['child_relief'] ?? null),
+        // Only the fields the form sent are written (a missing one keeps what is stored), so a form that
+        // leaves a field out, or a viewer who cannot see it, never clears it. Checkboxes arrive as a hidden 0
+        // beside the box, so "unticked" is still a field that was sent. A first save fills the rest with defaults.
+        $values = $request->has('effective_from') ? ['effective_from' => $data['effective_from'] ?? now()->toDateString()] : [];
+        foreach (['bank_holder_name', 'bank_account_no', 'epf_no', 'socso_no', 'tax_no', 'tax_category', 'employee_tax_status', 'socso_category', 'zakat_authority'] as $key) {
+            if ($request->has($key)) {
+                $values[$key] = $data[$key] ?? null;
+            }
+        }
+        if ($request->has('bank_name')) {
+            // A legacy name like "MBB" saves as its list name, so it gets a bank code. "Other" has no code.
+            $bank = StatutoryOptions::bankFor($data['bank_name'] ?? null);
+            $values['bank_name'] = $bank ?? $data['bank_name'] ?? null;
+            $values['bank_code'] = $bank !== null ? StatutoryOptions::BANK_CODES[$bank] : null;
+        }
+        if ($request->has('nationality')) {
+            // The payroll citizenship status (citizen, PR, foreign), not the country in Personal.
+            $values['nationality'] = $data['nationality'] ?? 'citizen';
+        }
+        foreach (['children_relief_count' => 0, 'zakat_monthly' => 0] as $key => $fallback) {
+            if ($request->has($key)) {
+                $values[$key] = $data[$key] ?? $fallback;
+            }
+        }
+        foreach (['spouse_working', 'disabled_self', 'disabled_spouse', 'skbbk_opt_in', 'socso_exempt', 'hrdf_exempt', 'tax_resident'] as $key) {
+            if ($request->has($key)) {
+                $values[$key] = $request->boolean($key);
+            }
+        }
+        if ($request->has('child_relief')) {
+            $values['child_relief_breakdown'] = self::childRelief($data['child_relief'] ?? null);
+        }
+        if ($request->has('epf_scheme')) {
+            $isCustomEpf = ($data['epf_scheme'] ?? null) === 'custom';
+            $hasAdditionalEpf = ! $isCustomEpf && ($data['epf_scheme'] ?? null) !== 'exempt';
+            $values += [
                 'epf_scheme' => $data['epf_scheme'] ?? null,
                 // Only the fields the chosen scheme uses are kept, so a custom rate can't
                 // linger after switching back to statutory (or the other way round).
@@ -174,10 +174,19 @@ class PayrollController extends Controller
                 'epf_additional_by' => $hasAdditionalEpf ? ($data['epf_additional_by'] ?? 'percentage') : null,
                 'epf_additional_employee' => $hasAdditionalEpf ? ($data['epf_additional_employee'] ?? null) : null,
                 'epf_additional_employer' => $hasAdditionalEpf ? ($data['epf_additional_employer'] ?? null) : null,
-                'socso_category' => $data['socso_category'] ?? null,
-                'socso_exempt' => $request->boolean('socso_exempt'),
-                'hrdf_exempt' => $request->boolean('hrdf_exempt'),
-            ],
+            ];
+        }
+        $firstSave = ! SalaryStructure::where('tenant_id', $tid)->where('employee_id', $data['employee_id'])->exists();
+
+        // 'allowances' is deliberately no longer written here: Fixed Transactions are the single source for
+        // recurring earnings. marital_status/nric live on the Employee record (reconcile migration 2026_08_25_200300).
+        SalaryStructure::updateOrCreate(
+            ['tenant_id' => $tid, 'employee_id' => $data['employee_id']],
+            $firstSave ? $values + [
+                'effective_from' => now()->toDateString(), 'nationality' => 'citizen', 'children_relief_count' => 0, 'zakat_monthly' => 0, 'tax_resident' => true,
+                'spouse_working' => false, 'disabled_self' => false, 'disabled_spouse' => false, 'skbbk_opt_in' => false,
+                'socso_exempt' => false, 'hrdf_exempt' => false,
+            ] : $values,
         );
 
         $employee = Employee::find($data['employee_id']);

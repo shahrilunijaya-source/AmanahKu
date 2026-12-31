@@ -119,7 +119,7 @@ final class FinaliseCheck
         $add('pending_overtime', $who($inPeriod(OvertimeRequest::whereIn('employee_id', $ids)->whereIn('status', self::UNDECIDED), 'ot_date')->get(['employee_id'])),
             ['people have overtime this month still waiting for approval.', 'person has overtime this month still waiting for approval.'], 'orang ada lebih masa bulan ini yang masih menunggu kelulusan.', route('app.screen', 'overtime'));
         $add('pending_claims', $who(Claim::whereIn('employee_id', $ids)->whereIn('status', self::UNDECIDED)->where($dueByCutoff)->get(['employee_id'])),
-            ['people have claims due this month still waiting for approval.', 'person has claims due this month still waiting for approval.'], 'orang ada tuntutan bulan ini yang masih menunggu kelulusan.', route('app.screen', 'claims-approvals'));
+            ['people have claims due this month still waiting for approval.', 'person has claims due this month still waiting for approval.'], 'orang ada tuntutan bulan ini yang masih menunggu kelulusan.', route('app.screen', 'approvals-claims'));
 
         // 4. Days of the period attendance cannot count yet.
         $firstUncounted = ($this->absent->lastDayCounted($run->period, $today) ?? $from->subDay())->addDay();

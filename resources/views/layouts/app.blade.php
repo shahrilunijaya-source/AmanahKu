@@ -76,20 +76,10 @@
         toggleSb() {
             this.sbCollapsed = !this.sbCollapsed;
             localStorage.setItem('amanahku-sb-collapsed', this.sbCollapsed ? '1' : '0');
-        },
-        /* Which sidebar layout: 'tree' (every section listed down the column, its
-           screens expanding in place on hover) or 'sections' (rows are sections and
-           the screens open in a panel beside them). The tree is the default — it is
-           the layout people already know. Follows the browser, same as the collapse
-           state above, not the account, so a different machine starts on the default. */
-        sbStyle: localStorage.getItem('amanahku-sb-style') === 'sections' ? 'sections' : 'tree',
-        toggleSbStyle() {
-            this.sbStyle = this.sbStyle === 'tree' ? 'sections' : 'tree';
-            localStorage.setItem('amanahku-sb-style', this.sbStyle);
         } }"
      id="uj-shell"
      @keydown.window.ctrl.b.prevent="toggleSb()" @keydown.window.meta.b.prevent="toggleSb()"
-     :class="{ 'uj-sb-collapsed': sbCollapsed, 'uj-sb-tree': sbStyle === 'tree' }"
+     :class="{ 'uj-sb-collapsed': sbCollapsed }"
      class="{{ trim(($wp ? 'uj-has-wallpaper ' : '').($onDark ? 'uj-on-dark ' : '').($hero ? 'uj-has-cover ' : '').($coverDark ? 'uj-cover-dark' : '')) }}"
      {{-- No bottom dock inside an embedded panel, so nothing there should reserve
           room for one (see --uj-dock-h in app.css). --}}
@@ -203,8 +193,7 @@
             // The claims screen's All claims tab is a wide table; its other tabs keep the
             // focused measure (the screen toggles the class as tabs change).
             $isWide = ! $embed && (in_array($screen ?? null, $wideScreens, true)
-                || (in_array($screen ?? null, ['claims', 'claim-approvals', 'claims-approvals'], true) && request()->query('tab') === 'all')
-                || (($screen ?? null) === 'claims-all' && in_array(request()->query('tab'), [null, 'all'], true))
+                || ($screen ?? null) === 'claims-all'
                 || ($screen ?? null) === 'claims-settings');
         @endphp
         <main class="uj-main {{ $embed ? '' : 'uj-measured' }} {{ $isWide ? 'uj-main--wide' : '' }} {{ ! $embed && ($screen ?? null) === 'setup' ? 'uj-main--wide uj-main--full' : '' }} {{ $hasPins ? 'uj-main--pinned' : '' }}" style="{{ $embed ? 'padding:16px 18px 24px;' : 'flex:1;overflow-y:auto;padding:0 28px 48px;' }}">
@@ -226,7 +215,7 @@
                      global toast queue on boot (see the toast seed in the Alpine block below). --}}
                 {{-- Dashboard and the user's own profile only. It nudges you about YOUR record, so
                      it has no business on the admin screens where you are working on someone else's. --}}
-                @if (($profileCompletion ?? null) && ! $profileCompletion['complete'] && in_array($screen, ['dash', 'profile'], true))
+                @if (($profileCompletion ?? null) && ! $profileCompletion['complete'] && ($screen === 'dash' || ($screen === 'profile' && isset($profile, $employee) && $profile?->id === $employee->id)))
                     <div x-data="{ show: (() => { const t = localStorage.getItem('profileBannerDismissedUntil'); return !t || Date.now() > +t; })() }" x-show="show" x-cloak class="uj-banner-row" style="background:#fff;border:1px solid var(--hairline);border-radius:10px;padding:11px 16px;">
                         <span class="uj-stamp" data-tone="red" x-text="$store.ui.lang==='en' ? 'Incomplete' : 'Belum lengkap'">Incomplete</span>
                         <div class="uj-banner-text" style="flex:1;">
@@ -251,6 +240,12 @@
                                  you are. --}}
                             @unless ($screen === 'dash' || ($bareHead ?? false))
                                 @include('partials.settings-back')
+                                @if ($screen === 'profile' && ! (isset($profile, $employee) && $profile->id === $employee->id && ! ($canEdit ?? false)) && ! request()->query(\App\Support\SettingsHome::FROM))
+                                    <a href="{{ route('app.screen', 'directory') }}" class="uj-set-back" data-profile-back style="display:inline-flex;align-items:center;gap:6px;margin-bottom:4px;font-size:12.5px;color:var(--muted);text-decoration:none;">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round"><path d="M15 6l-6 6 6 6"/></svg>
+                                        <span x-text="$store.ui.lang==='en' ? 'Directory' : 'Direktori'">Directory</span>
+                                    </a>
+                                @endif
                                 <div x-data="{ t: { en: @js($pageTitle), ms: @js($pageTitleMs) }, s: { en: @js($pageSub), ms: @js($pageSubMs) }, s0: { en: @js($pageSub), ms: @js($pageSubMs) } }"
                                      {{-- A screen may swap the intro line for one of its tabs (the claims screen's All claims). --}}
                                      @uj-page-sub.window="s = $event.detail || s0">
@@ -262,7 +257,7 @@
                     </div>
                 @endunless
             </div>
-            <div class="uj-fade" style="width:100%;">
+            <div class="uj-fade" id="uj-screen" style="width:100%;">
                 @yield('screen')
             </div>
         </main>
@@ -686,5 +681,42 @@
     @if (session('dev_now'))<button type="submit" name="now" value="" style="font:inherit">real</button>@endif
 </form>
 @endif
+    {{-- Approvals pages on a partial load (resources/js/partial-nav.js): loading, and error with a retry.
+         The page head and the Waiting/Decided tabs stay; only the body below them is replaced. --}}
+    @php
+        $apHeads = [];
+        foreach (['approvals-leave', 'approvals-claims', 'approvals-timesheet'] as $apId) {
+            $apPage = \App\Support\Amanahku::page($apId);
+            $apHeads[$apId] = ['en' => $apPage['title'], 'ms' => $apPage['title_ms'], 'sub' => $apPage['sub'], 'sub_ms' => $apPage['sub_ms']];
+        }
+    @endphp
+    <script type="application/json" id="uj-ap-heads">{!! json_encode($apHeads, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE) !!}</script>
+    <template id="uj-ap-loading">
+        <div role="status" aria-live="polite">
+            <div data-ap-head class="uj-pagehead"></div>
+            <div class="uj-lv-tabs" aria-hidden="true"><span class="uj-lv-tab" data-on x-text="$store.ui.lang==='en' ? 'Waiting' : 'Menunggu'">Waiting</span><span class="uj-lv-tab" x-text="$store.ui.lang==='en' ? 'Decided' : 'Sudah diputuskan'">Decided</span></div>
+            <div class="uj-card" style="padding:16px 20px;">
+                <b style="display:block;font-weight:500;margin-bottom:12px;" x-text="$store.ui.lang==='en' ? 'Loading the list…' : 'Memuatkan senarai…'">Loading the list…</b>
+                @foreach (range(1, 3) as $i)
+                    <div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--hairline-soft);">
+                        <span style="width:40px;height:40px;border-radius:50%;background:var(--shelf);flex-shrink:0;"></span>
+                        <span style="flex:1;"><span style="display:block;height:10px;width:45%;border-radius:6px;background:var(--shelf);margin-bottom:8px;"></span><span style="display:block;height:10px;width:85%;border-radius:6px;background:var(--shelf);"></span></span>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+    </template>
+    <template id="uj-ap-error">
+        <div role="alert">
+            <div data-ap-head class="uj-pagehead"></div>
+            <div class="uj-lv-tabs" aria-hidden="true"><span class="uj-lv-tab" data-on x-text="$store.ui.lang==='en' ? 'Waiting' : 'Menunggu'">Waiting</span><span class="uj-lv-tab" x-text="$store.ui.lang==='en' ? 'Decided' : 'Sudah diputuskan'">Decided</span></div>
+            <div class="uj-card" style="text-align:center;padding:48px 24px;">
+                <div aria-hidden="true" style="width:48px;height:48px;border-radius:50%;background:var(--red-tint);color:var(--red);display:flex;align-items:center;justify-content:center;margin:0 auto 14px;font-weight:900;font-size:22px;letter-spacing:1px;line-height:1;">&bull;&bull;&bull;</div>
+                <b style="display:block;font-size:var(--t-lg);font-weight:600;margin:0 0 6px;" x-text="$store.ui.lang==='en' ? 'We could not load this list' : 'Senarai ini tidak dapat dimuatkan'">We could not load this list</b>
+                <p style="color:var(--muted);margin:0 0 18px;" x-text="$store.ui.lang==='en' ? 'Nothing was changed. Try again in a moment.' : 'Tiada apa yang diubah. Cuba lagi sebentar nanti.'">Nothing was changed. Try again in a moment.</p>
+                <button type="button" data-retry class="uj-btn uj-btn-primary" style="height:40px;padding:0 22px;font-size:var(--t-base);white-space:nowrap;" x-text="$store.ui.lang==='en' ? 'Try again' : 'Cuba lagi'">Try again</button>
+            </div>
+        </div>
+    </template>
 </body>
 </html>

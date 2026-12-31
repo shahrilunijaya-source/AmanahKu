@@ -574,7 +574,7 @@ trait BuildsDashboardData
             'sub' => 'Oldest '.$oldest->format('D j M'),
             'body' => 'Your team sent these days in and they are waiting for you. Approving is optional; a day you return goes back to the person with your note.',
             'actions' => [
-                ['label' => 'Review timesheets', 'url' => route('app.screen', ['screen' => 'timesheet-reports', 'tab' => 'approve']), 'primary' => true],
+                ['label' => 'Review timesheets', 'url' => route('app.screen', 'approvals-timesheet'), 'primary' => true],
             ],
         ];
     }
@@ -600,7 +600,7 @@ trait BuildsDashboardData
             'sub' => 'Submitted '.($r->created_at?->format('j M') ?? '').' · '.$waitingDays.' '.Str::plural('day', $waitingDays).' waiting',
             'body' => RequestGuidance::for($type, $stage),
             'actions' => [
-                ['label' => ucfirst($stage), 'url' => route('app.screen', $screen), 'primary' => true],
+                ['label' => ucfirst($stage), 'url' => route('app.screen', $screen === 'leave' ? 'approvals-leave' : 'approvals-claims'), 'primary' => true],
             ],
         ];
     }

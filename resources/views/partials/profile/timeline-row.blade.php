@@ -18,7 +18,11 @@
     };
     $snap = $row->snapshot ?? [];
     if (! ($canSeeSalary ?? false)) {
-        unset($snap['basic_salary']);
+        unset($snap['basic_salary'], $snap['pay_mode']);
+    }
+    // Payment term and method are the person's, HR's and the directors' only, in the history too.
+    if (! (($canSeeSalary ?? false) || ($canSeePaymentTerms ?? false))) {
+        unset($snap['payment_term'], $snap['payment_method']);
     }
     $changed = array_flip($row->changed_fields ?? []);
     // Errors from a rejected correction come back for the whole page, so scope them to the row that was submitted.
@@ -31,22 +35,28 @@
     unset($snap['update_type'], $snap['update_type_other']);
     $takenBack = $row->type === 'confirmed' && in_array($row->id, $takenBackIds ?? \App\Models\EmployeeProgression::takenBackIds($row->employee_id), true);
 @endphp
-<div x-data="{ open: {{ (($open ?? false) || $failed) ? 'true' : 'false' }} }" style="border-left:2px solid var(--info);padding-left:16px;margin-left:6px;position:relative;">
-    <span style="position:absolute;left:-7px;top:8px;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid var(--info);"></span>
-    <span style="display:inline-block;background:var(--info);color:#fff;font-size:11.5px;font-weight:600;border-radius:6px;padding:4px 10px;">{{ $row->effective_on->format('D, jS F Y') }}</span>
-    <div class="uj-card" style="margin-top:8px;padding:16px;">
-        <button type="button" @click="open = !open" style="display:flex;justify-content:space-between;align-items:center;width:100%;background:transparent;border:0;padding:0;cursor:pointer;font-size:17px;font-weight:600;color:var(--ink);"><span style="text-align:left;min-width:0;overflow-wrap:anywhere;">{!! $L(...($titles[$row->type] ?? [ucfirst($row->type), ucfirst($row->type)])) !!}@if ($updateType) <span style="font-size:12px;font-weight:500;color:var(--muted);margin-left:8px;">· {!! $L(...$updateType) !!}</span>@endif @if ($takenBack) <span style="display:inline-block;font-size:11px;font-weight:600;color:var(--red);border:1px solid var(--red);border-radius:6px;padding:2px 8px;margin-left:8px;vertical-align:middle;">{!! $L('Taken back', 'Dibatalkan') !!}</span>@endif</span><span x-text="open ? '▴' : '▾'" style="font-size:13px;color:var(--muted);"></span></button>
-        <div x-show="open" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 32px;margin-top:12px;">
+@php
+    $labelsMs = ['status' => 'Status', 'department' => 'Jabatan', 'division' => 'Bahagian', 'section' => 'Seksyen', 'position' => 'Jawatan', 'job_grade' => 'Gred', 'category' => 'Kategori', 'line' => 'Barisan', 'branch' => 'Cawangan', 'reports_to' => 'Melapor kepada', 'employment_type' => 'Jenis pekerjaan', 'probation_months' => 'Percubaan (bulan)', 'probation_days' => 'Percubaan (hari)', 'basic_salary' => 'Gaji pokok', 'pay_mode' => 'Mod gaji', 'payment_term' => 'Tempoh bayaran', 'payment_method' => 'Kaedah bayaran', 'reason' => 'Sebab', 'last_working_day' => 'Hari bekerja terakhir', 'confirmed_on' => 'Tarikh pengesahan dibuang'];
+    $changedEn = collect(array_keys($changed))->filter(fn ($k) => isset($labels[$k]) && array_key_exists($k, $snap))->map(fn ($k) => $labels[$k])->implode(', ');
+    $changedMs = collect(array_keys($changed))->filter(fn ($k) => isset($labels[$k]) && array_key_exists($k, $snap))->map(fn ($k) => $labelsMs[$k] ?? $labels[$k])->implode(', ');
+@endphp
+<div x-data="{ open: {{ (($open ?? false) || $failed) ? 'true' : 'false' }} }" data-history-row style="border-top:1px solid var(--hairline-soft);">
+    <button type="button" @click="open = !open" :aria-expanded="open ? 'true' : 'false'" class="pf-li" style="width:100%;text-align:left;background:none;border:0;cursor:pointer;">
+        <span class="d">{!! \App\Support\ProfileText::date($row->effective_on) !!}</span>
+        <span class="t" style="min-width:0;overflow-wrap:anywhere;"><span class="t1">{!! $L(...($titles[$row->type] ?? [ucfirst($row->type), ucfirst($row->type)])) !!}@if ($updateType) <span style="font-size:12px;font-weight:500;color:var(--muted);margin-left:8px;">· {!! $L(...$updateType) !!}</span>@endif @if ($takenBack) <span style="display:inline-block;font-size:11px;font-weight:600;color:var(--red);border:1px solid var(--red);border-radius:6px;padding:2px 8px;margin-left:8px;vertical-align:middle;">{!! $L('Taken back', 'Dibatalkan') !!}</span>@endif</span>@if ($changedEn !== '')<span class="t2" style="display:block;">{!! $L($changedEn, $changedMs) !!}</span>@endif</span>
+        <svg class="pf-ico" viewBox="0 0 24 24" aria-hidden="true" :style="open ? 'transform:rotate(90deg)' : ''"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <div x-show="open" x-cloak style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 32px;padding:4px 20px 16px;">
             {{-- Walk $labels, not $snap: MySQL JSON columns reorder object keys on write. --}}
             @foreach ($labels as $k => $label)
                 @continue(! array_key_exists($k, $snap))
                 @php $val = $snap[$k]; @endphp
                 <div style="{{ isset($changed[$k]) ? 'background:var(--amber-tint,#fff7e6);border-radius:6px;padding:6px 8px;' : '' }}">
-                    <div style="font-size:11px;color:var(--muted);">{{ $label }}</div>
+                    <div style="font-size:11px;color:var(--muted);">{!! $L($label, $labelsMs[$k] ?? $label) !!}</div>
                     <div style="font-size:13px;color:var(--ink);">{{ $fmt($k, $val) }}</div>
                 </div>
             @endforeach
-            @if ($row->remark)<div style="grid-column:1/-1;font-size:12.5px;color:var(--body);">{{ $row->remark }}</div>@endif
+            @if ($row->remark)<div style="grid-column:1/-1;font-size:12.5px;color:var(--body);min-width:0;overflow-wrap:anywhere;">{{ $row->remark }}</div>@endif
             @if ($editable ?? false)
                 <div style="grid-column:1/-1;" x-data="{ editing: {{ $failed ? 'true' : 'false' }} }">
                     <div x-show="!editing"><button type="button" @click="editing = true" title="Correct this record" aria-label="Correct this record" style="display:inline-flex;align-items:center;gap:6px;background:transparent;border:0;padding:0;cursor:pointer;font-size:12px;color:var(--info);">
@@ -59,7 +69,6 @@
                     </div>
                 </div>
             @endif
-            <div style="grid-column:1/-1;font-size:11.5px;color:var(--muted);margin-top:4px;">{!! $L('Recorded on', 'Direkod pada') !!} {{ $row->created_at->format('jS F Y') }}@if ($row->recordedBy), {!! $L('by', 'oleh') !!} {{ $row->recordedBy->name }}@endif</div>
+            <div style="grid-column:1/-1;font-size:11.5px;color:var(--muted);margin-top:4px;">{!! $L('Recorded on', 'Direkod pada') !!} {!! \App\Support\ProfileText::date($row->created_at) !!}@if ($row->recordedBy), {!! $L('by', 'oleh') !!} {{ $row->recordedBy->name }}@endif</div>
         </div>
-    </div>
 </div>

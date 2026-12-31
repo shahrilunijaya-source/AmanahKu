@@ -34,7 +34,7 @@ class BatchProgressionController extends EmploymentRecordController
         $data = $request->validate($this->batchRules($tenantId) + [
             // "Others (please specify)" may save its note alone, with no field ticked.
             'fields' => ['required_unless:update_type,other', 'array'],
-            'fields.*' => [Rule::in(self::BATCH_FIELDS)],
+            'fields.*' => [Rule::in($this->canSeePay($request) ? self::BATCH_FIELDS : array_values(array_diff(self::BATCH_FIELDS, ['payment_term', 'payment_method'])))],
         ] + $this->updateTypeRules() + array_intersect_key($this->rules($tenantId), array_flip(self::BATCH_FIELDS)), $this->updateTypeMessages());
 
         // Only the ticked fields travel; an empty value on a ticked field clears it.

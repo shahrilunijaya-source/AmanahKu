@@ -354,7 +354,7 @@ class ClaimHrCorrectionTest extends TestCase
         $this->assertSame('paid', $claim->fresh()->status);
         $net = $this->slip($run)->net_pay;
 
-        $this->as($this->hr)->get('/app/claims?tab=all')->assertSee('Unlock December 2026 in Payroll &gt; Payment first', false)->assertDontSee('data-hr-action=', false);
+        $this->as($this->hr)->get('/app/approvals-claims')->assertSee('Unlock December 2026 in Payroll &gt; Payment first', false)->assertDontSee('data-hr-action=', false);
         $response = $this->as($this->hr)->post("/app/claims/{$claim->id}/hr-cancel", ['hr_reason' => 'x']);
         $response->assertStatus(422);
         $this->assertStringContainsString('Unlock December 2026 in Payroll > Payment first', $response->exception->getMessage());

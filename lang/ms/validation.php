@@ -171,6 +171,9 @@ return [
     */
 
     'custom' => [
+        'staff_id' => [
+            'unique' => 'ID staf ini telah digunakan.',
+        ],
         'attribute-name' => [
             'rule-name' => 'custom-message',
         ],
@@ -188,6 +191,33 @@ return [
     */
 
     'attributes' => [
+        'staff_id' => 'ID staf',
+        'joined_at' => 'tarikh menyertai',
+        'confirmed_at' => 'tarikh pengesahan',
+        'work_arrangement' => 'cara bekerja',
+        'effective_on' => 'tarikh berkuat kuasa',
+        'nickname' => 'nama panggilan',
+        'gender' => 'jantina',
+        'marital_status' => 'status perkahwinan',
+        'work_phone' => 'telefon pejabat',
+        'address' => 'alamat',
+        'nationality' => 'warganegara',
+        'emergency_contact_name' => 'nama kenalan kecemasan',
+        'emergency_contact_phone' => 'telefon kenalan kecemasan',
+        'remark' => 'catatan',
+        'employment_remark' => 'catatan',
+        'division' => 'bahagian',
+        'job_grade' => 'gred kerja',
+        'employment_type_id' => 'jenis pekerjaan',
+        'position_band' => 'band jawatan',
+        'payment_term' => 'tempoh bayaran',
+        'payment_method' => 'kaedah bayaran',
+        'pay_mode' => 'cara gaji',
+        'salary' => 'gaji pokok',
+        'tax_no' => 'nombor cukai',
+        'position_id' => 'jawatan',
+        'reports_to_id' => 'melapor kepada',
+        'section' => 'seksyen',
         'action' => 'tindakan',
         'actual' => 'sebenar',
         'actual_hours' => 'jam sebenar',

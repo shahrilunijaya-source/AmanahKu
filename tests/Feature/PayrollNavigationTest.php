@@ -99,13 +99,18 @@ class PayrollNavigationTest extends TestCase
         $this->acting($director)->get('/app/payroll-payment')->assertOk();
     }
 
-    public function test_sidebar_lists_the_six_children_for_hr_and_only_my_payroll_for_staff(): void
+    public function test_sidebar_lists_the_pay_pages_flat_for_hr_and_my_payroll_under_my_work_for_staff(): void
     {
         $hr = $this->acting($this->hr)->get('/app/dash')->assertOk()->getContent();
         foreach (self::HR_SCREENS as $screen) {
             $this->assertStringContainsString(route('app.screen', ['screen' => $screen]), $hr);
         }
         $this->assertStringContainsString(route('app.screen', ['screen' => 'payroll-my']), $hr);
+
+        // Five flat pages in Payroll & Claims; a person's own payslips sit in My Work.
+        $nav = collect($this->acting($this->hr)->get('/app/dash')->viewData('nav'));
+        $this->assertSame(self::HR_SCREENS, $nav->where('section', 'Payroll & Claims')->pluck('id')->intersect(self::HR_SCREENS)->values()->all());
+        $this->assertSame('My Work', $nav->firstWhere('id', 'payroll-my')['section']);
 
         $staff = $this->acting($this->empUser)->get('/app/dash')->assertOk()->getContent();
         $this->assertStringContainsString(route('app.screen', ['screen' => 'payroll-my']), $staff);
@@ -114,14 +119,12 @@ class PayrollNavigationTest extends TestCase
         }
     }
 
-    public function test_each_payroll_child_has_its_own_sidebar_icon(): void
+    public function test_each_payroll_page_has_its_own_sidebar_icon(): void
     {
         $html = $this->acting($this->hr)->get('/app/dash')->assertOk()->getContent();
-        $payroll = collect(Amanahku::nav())->firstWhere('id', 'payroll');
-        $icons = collect($payroll['children'])->pluck('icon');
+        $icons = collect(Amanahku::nav())->whereIn('id', array_merge(['payroll-my'], self::HR_SCREENS))->pluck('icon');
 
         $this->assertCount(6, $icons->filter()->unique());
-        $this->assertNotContains($payroll['icon'], $icons);
         foreach ($icons as $d) {
             $this->assertStringContainsString('<path d="'.$d.'">', $html);
         }

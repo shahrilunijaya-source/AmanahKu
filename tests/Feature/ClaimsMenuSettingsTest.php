@@ -79,21 +79,21 @@ class ClaimsMenuSettingsTest extends TestCase
         ]);
     }
 
-    /** @return list<string> the ids of the Claims group's children in this person's nav */
+    /** @return list<string> the claims pages beyond My Claims in this person's menu, in menu order */
     private function claimsMenu(Employee $e): array
     {
         $nav = $this->as($e)->get('/app/claims')->assertOk()->viewData('nav');
-        $group = collect($nav)->firstWhere('id', 'claims-hub');
 
-        return $group ? array_column($group['children'], 'id') : [];
+        return collect($nav)->pluck('id')->intersect(['approvals-claims', 'claims-all', 'claims-settings'])->values()->all();
     }
 
     public function test_menu_children_follow_the_role(): void
     {
         $this->assertSame([], $this->claimsMenu($this->member('employee')));
-        $this->assertSame([], $this->claimsMenu($this->member('manager')));
-        $this->assertSame(['claims-settings', 'claims-approvals', 'claims-all'], $this->claimsMenu($this->member('management')));
-        $this->assertSame(['claims-settings', 'claims-approvals', 'claims-all'], $this->claimsMenu($this->member('hr')));
+        // A manager verifies: the Approvals row only, never the company pages.
+        $this->assertSame(['approvals-claims'], $this->claimsMenu($this->member('manager')));
+        $this->assertSame(['approvals-claims', 'claims-all', 'claims-settings'], $this->claimsMenu($this->member('management')));
+        $this->assertSame(['approvals-claims', 'claims-all', 'claims-settings'], $this->claimsMenu($this->member('hr')));
 
         // My Work > Claims stays for everyone.
         foreach (['employee', 'manager', 'hr'] as $role) {
@@ -120,11 +120,11 @@ class ClaimsMenuSettingsTest extends TestCase
     {
         $hr = $this->member('hr');
 
-        $this->as($hr)->get('/app/claims-all')->assertOk()->assertViewIs('screens.claims')->assertSee("tab: 'all'", false);
-        $this->as($hr)->get('/app/claims-approvals')->assertOk()->assertSee("tab: 'approvals'", false);
+        $this->as($hr)->get('/app/claims-all')->assertOk()->assertViewIs('screens.claims')->assertViewHas('screen', 'claims-all');
+        $this->as($hr)->get('/app/claims-approvals')->assertOk()->assertViewHas('screen', 'approvals-claims');
         $this->as($hr)->get('/app/claims')->assertOk();
         $this->as($hr)->get('/app/claim-approvals')->assertOk();
-        $this->as($hr)->get('/app/claims?tab=all')->assertOk()->assertSee("tab: 'all'", false);
+        $this->as($hr)->get('/app/claims?tab=all')->assertOk()->assertViewHas('screen', 'claims-all');
     }
 
     public function test_screens_are_gated_by_role(): void
@@ -139,7 +139,7 @@ class ClaimsMenuSettingsTest extends TestCase
         $this->as($employee)->post('/app/claims/settings', $this->validSettings())->assertForbidden();
 
         // A manager still verifies on My Work > Claims; the HR menu is not theirs.
-        $this->as($manager)->get('/app/claims?tab=approvals')->assertOk()->assertSee("tab: 'approvals'", false);
+        $this->as($manager)->get('/app/claims?tab=approvals')->assertOk()->assertViewHas('screen', 'approvals-claims');
         $this->as($manager)->get('/app/claims-approvals')->assertForbidden();
         $this->as($manager)->get('/app/claims-all')->assertForbidden();
         $this->as($manager)->get('/app/claims-settings')->assertForbidden();
@@ -153,7 +153,7 @@ class ClaimsMenuSettingsTest extends TestCase
 
         $nav = $this->as($hr)->get('/app/dash')->assertOk()->viewData('nav');
         $this->assertNull(collect($nav)->firstWhere('id', 'claims-hub'));
-        foreach (['claims-approvals', 'claims-all', 'claims-settings'] as $screen) {
+        foreach (['claims-approvals', 'approvals-claims', 'claims-all', 'claims-settings'] as $screen) {
             $this->as($hr)->get("/app/{$screen}")->assertNotFound();
         }
         $this->as($hr)->post('/app/claims/settings', $this->validSettings())->assertNotFound();

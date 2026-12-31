@@ -1294,3 +1294,10 @@ These are already known before the run starts. A session that hits one of them s
 - Alternatives: gate PE by position title (fragile).
 - Reversal cost: cheap.
 - Source: spec acceptance 5 assumes attachments that do not exist.
+
+### Side menu / CR-03 acceptance 7 / the "Timesheet %" bar leaves the clock box
+- Question: the side menu's clock box no longer shows the Timesheet % bar, but `CR03Test::test_acceptance_7` read that figure from the sidebar.
+- Decided: Adri (AmanahKu PIC) approved on 31 December 2026 (18:58) to remove the bar and to correct that one acceptance test. The approved-days figure is no longer shown anywhere in the menu. The three `assertDockPercent` calls and their helper were removed; the approval checks stay (day status approved, audit entry, 403 when staff approve their own day). The test is renamed to `test_acceptance_7_approving_a_day_is_audited_and_staff_cannot_approve_their_own`.
+- Alternatives: keep the bar; move the figure to the Timesheet page.
+- Reversal cost: cheap, the assertions are in git history. `AppController` still computes `qaTsPct`; the sidebar still sets `$qPct`/`$qFull` that nothing reads. Clean-up is for a later change.
+- Source: Adri, 31 December 2026.

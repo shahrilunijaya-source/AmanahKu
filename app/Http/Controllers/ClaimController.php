@@ -153,7 +153,7 @@ class ClaimController extends Controller
                 $claim->tenant_id,
                 'Claim awaiting final approval',
                 $employee->name.' · '.$body,
-                route('app.screen', 'claims'),
+                route('app.screen', 'approvals-claims'),
             );
         } else {
             // Step 1 of the gate: routed to the immediate superior (org chart) to verify.
@@ -161,7 +161,7 @@ class ClaimController extends Controller
                 $employee,
                 'Claim awaiting your verification',
                 $body,
-                route('app.screen', 'claims'),
+                route('app.screen', 'approvals-claims'),
             );
         }
 
@@ -195,7 +195,7 @@ class ClaimController extends Controller
             $claim->tenant_id,
             'Claim awaiting approval',
             $claim->employee->name.' · '.$claim->title.' · RM '.number_format($claim->amount, 2).' — verified',
-            route('app.screen', 'claims'),
+            route('app.screen', 'approvals-claims'),
         );
         AppNotification::send(
             $claim->employee->user_id,
