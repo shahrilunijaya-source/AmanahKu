@@ -258,15 +258,18 @@ class PayrollPublishTest extends TestCase
         $this->assertSame(0, AppNotification::where('title', 'Payslip ready')->count());
     }
 
-    public function test_an_archived_leaver_gets_the_in_app_notice_but_no_email(): void
+    public function test_an_archived_leaver_gets_the_email_and_its_link_opens_the_pdf(): void
     {
         $run = $this->finalizedRun();
-        // Archived staff are locked out of payroll-my and the PDF, so the email link would be dead.
+        // Item 1354: a leaver can still open their own payslip, so the email goes out and opens the PDF.
         $this->staff->forceFill(['archived_at' => now()])->save();
 
         $this->actingHr()->post(route('payroll.runs.publish', $run))->assertSessionHasNoErrors();
 
-        Notification::assertNothingSent();
+        $slip = $this->slipFor($this->staff);
+        Notification::assertSentTo($this->staffUser, PayslipPublished::class, function (PayslipPublished $n) use ($slip) {
+            return $n->toMail($this->staffUser)->actionUrl === route('leaver.payslips', ['payslip' => $slip->id]);
+        });
         $this->assertSame(1, AppNotification::where('title', 'Payslip ready')->where('user_id', $this->staffUser->id)->count());
     }
 

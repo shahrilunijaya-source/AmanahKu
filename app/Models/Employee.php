@@ -263,6 +263,19 @@ class Employee extends Model
     }
 
     /**
+     * Has this person left the company? Archived, marked resigned, or past their last working
+     * day. Someone still serving notice (last day today or later) has not, and a withdrawal
+     * or rehire clears the dates and status, so they have not either. This is the one rule
+     * the leaver payslip-only access (EnsureNotArchived, ApiTenant, the payslip email) reads.
+     */
+    public function hasLeft(): bool
+    {
+        return $this->isArchived()
+            || $this->status === 'resigned'
+            || ($this->last_working_day !== null && $this->last_working_day->lt(today()));
+    }
+
+    /**
      * Staff expected to clock in: everyone except those on a clock-exempt employment
      * type (Freelance) and payroll-only staff. Staff with no employment type set still
      * have to clock.

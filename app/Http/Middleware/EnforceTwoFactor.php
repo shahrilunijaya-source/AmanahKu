@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\Tenant;
+use App\Models\User;
 use App\Services\FeatureManager;
 use Closure;
 use Illuminate\Http\Request;
@@ -37,10 +38,7 @@ class EnforceTwoFactor
             return $next($request);
         }
 
-        $enrolled = $user->two_factor_secret !== null && $user->two_factor_confirmed_at !== null;
-        $required = app(FeatureManager::class)->value($tenant, 'security.2fa') === 'required';
-
-        if ($required && ! $enrolled && ! $this->onAllowlist($request)) {
+        if (self::owesEnrolment($user, $tenant) && ! $this->onAllowlist($request)) {
             if ($request->expectsJson()) {
                 abort(403, 'Two-factor authentication is required for this workspace.');
             }
@@ -50,6 +48,14 @@ class EnforceTwoFactor
         }
 
         return $next($request);
+    }
+
+    /** The workspace requires two-factor and this user has not set it up yet. */
+    public static function owesEnrolment(User $user, Tenant $tenant): bool
+    {
+        $enrolled = $user->two_factor_secret !== null && $user->two_factor_confirmed_at !== null;
+
+        return ! $enrolled && app(FeatureManager::class)->value($tenant, 'security.2fa') === 'required';
     }
 
     /** The security screen GET + the 2FA/escape routes a non-enrolled user may still reach. */
