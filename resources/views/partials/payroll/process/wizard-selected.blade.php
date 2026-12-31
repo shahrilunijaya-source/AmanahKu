@@ -228,6 +228,9 @@
                             <span class="pw-lv-sub" x-text="[p.staff_id, p.department].filter(Boolean).join(' · ')"></span>
                             <span>{!! $gapPills !!}</span>
                             <template x-for="(pair, i) in problemsFor(p.id)" :key="i"><span class="pw-lv-reason" style="font-weight:500;" x-text="t(pair[0], pair[1])"></span></template>
+                            {{-- The fix for what the server found: same button as on the tick list. --}}
+                            <template x-if="p.flag"><span class="pw-lv-act"><a class="pw-fixlink" target="_blank" rel="noopener" data-leaver-flag-link :data-state="p.flag.state" :href="p.flag.link"
+                                :aria-label="t(p.flag.label[0], p.flag.label[1]) + ': ' + p.name + ' ' + t('(opens in a new tab)', '(dibuka dalam tab baharu)')" x-text="t(p.flag.label[0], p.flag.label[1])"></a></span></template>
                         </span>
                         <span class="pw-lv-sub" style="flex:0 0 auto;display:flex;flex-direction:column;gap:3px;min-width:120px;">
                             <span x-text="t('Last day ', 'Hari akhir ') + dayName(p.last_working_day)"></span>
