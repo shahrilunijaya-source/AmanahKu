@@ -262,6 +262,7 @@ class LeaverPayslipOnlyTest extends TestCase
             ->assertSee('You no longer work at Acme. You can still open your payslips here.')
             ->assertSee('Anda tidak lagi bekerja di Acme. Slip gaji anda masih boleh dibuka di sini.')
             ->assertSee('Paid on 5 December 2026')
+            ->assertSee('November 2026 final pay')->assertSee('November 2026 gaji akhir')
             ->assertSee(route('payroll.payslips.preview', $this->own))
             ->assertDontSee('/app/leave')->assertDontSee('Search');
 

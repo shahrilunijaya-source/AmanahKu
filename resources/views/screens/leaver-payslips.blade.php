@@ -1,6 +1,8 @@
 @extends('layouts.wizard')
 
 @php
+    // Month and kind, built the same way in both languages (EN matches PayrollController's run label).
+    $kindEn = ['monthly' => '', 'mid_month' => ' mid month', 'bonus' => ' bonus', 'final' => ' final pay'];
     $kindMs = ['monthly' => '', 'mid_month' => ' pertengahan bulan', 'bonus' => ' bonus', 'final' => ' gaji akhir'];
 @endphp
 
@@ -24,7 +26,7 @@
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 20px;{{ $loop->first ? '' : 'border-top:1px solid var(--hairline);' }}">
             <div style="min-width:0;">
                 <div style="font-size:14.5px;font-weight:600;color:var(--ink);">@include('partials.t', [
-                    'en' => $run->label ?: $month->format('F Y'),
+                    'en' => $month->format('F Y').($kindEn[$run->kind] ?? ''),
                     'ms' => $month->locale('ms')->translatedFormat('F Y').($kindMs[$run->kind] ?? ''),
                 ])</div>
                 @if ($paid)
