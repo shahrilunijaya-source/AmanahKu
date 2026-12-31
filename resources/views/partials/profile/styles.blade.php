@@ -1,5 +1,6 @@
 {{-- Profile cards, rows, edit grid and bars. Drawn once; the classes are the ones in the approved design (pf-*). --}}
 <style>
+.pf-ico.chev{transition:transform .15s}.pf-ico.chev.flip{transform:rotate(180deg)}
 .pf-ico{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .pf-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:40px;padding:0 14px;font-size:13px;white-space:nowrap;cursor:pointer;text-decoration:none}
 .pf-btn.sm{height:36px;padding:0 12px;font-size:12.5px}
@@ -62,7 +63,7 @@ a.pf-li:hover{background:#fbfbf9}
 .pf-f.warn select{border-color:var(--amber-line);background:var(--amber-tint)}
 .pf-f .hint{display:flex;gap:6px;align-items:flex-start;font-size:12px;color:var(--amber-ink);margin-top:4px;line-height:1.4}
 .pf-f.full{grid-column:1 / -1}
-.pf-sticky{position:sticky;bottom:0;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;padding:12px 20px;border-top:1px solid var(--hairline);background:#fff;border-radius:0 0 12px 12px}
+.pf-sticky{position:static;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;padding:12px 20px;border-top:1px solid var(--hairline);background:#fff;border-radius:0 0 12px 12px}
 .pf-sticky .s{font-size:13px;color:var(--ink)}.pf-sticky .s span{color:var(--muted)}
 .pf-menu{position:absolute;right:0;top:48px;z-index:20;width:268px;background:#fff;border:1px solid var(--hairline);border-radius:12px;box-shadow:0 8px 24px rgba(31,30,26,.14);padding:6px}
 .pf-card{padding:0;overflow:visible}
@@ -72,6 +73,7 @@ a.pf-li:hover{background:#fbfbf9}
 @media (max-width:760px){
  .pf-g2{display:flex;flex-direction:column}
  .pf-hero{padding:16px}.pf-acts{margin-left:0;width:100%}.pf-btn,.pf-btn.sm{height:44px}
+ .pf-acts.one-line{flex-wrap:nowrap}.pf-acts.one-line>*{flex:1 1 0;min-width:0}.pf-acts.one-line .pf-btn,.pf-acts.one-line>div>button{width:100%;padding:0 6px!important;font-size:12px!important;justify-content:center;white-space:normal;line-height:1.15;text-align:center;gap:4px!important}.pf-acts.one-line{gap:6px}
  .pf-fact{padding:12px 16px}
  .pf-rows,.pf-rows.c3,.pf-rows.c4{grid-template-columns:minmax(0,1fr);padding:0 16px 8px}
  .pf-sh,.pf-li,.pf-foot{padding-left:16px;padding-right:16px}

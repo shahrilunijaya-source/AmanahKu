@@ -268,4 +268,16 @@ class ProfileSaveSafetyTest extends TestCase
         $e = $this->subject();
         $this->get("/app/profile?emp={$e->id}")->assertOk()->assertSee('data-profile-loading', false);
     }
+
+    public function test_a_staff_id_already_in_use_is_refused_in_plain_words_in_both_languages(): void
+    {
+        $this->actor('hr');
+        $e = $this->subject();
+        $other = $this->subject(['name' => 'Other Demo', 'staff_id' => 'UR-1']);
+
+        foreach (['ms' => 'ID staf ini telah digunakan.', 'en' => 'This staff ID is already in use.'] as $locale => $message) {
+            app()->setLocale($locale);
+            $this->post("/app/employees/{$e->id}/employment", ['effective_on' => '2026-03-01', 'staff_id' => $other->staff_id])->assertSessionHasErrors(['staff_id' => $message]);
+        }
+    }
 }

@@ -5,7 +5,7 @@
     $L = fn ($en, $ms) => \App\Support\ProfileText::l($en, $ms);
     $d = fn ($v) => \App\Support\ProfileText::date($v);
     $v = fn ($x) => filled($x) ? $x : '—';
-    $marital = PersonalOptions::MARITAL[$p->marital_status][0] ?? '—';
+    $marital = isset(PersonalOptions::MARITAL[$p->marital_status]) ? $L(...PersonalOptions::MARITAL[$p->marital_status]) : '—';
     $genderWord = ['male' => ['Male', 'Lelaki'], 'female' => ['Female', 'Perempuan']];
     $sections = [
         ['Personal Information', 'Maklumat Peribadi', [
@@ -35,7 +35,8 @@
         foreach ($options as $k => $o) {
             $val = $keyed ? $k : $o;
             $label = $keyed ? $o[0] : $o;
-            $h .= '<option value="'.e($val).'"'.($current === $val ? ' selected' : '').'>'.e($label).'</option>';
+            $words = $keyed && isset($o[1]) ? ' x-text="$store.ui.lang===\'en\' ? '.e(json_encode($o[0])).' : '.e(json_encode($o[1])).'"' : '';
+            $h .= '<option value="'.e($val).'"'.($current === $val ? ' selected' : '').$words.'>'.e($label).'</option>';
         }
         return $h.'</select>';
     };
@@ -57,7 +58,7 @@
         @endforeach
     </div>
     @if ($canEditPersonal ?? false)
-        <form x-show="editPersonal" x-cloak x-data="changedOnly()" data-changed-only method="post" action="{{ route('employees.personal.update', $p) }}">
+        <form x-show="editPersonal" x-cloak x-data="changedOnly()" data-restored="{{ $errors->any() ? 'true' : 'false' }}" data-changed-only method="post" action="{{ route('employees.personal.update', $p) }}">
             @csrf
             <div class="pf-note edit"><svg class="pf-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg><div><b>{!! $L('You are editing Identity and contact only.', 'Anda menyunting Identiti dan perhubungan sahaja.') !!}</b> {!! $L('Only the fields you change are saved. Job and pay details are not changed from this form.', 'Hanya medan yang anda ubah disimpan. Butiran kerja dan gaji tidak diubah dari borang ini.') !!}</div></div>
             @if ($errors->any() && session('form') === 'personal')<div class="pf-note" style="border-color:var(--red);color:var(--red);">{{ $errors->first() }}<span data-save-failed style="display:block;margin-top:3px;color:var(--ink);">{!! $L('Nothing was saved. Your changes are still here: fix the line above and save again.', 'Tiada yang disimpan. Perubahan anda masih di sini: betulkan baris di atas dan simpan semula.') !!}</span></div>@endif
@@ -69,7 +70,7 @@
                 <div class="pf-f"><label>{!! $L('Known Name', 'Nama Panggilan') !!}</label><input name="nickname" value="{{ $old('nickname') }}" maxlength="60" /></div>
                 <div class="pf-f"><label>{!! $L('Religion', 'Agama') !!}</label>{!! $sel('religion', PersonalOptions::RELIGIONS, $old('religion')) !!}</div>
                 <div class="pf-f"><label>{!! $L('Birth Date', 'Tarikh Lahir') !!}</label><input type="date" name="date_of_birth" value="{{ $oldDate('date_of_birth') }}" /></div>
-                <div class="pf-f"><label>{!! $L('Gender', 'Jantina') !!}</label>{!! $sel('gender', ['male' => ['Male'], 'female' => ['Female']], $old('gender'), true) !!}</div>
+                <div class="pf-f"><label>{!! $L('Gender', 'Jantina') !!}</label>{!! $sel('gender', $genderWord, $old('gender'), true) !!}</div>
                 <div class="pf-f"><label>{!! $L('Marital Status', 'Status Perkahwinan') !!}</label>{!! $sel('marital_status', PersonalOptions::MARITAL, $old('marital_status'), true) !!}</div>
                 <div class="pf-f"><label>{!! $L('Race', 'Bangsa') !!}</label>{!! $sel('race', PersonalOptions::RACES, $old('race')) !!}</div>
                 <div class="pf-f"><label>{!! $L('Nationality', 'Kewarganegaraan') !!}</label>{!! $sel('nationality', PersonalOptions::NATIONALITIES, $old('nationality')) !!}</div>

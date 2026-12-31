@@ -93,7 +93,7 @@
                 <div class="pf-r"><dt>{!! $L('Last changed', 'Diubah terakhir') !!}</dt><dd>@if ($lastSalaryChange){!! \App\Support\ProfileText::date($lastSalaryChange->effective_on) !!}@else—@endif</dd></div>
             </dl></div>
             @if ($canEditEmployment ?? false)
-            <form x-show="editSalary" x-cloak x-data="changedOnly()" data-changed-only method="post" action="{{ route('employees.employment.update', $p) }}">
+            <form x-show="editSalary" x-cloak x-data="changedOnly()" data-restored="{{ $errors->any() ? 'true' : 'false' }}" data-changed-only method="post" action="{{ route('employees.employment.update', $p) }}">
                 @csrf
                 <div class="pf-ed" style="grid-template-columns:repeat(2,minmax(0,1fr));">
                     <div class="pf-f"><label>{!! $L('Effective date', 'Tarikh berkuat kuasa') !!} *</label><input type="date" name="effective_on" data-always value="{{ old('effective_on', now()->toDateString()) }}" required /></div>
@@ -114,7 +114,7 @@
                 @endforeach
             </dl></div>
             @if ($canEdit)
-            <form x-show="editBank" x-cloak x-data="changedOnly()" data-changed-only method="post" action="{{ route('payroll.salary') }}">
+            <form x-show="editBank" x-cloak x-data="changedOnly()" data-restored="{{ $errors->any() ? 'true' : 'false' }}" data-changed-only method="post" action="{{ route('payroll.salary') }}">
                 @csrf
                 <input type="hidden" name="employee_id" value="{{ $p->id }}" />
             @if ($errors->any() && session('form') === 'bank')<div class="pf-note" style="border-color:var(--red);color:var(--red);">{{ $errors->first() }}<span data-save-failed style="display:block;margin-top:3px;color:var(--ink);">{!! $L('Nothing was saved. Your changes are still here: fix the line above and save again.', 'Tiada yang disimpan. Perubahan anda masih di sini: betulkan baris di atas dan simpan semula.') !!}</span></div>@endif
@@ -155,7 +155,7 @@
             @endif
         </div>
         @if ($canEdit)
-        <form x-show="editStat" x-cloak x-data="changedOnly()" data-changed-only method="post" action="{{ route('payroll.salary') }}">
+        <form x-show="editStat" x-cloak x-data="changedOnly()" data-restored="{{ $errors->any() ? 'true' : 'false' }}" data-changed-only method="post" action="{{ route('payroll.salary') }}">
             @csrf
             <input type="hidden" name="employee_id" value="{{ $p->id }}" />
             @if ($errors->any() && session('form') === 'bank')<div class="pf-note" style="border-color:var(--red);color:var(--red);">{{ $errors->first() }}<span data-save-failed style="display:block;margin-top:3px;color:var(--ink);">{!! $L('Nothing was saved. Your changes are still here: fix the line above and save again.', 'Tiada yang disimpan. Perubahan anda masih di sini: betulkan baris di atas dan simpan semula.') !!}</span></div>@endif

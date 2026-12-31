@@ -119,4 +119,21 @@ class ProfileHeaderTest extends TestCase
         $html = $this->get("/app/profile?emp={$s->id}")->assertOk()->getContent();
         $this->assertStringContainsString('data-workload-row', $html);
     }
+
+    public function test_the_page_title_is_staff_profile_with_a_way_back_and_the_name_only_in_the_header(): void
+    {
+        $this->actor('hr');
+        $s = $this->subject();
+
+        $html = $this->get("/app/profile?emp={$s->id}")->assertOk()->assertSee('data-profile-back', false)->assertSee('Direktori')->assertSee('Profil staf')->getContent();
+        $this->assertDoesNotMatchRegularExpression('/<h1[^>]*>\s*Subject Demo/', $html);
+    }
+
+    public function test_the_completion_fact_says_how_the_percentage_is_counted(): void
+    {
+        $this->actor('hr');
+        $s = $this->subject();
+
+        $this->get("/app/profile?emp={$s->id}")->assertOk()->assertSee('data-completion-basis', false)->assertSee('bahagian lengkap');
+    }
 }

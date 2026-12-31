@@ -37,6 +37,7 @@ export function registerChangedOnly(Alpine) {
                 this.snapshot[name] = signature(controls);
                 this.was[name] = this.shown(controls);
             });
+            this.restore(form);
             form.addEventListener('input', () => this.refresh());
             form.addEventListener('change', () => this.refresh());
             form.addEventListener('submit', () => this.prune());
@@ -47,6 +48,30 @@ export function registerChangedOnly(Alpine) {
                 }
             });
             this.refresh();
+            // The labels are language spans filled in by Alpine; read them again once they are drawn.
+            this.$nextTick(() => this.refresh());
+        },
+        /**
+         * After a refused save the page comes back with the typed values filled in as if they were the saved ones, so every
+         * field would read "unchanged". The values the form held when it was sent are kept for the page that follows, and
+         * used as the baseline again, so the changes still count, keep their marks and can be saved again.
+         */
+        restore(form) {
+            const key = 'changedOnly:' + (form.dataset.cardForm || form.getAttribute('action'));
+            try {
+                const kept = JSON.parse(sessionStorage.getItem(key) || 'null');
+                if (kept && form.dataset.restored === 'true') {
+                    Object.assign(this.snapshot, kept.snapshot);
+                    Object.assign(this.was, kept.was);
+                } else {
+                    sessionStorage.removeItem(key);
+                }
+            } catch (e) {}
+        },
+        keep(form) {
+            try {
+                sessionStorage.setItem('changedOnly:' + (form.dataset.cardForm || form.getAttribute('action')), JSON.stringify({ snapshot: this.snapshot, was: this.was }));
+            } catch (e) {}
         },
         /** Controls drawn after the form opened (a template branch) get their snapshot the first time they are seen. */
         remember(groups) {
@@ -136,6 +161,7 @@ export function registerChangedOnly(Alpine) {
             }
         },
         prune() {
+            this.keep(this.$el);
             const current = {};
             this.remember(this.groups()).forEach(([name, controls]) => {
                 current[name] = { sig: signature(controls), controls };

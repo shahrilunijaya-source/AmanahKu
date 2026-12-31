@@ -1,7 +1,7 @@
 {{-- Account actions menu (HR and management): login, password, payroll only and archive, each shown only when it applies.
      Expects $p, $isOwn, $payRoleLocked, $canSetPayrollOnly, $fs. Separate forms, so none nests inside another. --}}
 <div x-data="{ open: {{ $errors->has('email') ? 'true' : 'false' }} }" @keydown.escape.window="open = false" data-account-actions style="position:relative;">
-    <button type="button" class="uj-btn-ghost" @click="open = ! open" aria-haspopup="menu" :aria-expanded="open ? 'true' : 'false'" style="height:38px;padding:0 16px;font-size:13px;"><span x-text="$store.ui.lang==='en' ? 'Account actions' : 'Tindakan akaun'">Account actions</span></button>
+    <button type="button" class="uj-btn-ghost" @click="open = ! open" aria-haspopup="menu" :aria-expanded="open ? 'true' : 'false'" style="height:38px;padding:0 16px;font-size:13px;display:inline-flex;align-items:center;gap:8px;"><span x-text="$store.ui.lang==='en' ? 'Account actions' : 'Tindakan akaun'">Account actions</span><svg viewBox="0 0 24 24" aria-hidden="true" class="pf-ico chev" style="width:16px;height:16px;" :class="open ? 'flip' : ''"><path d="M6 9l6 6 6-6"/></svg></button>
     <div x-show="open" x-cloak @click.outside="open = false" role="menu" style="position:absolute;right:0;top:44px;width:min(360px,86vw);z-index:60;background:#fff;border:1px solid var(--hairline);border-radius:12px;padding:14px;box-shadow:0 10px 30px rgba(18,18,30,.14);max-height:70vh;overflow-y:auto;">
                 <form method="post" action="{{ route('employees.update', $p) }}" data-login-email-form>
                     @csrf

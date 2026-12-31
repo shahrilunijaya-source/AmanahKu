@@ -56,7 +56,7 @@
                 @if ($p->reportsTo) · {!! T::l('Reports to', 'Melapor kepada') !!} {{ $p->reportsTo->name }}@endif
             </div>
         </div>
-        <div class="pf-acts">
+        <div class="pf-acts{{ $isOwn ? '' : ' one-line' }}">
             @if (($msgEnabled ?? false) && ! $isOwn)
                 <a href="{{ route('app.screen', 'messages') }}?to={{ $p->id }}" class="uj-btn-ghost pf-btn">{!! T::l('Message', 'Mesej') !!}</a>
             @endif
@@ -86,7 +86,13 @@
                     @if ($isOwn){!! T::l($fillMine.' for you, '.$fillHr.' for HR', $fillMine.' untuk anda, '.$fillHr.' untuk HR') !!}
                     @elseif ($missingCount){!! T::l($missingCount.' items still empty', $missingCount.' item belum diisi') !!}
                     @else{!! T::l('Nothing missing', 'Tiada yang tertinggal') !!}@endif
-                </div></div>
+                </div>
+                @php
+                    $compGroups = collect($viewedCompletion['groups']);
+                    $compDone = $compGroups->where('done', true)->count();
+                @endphp
+                {{-- How the percentage is counted: whole sections, and a section counts only once every item in it is filled. --}}
+                <div class="s" data-completion-basis title="{{ $compGroups->map(fn ($g) => ($g['done'] ? '✓ ' : '✗ ').$g['label_ms'].' / '.$g['label'])->implode(' · ') }}">{!! T::l($compDone.' of '.$compGroups->count().' sections complete', $compDone.' daripada '.$compGroups->count().' bahagian lengkap') !!}</div></div>
         @else
             <div class="pf-fact" data-fact="status"><div class="k">{!! T::l('Probation', 'Percubaan') !!}</div><div class="v" style="color:{{ $stColor }};">{!! T::l($stEn, $stMs) !!}</div>
                 @if ($p->confirmed_at ?? $p->joined_at)<div class="s">{!! $p->confirmed_at ? T::l('Since ', 'Sejak ') : T::l('Joined ', 'Menyertai ') !!}{!! T::date($p->confirmed_at ?? $p->joined_at) !!}</div>@endif</div>

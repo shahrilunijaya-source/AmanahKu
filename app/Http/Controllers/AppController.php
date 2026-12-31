@@ -244,11 +244,12 @@ class AppController extends Controller
         }
         // Profile header reflects the actual employee being viewed.
         if ($screen === 'profile' && ! empty($data['profile'])) {
-            $p = $data['profile'];
             $page = [
-                'title' => $p->name,
-                'sub' => trim("{$p->positionBand?->title} · {$p->department?->name} · {$p->branch?->name}", ' ·'),
-                'crumb' => ['People', 'Employees', $p->name],
+                'title' => 'Staff profile',
+                'title_ms' => 'Profil staf',
+                'sub' => 'Everything about this person, in a few groups.',
+                'sub_ms' => 'Semua tentang staf ini dalam beberapa kumpulan.',
+                'crumb' => ['People', 'Employees', $data['profile']->name],
             ];
         }
 
