@@ -1,0 +1,120 @@
+// Profile edit forms: only the fields that were changed are sent.
+//
+// A form on the profile used to post every field it showed, so a save wrote (and for a field the
+// form could not show correctly, cleared) things nobody touched. Here each named field is compared with
+// what it held when the form opened; on submit an unchanged field, and any hidden "0" twin of an unchecked
+// checkbox, is disabled so the browser leaves it out. The server keeps what it does not receive.
+// Fields marked data-always (dates a save needs, ids) and hidden-only fields are always sent.
+
+/** A field's current value as one comparable string; a checkbox group is the list of ticked values. */
+export function signature(controls) {
+    const visible = controls.filter((c) => c.type !== 'hidden');
+    const list = visible.length > 0 ? visible : controls;
+    if (list.some((c) => c.type === 'checkbox' || c.type === 'radio')) {
+        return JSON.stringify(list.filter((c) => c.checked).map((c) => c.value));
+    }
+    if (list.some((c) => c.multiple)) {
+        return JSON.stringify([...list[0].selectedOptions].map((o) => o.value));
+    }
+
+    return String(list[0].value ?? '');
+}
+
+export function changedNames(snapshot, current) {
+    return Object.keys(current).filter((name) => snapshot[name] !== current[name]);
+}
+
+export function registerChangedOnly(Alpine) {
+    Alpine.data('changedOnly', () => ({
+        snapshot: {},
+        was: {},
+        count: 0,
+
+        init() {
+            const form = this.$el;
+            this.groups().forEach(([name, controls]) => {
+                this.snapshot[name] = signature(controls);
+                this.was[name] = this.shown(controls);
+            });
+            this.submitLabel = form.querySelector('[type=submit]');
+            this.submitText = this.submitLabel?.innerHTML;
+            form.addEventListener('input', () => this.refresh());
+            form.addEventListener('change', () => this.refresh());
+            form.addEventListener('submit', () => this.prune());
+            window.addEventListener('beforeunload', (e) => {
+                if (form.dataset.dirty === 'true') {
+                    e.preventDefault();
+                }
+            });
+            this.refresh();
+        },
+        groups() {
+            const byName = new Map();
+            for (const c of this.$el.elements) {
+                if (!c.name || c.type === 'submit' || c.type === 'button' || c.name === '_token' || c.hasAttribute('data-always')) {
+                    continue;
+                }
+                byName.set(c.name, [...(byName.get(c.name) || []), c]);
+            }
+
+            return [...byName].filter(([, controls]) => controls.some((c) => c.type !== 'hidden'));
+        },
+        shown(controls) {
+            const c = controls.find((x) => x.type !== 'hidden') || controls[0];
+            if (c.tagName === 'SELECT') {
+                return [...c.options].filter((o) => o.defaultSelected).map((o) => o.text.trim()).join(', ') || '—';
+            }
+            if (c.type === 'checkbox') {
+                return c.defaultChecked ? '✓' : '—';
+            }
+
+            return (c.defaultValue || '').trim() || '—';
+        },
+        refresh() {
+            const current = {};
+            const wrappers = {};
+            this.groups().forEach(([name, controls]) => {
+                current[name] = signature(controls);
+                wrappers[name] = controls.find((c) => c.type !== 'hidden');
+            });
+            const changed = changedNames(this.snapshot, current);
+            this.count = changed.length;
+            const en = Alpine.store('ui').lang === 'en';
+            for (const name of Object.keys(current)) {
+                const box = wrappers[name].closest('div');
+                let mark = box.querySelector(':scope > [data-changed-mark]');
+                if (changed.includes(name)) {
+                    if (!mark) {
+                        mark = document.createElement('div');
+                        mark.setAttribute('data-changed-mark', '');
+                        mark.style.cssText = 'font-size:11px;color:var(--amber-ink);margin-top:3px;';
+                        box.appendChild(mark);
+                    }
+                    mark.textContent = (en ? 'Changed · was: ' : 'Diubah · asal: ') + this.was[name];
+                } else if (mark) {
+                    mark.remove();
+                }
+            }
+            this.$el.dataset.dirty = this.count > 0 ? 'true' : 'false';
+            if (this.submitLabel) {
+                this.submitLabel.innerHTML = this.count > 0
+                    ? (en ? `Save ${this.count} change${this.count === 1 ? '' : 's'}` : `Simpan ${this.count} perubahan`)
+                    : this.submitText;
+            }
+        },
+        prune() {
+            const current = {};
+            this.groups().forEach(([name, controls]) => {
+                current[name] = { sig: signature(controls), controls };
+            });
+            for (const [name, { sig, controls }] of Object.entries(current)) {
+                if (sig === this.snapshot[name]) {
+                    controls.forEach((c) => {
+                        c.disabled = true;
+                    });
+                }
+            }
+            this.$el.dataset.dirty = 'false';
+        },
+    }));
+}

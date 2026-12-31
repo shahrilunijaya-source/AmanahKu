@@ -74,7 +74,7 @@
     <template x-teleport="body">
     <div x-show="editWork" x-cloak @click.self="editWork = false" @keydown.escape.window="editWork = false"
          style="position:fixed;inset:0;z-index:120;display:flex;padding:40px 16px;background:rgba(18,18,30,.42);overflow-y:auto;">
-        <form method="post" action="{{ route('employees.work.update', $p) }}" class="uj-card" style="width:100%;max-width:640px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 80px);overflow-y:auto;">
+        <form x-data="changedOnly()" data-changed-only method="post" action="{{ route('employees.work.update', $p) }}" class="uj-card" style="width:100%;max-width:640px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 80px);overflow-y:auto;">
             @csrf
             <div style="font-size:13px;font-weight:600;color:var(--ink);">{!! $L('Edit work details', 'Sunting butiran kerja') !!} · {{ $p->name }}</div>
             @if ($errors->any() && $form === 'work')<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}</div>@endif
@@ -87,10 +87,10 @@
             </div>
             <div>
                 <label style="{{ $lbl }}">{!! $L('Allowed clock-in sites (none ticked = any configured site)', 'Lokasi daftar masuk dibenarkan (tiada = mana-mana lokasi)') !!}</label>
-                <input type="hidden" name="allowed_work_sites" value="" />
+                <input type="hidden" name="allowed_work_sites" value="" data-always />
                 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 14px;font-size:12.5px;color:var(--body);">
                     @foreach ($workSites as $s)
-                        <label style="display:flex;align-items:center;gap:8px;"><input type="checkbox" name="allowed_work_sites[]" value="{{ $s->id }}" @checked(in_array($s->id, (array) old('allowed_work_sites', $allowedIds)))> {{ $s->name }}</label>
+                        <label style="display:flex;align-items:center;gap:8px;"><input type="checkbox" data-always name="allowed_work_sites[]" value="{{ $s->id }}" @checked(in_array($s->id, (array) old('allowed_work_sites', $allowedIds)))> {{ $s->name }}</label>
                     @endforeach
                 </div>
             </div>

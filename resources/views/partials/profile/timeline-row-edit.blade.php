@@ -76,6 +76,7 @@
         ['payment_term', ['daily' => 'Daily', 'weekly' => 'Weekly', 'biweekly' => 'Biweekly', 'monthly' => 'Monthly'], 'Payment Term', 'Tempoh Bayaran'],
         ['payment_method', ['cash' => 'Cash', 'bank' => 'Bank', 'cheque' => 'Cheque'], 'Payment Method', 'Kaedah Bayaran'],
     ] as [$name, $choices, $en, $ms])
+        @continue(in_array($name, ['payment_term', 'payment_method'], true) && ! ($canSeeSalary ?? false))
         <div><label style="{{ $field }}">{!! $L($en, $ms) !!}</label>
             <select name="{{ $name }}" style="{{ $input }}">
                 <option value="">—</option>

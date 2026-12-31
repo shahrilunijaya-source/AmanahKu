@@ -61,7 +61,7 @@
     <template x-teleport="body">
     <div x-show="editPersonal" x-cloak @click.self="editPersonal = false" @keydown.escape.window="editPersonal = false"
          style="position:fixed;inset:0;z-index:120;display:flex;padding:40px 16px;background:rgba(18,18,30,.42);overflow-y:auto;">
-        <form method="post" action="{{ route('employees.personal.update', $p) }}" class="uj-card" style="width:100%;max-width:760px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 80px);overflow-y:auto;">
+        <form x-data="changedOnly()" data-changed-only method="post" action="{{ route('employees.personal.update', $p) }}" class="uj-card" style="width:100%;max-width:760px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 80px);overflow-y:auto;">
             @csrf
             <div style="font-size:13px;font-weight:600;color:var(--ink);">{!! $L('Edit personal details', 'Sunting butiran peribadi') !!} · {{ $p->name }}</div>
             @if ($errors->any() && session('form') === 'personal')<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}</div>@endif

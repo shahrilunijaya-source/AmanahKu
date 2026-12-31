@@ -16,7 +16,10 @@
     <div><label style="{{ $lbl }}">{!! $L('Employment Type', 'Jenis Pekerjaan') !!}</label>
         <select name="employment_type_id" style="{{ $fs }}"><option value="">—</option>@foreach ($allEmploymentTypes ?? [] as $o)<option value="{{ $o->id }}" @selected((string) $v('employment_type_id') === (string) $o->id)>{{ $o->name }}</option>@endforeach</select></div>
     <div><label style="{{ $lbl }}">{!! $L('Reporting To', 'Melapor Kepada') !!}</label>
-        <select name="reports_to_id" style="{{ $fs }}"><option value="">—</option>@foreach ($allManagers ?? [] as $o)@continue($o->id === $e->id)<option value="{{ $o->id }}" @selected((string) $v('reports_to_id') === (string) $o->id)>{{ $o->name }}</option>@endforeach</select></div>
+        <select name="reports_to_id" style="{{ $fs }}"><option value="">—</option>@foreach ($allManagers ?? [] as $o)@continue($o->id === $e->id)<option value="{{ $o->id }}" @selected((string) $v('reports_to_id') === (string) $o->id)>{{ $o->name }}</option>@endforeach</select>
+        @if ($e->reports_to_id && ! collect($allManagers ?? [])->contains('id', $e->reports_to_id))
+            <p data-archived-manager style="font-size:11.5px;color:var(--amber-ink);margin:4px 0 0;">{!! $L('The current manager ('.($e->reportsTo?->name ?? '—').') is archived. The record keeps them until you pick someone else here.', 'Pengurus semasa ('.($e->reportsTo?->name ?? '—').') telah diarkibkan. Rekod mengekalkan mereka sehingga anda memilih orang lain di sini.') !!}</p>
+        @endif</div>
     <div><label style="{{ $lbl }}">{!! $L('Division', 'Bahagian') !!}</label><input name="division" value="{{ $v('division') }}" maxlength="80" style="{{ $fs }}" /></div>
     <div><label style="{{ $lbl }}">{!! $L('Section', 'Seksyen') !!}</label><input name="section" value="{{ $v('section') }}" maxlength="80" style="{{ $fs }}" /></div>
     <div><label style="{{ $lbl }}">{!! $L('Job Grade', 'Gred') !!}</label><input name="job_grade" value="{{ $v('job_grade') }}" maxlength="40" style="{{ $fs }}" /></div>
@@ -36,9 +39,11 @@
         <div><label style="{{ $lbl }}">{!! $L('Pay Mode', 'Mod Gaji') !!}</label>
             <select name="pay_mode" style="{{ $fs }}">@foreach (['monthly' => 'Monthly Rate', 'daily' => 'Daily Rate', 'hourly' => 'Hourly Rate'] as $key => $t)<option value="{{ $key }}" @selected(($v('pay_mode') ?? 'monthly') === $key)>{{ $t }}</option>@endforeach</select></div>
     @endif
+    @if ($canSeeSalary ?? false)
     <div><label style="{{ $lbl }}">{!! $L('Payment Term', 'Tempoh Bayaran') !!}</label>
         <select name="payment_term" style="{{ $fs }}">@foreach (['monthly' => 'Monthly', 'biweekly' => 'Bi-Weekly', 'weekly' => 'Weekly', 'daily' => 'Daily'] as $key => $t)<option value="{{ $key }}" @selected(($v('payment_term') ?? 'monthly') === $key)>{{ $t }}</option>@endforeach</select></div>
     <div><label style="{{ $lbl }}">{!! $L('Payment Method', 'Kaedah Bayaran') !!}</label>
         <select name="payment_method" style="{{ $fs }}">@foreach (['bank' => 'Bank', 'cash' => 'Cash', 'cheque' => 'Cheque'] as $key => $t)<option value="{{ $key }}" @selected(($v('payment_method') ?? 'bank') === $key)>{{ $t }}</option>@endforeach</select></div>
+    @endif
 </div>
 <div><label style="{{ $lbl }}">{!! $L('Remark', 'Catatan') !!}</label><textarea name="employment_remark" rows="2" maxlength="2000" style="{{ $fs }}height:auto;padding:8px 11px;">{{ $v('employment_remark') }}</textarea></div>

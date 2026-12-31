@@ -17,12 +17,19 @@
         (float) $s?->epf_additional_employee > 0 || (float) $s?->epf_additional_employer > 0 => [['Additional Employee', 'Tambahan Pekerja', $epfExtra($s->epf_additional_employee)], ['Additional Employer', 'Tambahan Majikan', $epfExtra($s->epf_additional_employer)]],
         default => [],
     };
+    // Payroll citizenship status (salary_structures.nationality): HR and directors only. Not the country in Personal.
+    $payCitizen = ['citizen' => ['Citizen', 'Warganegara'], 'pr' => ['Permanent resident', 'Penduduk tetap'], 'foreign' => ['Foreign', 'Warga asing']];
+    $payCitizenNow = $s?->nationality ?? 'citizen';
+    $country = trim((string) $p->nationality);
+    $countryIsMy = in_array(mb_strtolower($country), ['malaysia', 'malaysian', 'warganegara malaysia', 'my'], true);
+    $citizenMismatch = $canEdit && $country !== '' && ($countryIsMy ? $payCitizenNow === 'foreign' : $payCitizenNow === 'citizen');
     $sections = [
         ['Bank', 'Bank', [
             ['Bank', 'Bank', $v($s?->bank_name)], ['Account No', 'No. Akaun', $acctShown], ['Account Holder', 'Pemegang Akaun', $v($s?->bank_holder_name ?: $p->name)],
         ]],
         ['Income Tax', 'Cukai Pendapatan', [
             ['Tax No', 'No. Cukai', $v($s?->tax_no)], ['Resident', 'Pemastautin', $s ? $yn($s->tax_resident) : '—'],
+            ...($canEdit ? [['Citizenship status for payroll', 'Status warganegara untuk gaji', ($payCitizen[$payCitizenNow][0] ?? $payCitizenNow)]] : []),
             ['Employee Status', 'Status Pekerja', StatutoryOptions::EMPLOYEE_TAX_STATUS[$s?->employee_tax_status] ?? '—'],
             ['Tax Category', 'Kategori Cukai', StatutoryOptions::TAX_CATEGORIES[$s?->tax_category] ?? '—'],
             ['Spouse Working', 'Pasangan Bekerja', $s ? $yn($s->spouse_working) : '—'], ['Child Relief Units', 'Unit Pelepasan Anak', $v($s?->children_relief_count)],
@@ -66,6 +73,11 @@
     <div style="display:flex;justify-content:flex-end;"><button type="button" @click="editBank = true" class="uj-btn-ghost" style="height:32px;padding:0 14px;font-size:12.5px;">{!! $L($s ? 'Edit' : 'Set up', $s ? 'Sunting' : 'Tetapkan') !!}</button></div>
 @endif
 
+@if ($citizenMismatch)
+    <div data-citizen-mismatch role="note" style="font-size:12.5px;color:var(--amber-ink);background:var(--amber-tint);border:1px solid var(--amber-line);border-radius:8px;padding:9px 12px;">
+        {!! $L('The country in Personal ('.$country.') and the citizenship status for payroll ('.($payCitizen[$payCitizenNow][0] ?? $payCitizenNow).') may not agree. They are two separate facts: please check both.', 'Negara di Peribadi ('.$country.') dan status warganegara untuk gaji ('.($payCitizen[$payCitizenNow][1] ?? $payCitizenNow).') mungkin tidak sepadan. Ia dua fakta berasingan: sila semak kedua-duanya.') !!}
+    </div>
+@endif
 @foreach ($sections as [$en, $ms, $rows])
     <div>
         <div class="uj-section-head" style="margin-bottom:12px;">{!! $L($en, $ms) !!}</div>
@@ -88,7 +100,7 @@
     <template x-teleport="body">
     <div x-show="editBank" x-cloak @click.self="editBank = false" @keydown.escape.window="editBank = false"
          style="position:fixed;inset:0;z-index:120;display:flex;padding:40px 16px;background:rgba(18,18,30,.42);overflow-y:auto;">
-        <form method="post" action="{{ route('payroll.salary') }}" class="uj-card" style="width:100%;max-width:760px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 80px);overflow-y:auto;">
+        <form x-data="changedOnly()" data-changed-only method="post" action="{{ route('payroll.salary') }}" class="uj-card" style="width:100%;max-width:760px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 80px);overflow-y:auto;">
             @csrf
             <input type="hidden" name="employee_id" value="{{ $p->id }}" />
             <div style="font-size:13px;font-weight:600;color:var(--ink);">{!! $L('Bank & statutory details', 'Butiran bank & statutori') !!} · {{ $p->name }}</div>
@@ -111,6 +123,8 @@
                 <div><label style="{{ $lbl }}">{!! $L('Resident', 'Pemastautin') !!}</label>{!! $sel('tax_resident', ['1' => 'Yes', '0' => 'No'], old('tax_resident', $s ? ($s->tax_resident ? '1' : '0') : '1'), true) !!}</div>
                 <div><label style="{{ $lbl }}">{!! $L('Employee Status', 'Status Pekerja') !!}</label>{!! $sel('employee_tax_status', StatutoryOptions::EMPLOYEE_TAX_STATUS, $old('employee_tax_status'), true) !!}</div>
                 <div><label style="{{ $lbl }}">{!! $L('Tax Category', 'Kategori Cukai') !!}</label>{!! $sel('tax_category', StatutoryOptions::TAX_CATEGORIES, $old('tax_category'), true) !!}</div>
+                <div><label style="{{ $lbl }}">{!! $L('Citizenship status for payroll', 'Status warganegara untuk gaji') !!}</label>
+                    <select name="nationality" style="{{ $fs }}">@foreach ($payCitizen as $ck => [$cen, $cms])<option value="{{ $ck }}" @selected(old('nationality', $payCitizenNow) === $ck)>{{ $cen }} / {{ $cms }}</option>@endforeach</select></div>
                 <div><label style="{{ $lbl }}">{!! $L('Child relief units (PCB)', 'Unit pelepasan anak (PCB)') !!}</label><input name="children_relief_count" type="number" min="0" max="20" value="{{ $old('children_relief_count', 0) }}" style="{{ $fs }}" /></div>
                 <label style="{{ $chkRow }}">{!! $chk('spouse_working', (bool) $s?->spouse_working) !!} {!! $L('Spouse working', 'Pasangan bekerja') !!}</label>
                 <label style="{{ $chkRow }}">{!! $chk('disabled_self', (bool) $s?->disabled_self) !!} {!! $L('Disabled (self)', 'OKU (sendiri)') !!}</label>

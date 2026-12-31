@@ -20,6 +20,10 @@
     if (! ($canSeeSalary ?? false)) {
         unset($snap['basic_salary']);
     }
+    // Payment term and method are the person's, HR's and the directors' only, in the history too.
+    if (! (($canSeeSalary ?? false) || ($canSeePaymentTerms ?? false))) {
+        unset($snap['payment_term'], $snap['payment_method']);
+    }
     $changed = array_flip($row->changed_fields ?? []);
     // Errors from a rejected correction come back for the whole page, so scope them to the row that was submitted.
     $failed = $errors->any() && (int) old('row') === $row->id;

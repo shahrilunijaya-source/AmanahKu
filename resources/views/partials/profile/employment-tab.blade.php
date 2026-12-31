@@ -26,11 +26,11 @@
     <template x-teleport="body">
     <div x-show="editEmployment" x-cloak @click.self="editEmployment = false" @keydown.escape.window="editEmployment = false"
          style="position:fixed;inset:0;z-index:120;display:flex;padding:40px 16px;background:rgba(18,18,30,.42);overflow-y:auto;">
-        <form method="post" action="{{ route('employees.employment.update', $p) }}" class="uj-card" style="width:100%;max-width:720px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 80px);overflow-y:auto;">
+        <form x-data="changedOnly()" data-changed-only method="post" action="{{ route('employees.employment.update', $p) }}" class="uj-card" style="width:100%;max-width:720px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 80px);overflow-y:auto;">
             @csrf
             <div style="font-size:13px;font-weight:600;color:var(--ink);">{!! $L('Edit employment', 'Sunting pekerjaan') !!} · {{ $p->name }}</div>
             @if ($errors->any())<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}</div>@endif
-            <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;">{!! $L('Effective date', 'Tarikh berkuat kuasa') !!}</label><input type="date" name="effective_on" value="{{ old('effective_on', now()->toDateString()) }}" required style="{{ $fs }}" /></div>
+            <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;">{!! $L('Effective date', 'Tarikh berkuat kuasa') !!}</label><input type="date" name="effective_on" data-always value="{{ old('effective_on', now()->toDateString()) }}" required style="{{ $fs }}" /></div>
             @include('partials.profile.employment-form-fields', ['e' => $p, 'canSeeSalary' => $canSeeSalary ?? false])
             <div style="display:flex;gap:8px;justify-content:flex-end;">
                 <button type="button" @click="editEmployment = false" class="uj-btn-ghost" style="height:40px;padding:0 16px;font-size:13px;">{!! $L('Cancel', 'Batal') !!}</button>

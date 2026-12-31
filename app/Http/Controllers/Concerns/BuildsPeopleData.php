@@ -350,6 +350,8 @@ trait BuildsPeopleData
             // inside the edit form, same rule as the directory column and the server-side write
             // guard in EmployeeController.
             'canSeeSalary' => $this->canSeePay($request),
+            // Payment term and method: HR, directors and the person themselves; not plain management.
+            'canSeePaymentTerms' => $this->canSeePay($request) || ($own && $e && $own->id === $e->id),
             'canSetPayrollOnly' => $this->hasTenantRole($request, ['director', 'hr']),
             // The login of an HR or director is handled only by the pay roles (password,
             // invite, login email): the buttons give way to a short reason, same rule as the

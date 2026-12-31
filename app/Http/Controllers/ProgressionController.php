@@ -207,7 +207,7 @@ class ProgressionController extends EmploymentRecordController
     private function applyCorrections(array $snapshot, Request $request, array $data, bool $canSetSalary): array
     {
         foreach (self::CORRECTION_KEYS as $field => $key) {
-            if (! $request->has($field) || ($field === 'salary' && ! $canSetSalary)) {
+            if (! $request->has($field) || (in_array($field, ['salary', 'payment_term', 'payment_method'], true) && ! $canSetSalary)) {
                 continue;
             }
             $value = ($data[$field] ?? null) === '' ? null : ($data[$field] ?? null);

@@ -120,7 +120,8 @@ class EmploymentRecordController extends Controller
     {
         $fields = array_intersect_key($data, array_flip(Employee::EMPLOYMENT_FIELDS));
         if (! $canSetSalary) {
-            unset($fields['salary']);
+            // Pay of others is for HR and directors: salary, and since Dec 2026 payment term and method too.
+            unset($fields['salary'], $fields['payment_term'], $fields['payment_method']);
         }
 
         return array_map(fn ($v) => $v === '' ? null : $v, $fields);

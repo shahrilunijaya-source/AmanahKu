@@ -28,8 +28,11 @@
     if ($canSeeSalary ?? false) {
         $rows[] = ['Basic Salary', 'Gaji Pokok', $p->salary === null ? '—' : 'MYR '.number_format((float) $p->salary, 2).' · '.($payModeL[$p->pay_mode] ?? $p->pay_mode)];
     }
-    $rows[] = ['Payment Term', 'Tempoh Bayaran', $termL[$p->payment_term] ?? '—'];
-    $rows[] = ['Payment Method', 'Kaedah Bayaran', $methodL[$p->payment_method] ?? '—'];
+    // Payment term and method: the person, HR and directors only (not plain management).
+    if (($canSeeSalary ?? false) || ($canSeePaymentTerms ?? false)) {
+        $rows[] = ['Payment Term', 'Tempoh Bayaran', $termL[$p->payment_term] ?? '—'];
+        $rows[] = ['Payment Method', 'Kaedah Bayaran', $methodL[$p->payment_method] ?? '—'];
+    }
     $rows[] = ['Remark', 'Catatan', $p->employment_remark ?? '—'];
 @endphp
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax({{ $minCol ?? '260px' }},1fr));gap:14px 32px;">
