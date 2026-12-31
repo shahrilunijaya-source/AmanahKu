@@ -687,7 +687,7 @@
     <script type="application/json" id="uj-ap-heads">{!! json_encode($apHeads, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE) !!}</script>
     <template id="uj-ap-loading">
         <div role="status" aria-live="polite">
-            <div data-ap-head class="uj-pagehead"><div><h1></h1><p></p></div></div>
+            <div data-ap-head class="uj-pagehead"></div>
             <div class="uj-lv-tabs" aria-hidden="true"><span class="uj-lv-tab" data-on x-text="$store.ui.lang==='en' ? 'Waiting' : 'Menunggu'">Waiting</span><span class="uj-lv-tab" x-text="$store.ui.lang==='en' ? 'Decided' : 'Sudah diputuskan'">Decided</span></div>
             <div class="uj-card" style="padding:16px 20px;">
                 <b style="display:block;font-weight:500;margin-bottom:12px;" x-text="$store.ui.lang==='en' ? 'Loading the list…' : 'Memuatkan senarai…'">Loading the list…</b>
@@ -702,7 +702,7 @@
     </template>
     <template id="uj-ap-error">
         <div role="alert">
-            <div data-ap-head class="uj-pagehead"><div><h1></h1><p></p></div></div>
+            <div data-ap-head class="uj-pagehead"></div>
             <div class="uj-lv-tabs" aria-hidden="true"><span class="uj-lv-tab" data-on x-text="$store.ui.lang==='en' ? 'Waiting' : 'Menunggu'">Waiting</span><span class="uj-lv-tab" x-text="$store.ui.lang==='en' ? 'Decided' : 'Sudah diputuskan'">Decided</span></div>
             <div class="uj-card" style="text-align:center;padding:48px 24px;">
                 <div aria-hidden="true" style="width:48px;height:48px;border-radius:50%;background:var(--red-tint);color:var(--red);display:flex;align-items:center;justify-content:center;margin:0 auto 14px;font-weight:900;font-size:22px;letter-spacing:1px;line-height:1;">&bull;&bull;&bull;</div>

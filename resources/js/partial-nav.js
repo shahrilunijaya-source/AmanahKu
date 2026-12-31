@@ -202,8 +202,14 @@ function showTemplate(main, id, url, retry = null) {
         d.s0 = d.s;
         frag.querySelector('[data-ap-head]')?.remove();
     } else if (head) {
-        frag.querySelector('[data-ap-head] h1').textContent = head[lang];
-        frag.querySelector('[data-ap-head] p').textContent = lang === 'ms' ? head.sub_ms : head.sub;
+        // Built here, not written in the template: the page source keeps one heading.
+        const box = document.createElement('div');
+        const h = document.createElement('h1');
+        const p = document.createElement('p');
+        h.textContent = head[lang];
+        p.textContent = lang === 'ms' ? head.sub_ms : head.sub;
+        box.append(h, p);
+        frag.querySelector('[data-ap-head]').append(box);
     } else {
         frag.querySelector('[data-ap-head]')?.remove();
     }

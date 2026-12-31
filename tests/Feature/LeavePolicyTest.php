@@ -237,7 +237,7 @@ class LeavePolicyTest extends TestCase
         ]);
 
         // The approver is told what approving actually does before they click it.
-        $this->actingAsEmployee($mgmt)->get('/app/leave')
+        $this->actingAsEmployee($mgmt)->get('/app/approvals-leave')
             ->assertOk()
             ->assertSee('approving makes this unpaid leave', false);
 
