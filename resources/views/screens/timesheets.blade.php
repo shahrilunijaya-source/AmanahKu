@@ -154,6 +154,7 @@
             earliestEditable: @js($tsEarliestEditable),
             weekLabel: @js($weekLabel ?? null),
             editEntryId: @js(request()->query('edit')),
+            focusDay: @js(request()->query('day')),
             fillFromBoard: @js($tsFillFromBoard),
          })"
          @popstate.window="if ($store.tsReview.open) closeReview()"

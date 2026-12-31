@@ -132,14 +132,7 @@ class AppServiceProvider extends ServiceProvider
                 // and sorts non-deterministically (see NotificationController::summary()).
                 $notifications = AppNotification::where('user_id', $uid)->where('tenant_id', $tid)
                     ->orderByDesc('id')->take(8)->get()
-                    ->map(fn (AppNotification $n) => [
-                        'id' => $n->id,
-                        'title' => $n->title,
-                        'body' => $n->body,
-                        'url' => $n->url,
-                        'read_at' => $n->read_at !== null,
-                        'at' => $n->created_at->diffForHumans(),
-                    ])->values();
+                    ->map(fn (AppNotification $n) => $n->bellRow())->values();
                 $unreadCount = AppNotification::where('user_id', $uid)->where('tenant_id', $tid)->whereNull('read_at')->count();
             }
 

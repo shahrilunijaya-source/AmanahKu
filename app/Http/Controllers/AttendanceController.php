@@ -12,6 +12,7 @@ use App\Models\AttendanceRecord;
 use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Tenancy\CurrentTenant;
+use App\Timesheet\DayReminder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -151,7 +152,35 @@ class AttendanceController extends Controller
             $this->greetHolidayEve($request, $employee, $now);
         }
 
-        return back()->with('clock_ok', $result['message']);
+        return back()
+            ->with('clock_ok', $result['message'])
+            ->with('clock_reminder', $this->timesheetLine($employee, $validated['action'], $now));
+    }
+
+    /**
+     * The quiet timesheet line for the clock card: today's day after a clock-out, the
+     * previous working day after a clock-in, only when that day is not submitted. The punch
+     * is already saved, so any failure here means no line, never a failed clock.
+     *
+     * @return array<string, string>|null
+     */
+    private function timesheetLine(Employee $employee, string $action, Carbon $now): ?array
+    {
+        try {
+            $reminder = app(DayReminder::class);
+
+            if ($action === 'out') {
+                return $reminder->owes($employee, $now) ? $reminder->cardLine($now, true) : null;
+            }
+
+            $day = $reminder->previousOwedDay($employee, $now);
+
+            return $day === null ? null : $reminder->cardLine($day, false);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return null;
+        }
     }
 
     /**
