@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Support\ProfileGroups;
+use App\Tenancy\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -145,5 +146,29 @@ class ProfileGroupsTest extends TestCase
         $this->assertSame(['group' => 'overview', 'section' => null, 'notice' => true], ProfileGroups::resolve('workinfo', $visible));
         $this->assertSame(['group' => 'overview', 'section' => null, 'notice' => true], ProfileGroups::resolve(['x'], $visible));
         $this->assertSame(['group' => 'overview', 'section' => null, 'notice' => false], ProfileGroups::resolve(null, $visible));
+    }
+
+    public function test_find_a_field_is_on_the_page_and_ships_no_field_index(): void
+    {
+        $this->actor('hr');
+        $s = $this->subject();
+        $s->forceFill(['phone' => '0198887777'])->save();
+        $html = $this->get("/app/profile?emp={$s->id}")->assertOk()->getContent();
+        $this->assertStringContainsString('data-find-input', $html);
+        $this->assertStringContainsString('data-find-empty', $html);
+        // The search reads the rendered page only: nothing is embedded for it.
+        $this->assertStringNotContainsString('searchIndex', $html);
+    }
+
+    public function test_find_a_field_has_nothing_for_a_group_the_viewer_cannot_open(): void
+    {
+        $this->actor('management');
+        $s = $this->subject();
+        app(CurrentTenant::class)->set($this->tenant);
+        $s->salaryStructure()->create(['tenant_id' => $this->tenant->id, 'basic_salary' => 4321, 'bank_name' => 'Maybank', 'bank_account_no' => '99887766', 'epf_no' => 'EPF-SECRET-1']);
+        $html = $this->get("/app/profile?emp={$s->id}")->assertOk()->getContent();
+        foreach (['99887766', 'EPF-SECRET-1', 'Maybank'] as $secret) {
+            $this->assertStringNotContainsString($secret, $html);
+        }
     }
 }

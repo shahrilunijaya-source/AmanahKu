@@ -251,24 +251,17 @@
         @endphp
         <style>
             .uj-pg-select { display: none; }
-            @media (max-width: 720px) { .uj-pg-bar { display: none !important; } .uj-pg-select { display: block; } }
+            @media (max-width: 720px) { .uj-pg-bar { display: none !important; } .uj-pg-select { display: block; } .uj-pg-find { width: 100% !important; margin-left: 0 !important; padding: 0 10px 8px; } }
             .uj-pg-btn:focus-visible, .uj-pg-select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
         </style>
-        <div class="uj-card" data-profile-groups data-active-group="{{ $resolved['group'] }}" data-active-section="{{ $resolved['section'] }}" x-data="{
-                group: @js($resolved['group']),
-                section: @js($resolved['section']),
-                map: @js($visibleGroups),
-                has(k) { return (this.map[this.group] || []).includes(k); },
-                go(g) { this.group = g; this.section = null; const u = new URL(location.href); u.searchParams.set('tab', g); u.searchParams.delete('edit'); history.replaceState(null, '', u); },
-                move(e, step) { const b = [...this.$refs.bar.querySelectorAll('[data-group]')]; const i = b.indexOf(document.activeElement); if (i < 0) { return; } const n = b[(i + step + b.length) % b.length]; n.focus(); this.go(n.dataset.group); },
-                init() { if (this.section) { this.$nextTick(() => document.getElementById('sec-' + this.section)?.scrollIntoView({ block: 'start' })); } },
-            }">
+        <div class="uj-card" data-profile-groups data-active-group="{{ $resolved['group'] }}" data-active-section="{{ $resolved['section'] }}" x-data="profileGroups({ group: @js($resolved['group']), section: @js($resolved['section']), map: @js($visibleGroups), names: @js(collect(\App\Support\ProfileGroups::GROUPS)->map(fn ($g) => [$g[0], $g[1]])->all()), sections: @js(\App\Support\ProfileGroups::SECTIONS) })">
             @if ($resolved['notice'])
                 <div role="status" data-tab-notice style="margin:10px 10px 0;padding:10px 14px;border:1px solid var(--amber-line);background:var(--amber-tint);color:var(--amber-ink);border-radius:8px;font-size:13px;" x-data="{ open: true }" x-show="open">
                     <span x-text="$store.ui.lang==='en' ? 'That page of this profile does not exist or is not open to you, so Overview is shown.' : 'Halaman profil itu tiada atau tidak dibuka kepada anda, jadi Ringkasan dipaparkan.'">That page of this profile does not exist or is not open to you, so Overview is shown.</span>
                 </div>
             @endif
-            <div class="uj-pg-bar" x-ref="bar" role="tablist" @keydown.arrow-right.prevent="move($event, 1)" @keydown.arrow-left.prevent="move($event, -1)" style="display:flex;gap:4px;padding:6px;border-bottom:1px solid var(--hairline);flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--hairline);padding-right:8px;">
+            <div class="uj-pg-bar" x-ref="bar" role="tablist" @keydown.arrow-right.prevent="move(1)" @keydown.arrow-left.prevent="move(-1)" style="display:flex;gap:4px;padding:6px;flex-wrap:wrap;flex:1;">
                 @foreach ($visibleGroups as $gKey => $gPanels)
                     @php [$gEn, $gMs] = \App\Support\ProfileGroups::GROUPS[$gKey]; @endphp
                     <button type="button" role="tab" class="uj-pg-btn" data-group="{{ $gKey }}" @click="go('{{ $gKey }}')"
@@ -277,6 +270,36 @@
                         :style="group === '{{ $gKey }}' ? { color:'#fff', background:'var(--red)', fontWeight:'600' } : { color:'var(--body)', background:'transparent', fontWeight:'400' }"
                         ><span x-text="$store.ui.lang==='en' ? @js($gEn) : @js($gMs)">{{ $gEn }}</span>@if ($fillCounts[$gKey] ?? 0)<span data-group-count="{{ $gKey }}" aria-label="{{ $fillCounts[$gKey] }} to fill in" style="margin-left:6px;font-size:11px;font-weight:600;padding:1px 6px;border-radius:9999px;background:var(--amber-tint);color:var(--amber-ink);border:1px solid var(--amber-line);">{{ $fillCounts[$gKey] }}</span>@endif</button>
                 @endforeach
+            </div>
+            <div class="uj-pg-find" style="margin-left:auto;width:260px;max-width:100%;position:relative;">
+                <input type="search" data-find-input x-model="q" @input="search()" @focus="index = null" @keydown.escape="clear()" autocomplete="off"
+                    :placeholder="$store.ui.lang==='en' ? 'Find a field…' : 'Cari medan…'" :aria-label="$store.ui.lang==='en' ? 'Find a field' : 'Cari medan'"
+                    class="uj-pg-btn" style="{{ $fs }}" />
+            </div>
+            </div>
+            <div x-show="q.trim() !== ''" x-cloak data-find-results role="region" aria-live="polite" style="padding:10px 14px;border-bottom:1px solid var(--hairline);">
+                <template x-if="results.length === 0">
+                    <div data-find-empty style="text-align:left;font-size:13px;color:var(--body);">
+                        <div style="font-weight:600;color:var(--ink);" x-text="$store.ui.lang==='en' ? 'No field matches that' : 'Tiada medan yang sepadan'">No field matches that</div>
+                        <div style="color:var(--muted);margin:2px 0 8px;" x-text="$store.ui.lang==='en' ? 'Only fields you can see are searched. Try one of these words:' : 'Hanya medan yang anda boleh lihat dicari. Cuba salah satu perkataan ini:'">Only fields you can see are searched.</div>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                            @foreach ([['Phone', 'Telefon'], ['Salary', 'Gaji'], ['Bank', 'Bank'], ['Leave', 'Cuti'], ['Address', 'Alamat']] as [$wEn, $wMs])
+                                <button type="button" @click="q = $store.ui.lang==='en' ? @js($wEn) : @js($wMs); search()" class="uj-btn-ghost" style="height:30px;padding:0 12px;font-size:12px;" x-text="$store.ui.lang==='en' ? @js($wEn) : @js($wMs)">{{ $wEn }}</button>
+                            @endforeach
+                            <button type="button" @click="clear()" style="background:none;border:0;color:var(--red);font-size:12px;cursor:pointer;text-decoration:underline;" x-text="$store.ui.lang==='en' ? 'Clear search' : 'Kosongkan carian'">Clear search</button>
+                        </div>
+                    </div>
+                </template>
+                <ul x-show="results.length > 0" style="list-style:none;margin:0;padding:0;">
+                    <template x-for="(r, i) in results" :key="i">
+                        <li style="border-bottom:1px solid var(--hairline-soft);">
+                            <button type="button" data-find-result @click="open(r)" style="display:flex;width:100%;gap:12px;align-items:baseline;justify-content:space-between;text-align:left;padding:8px 0;background:none;border:0;cursor:pointer;font-size:13px;color:var(--ink);">
+                                <span><b style="font-weight:500;" x-text="displayLabel(r, $store.ui.lang)"></b>: <span style="color:var(--body);" x-text="r.value || '—'"></span></span>
+                                <span style="color:var(--muted);font-size:12px;white-space:nowrap;" x-text="where(r, $store.ui.lang)"></span>
+                            </button>
+                        </li>
+                    </template>
+                </ul>
             </div>
             <div style="padding:8px 10px 0;">
                 <select class="uj-pg-select" data-group-select aria-label="Profile group" x-model="group" @change="go(group)" style="{{ $fs }}">
