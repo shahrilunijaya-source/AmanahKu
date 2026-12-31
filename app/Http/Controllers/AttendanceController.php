@@ -12,6 +12,7 @@ use App\Models\AttendanceRecord;
 use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Tenancy\CurrentTenant;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -151,6 +152,17 @@ class AttendanceController extends Controller
         }
 
         return back()->with('clock_ok', $result['message']);
+    }
+
+    /**
+     * The session's current CSRF token, for a clock page that has sat open long enough for
+     * its own token to go stale. The page asks for this right before it sends a punch, so a
+     * remembered sign-in that quietly started a new session still posts a token that matches.
+     * Doubles as the connectivity check: a failed fetch tells the page nothing was sent.
+     */
+    public function token(Request $request): JsonResponse
+    {
+        return response()->json(['token' => $request->session()->token()]);
     }
 
     private function greetHolidayEve(Request $request, Employee $employee, Carbon $now): void

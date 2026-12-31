@@ -151,7 +151,7 @@
                         @if ($p->status === 'probation')
                             <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Confirmation date' : 'Tarikh pengesahan'">Confirmation date</span></label><input type="date" disabled value="{{ $p->confirmed_at?->format('Y-m-d') }}" style="{{ $fs }}opacity:.6;" /><p style="font-size:11.5px;color:var(--muted);margin:4px 0 0;"><span x-text="$store.ui.lang==='en' ? 'On probation: confirm through' : 'Dalam percubaan: sahkan melalui'">On probation: confirm through</span> <a href="{{ route('app.screen', 'progression') }}?emp={{ $p->id }}&action=confirmation" style="color:var(--red);" x-text="$store.ui.lang==='en' ? 'Progression > Confirmation' : 'Kemajuan Kerjaya > Pengesahan'">Progression &gt; Confirmation</a>.</p></div>
                         @else
-                            <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Confirmation date' : 'Tarikh pengesahan'">Confirmation date</span></label><input name="confirmed_at" type="date" value="{{ old('confirmed_at', $p->confirmed_at?->format('Y-m-d')) }}" style="{{ $fs }}" />@include('partials.hint', ['en' => 'The day this person was confirmed in the job. Changing it only corrects the record and the Confirmed row on the Timeline: status, salary, leave and past payslips stay as they are. It cannot be cleared once set.', 'ms' => 'Hari orang ini disahkan dalam jawatan. Mengubahnya hanya membetulkan rekod dan baris Disahkan pada Garis Masa: status, gaji, cuti dan slip gaji lalu kekal seperti sedia ada. Ia tidak boleh dikosongkan setelah ditetapkan.'])</div>
+                            <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Confirmation date' : 'Tarikh pengesahan'">Confirmation date</span></label><input name="confirmed_at" type="date" value="{{ old('confirmed_at', $p->confirmed_at?->format('Y-m-d')) }}" style="{{ $fs }}" />@include('partials.hint', ['en' => 'The day this person was confirmed in the job. Changing it only corrects the record and the Confirmed row on the Timeline: status, salary, leave and past payslips stay as they are. To take back a confirmation made by mistake, use Undo confirmation under Progression > Confirmation.', 'ms' => 'Hari orang ini disahkan dalam jawatan. Mengubahnya hanya membetulkan rekod dan baris Disahkan pada Garis Masa: status, gaji, cuti dan slip gaji lalu kekal seperti sedia ada. Untuk membatalkan pengesahan yang tersilap, guna Batalkan pengesahan di Kemajuan Kerjaya > Pengesahan.'])</div>
                         @endif
                         <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Date of birth' : 'Tarikh lahir'">Date of birth</span></label><input name="date_of_birth" type="date" value="{{ old('date_of_birth', $p->date_of_birth?->format('Y-m-d')) }}" style="{{ $fs }}" /></div>
                         @php $waOpts = ['office' => 'Office', 'client' => 'Client site', 'wfh' => 'Work from home', 'hybrid' => 'Hybrid']; @endphp
@@ -160,9 +160,9 @@
                             {{-- Resigned is left only through Rehire; the server keeps it whatever is posted. --}}
                             <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Status' : 'Status'">Status</span></label><input type="hidden" name="status" value="resigned" /><p style="font-size:13px;color:var(--ink);margin:0;"><span x-text="$store.ui.lang==='en' ? 'Resigned' : 'Berhenti'">Resigned</span></p><p style="font-size:11.5px;color:var(--muted);margin:4px 0 0;"><span x-text="$store.ui.lang==='en' ? 'To bring them back, use' : 'Untuk mengambil semula, guna'">To bring them back, use</span> <a href="{{ route('app.screen', 'progression') }}?emp={{ $p->id }}&action=rehire" style="color:var(--red);" x-text="$store.ui.lang==='en' ? 'Progression > Rehire' : 'Kemajuan Kerjaya > Ambil Semula'">Progression &gt; Rehire</a>.</p></div>
                         @else
-                            <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Status' : 'Status'">Status</span></label><select name="status" style="{{ $fs }}">@foreach (array_diff_key($stOpts, ['resigned' => 1]) as $v => $l)<option value="{{ $v }}" @selected(old('status', $p->status) === $v)>{{ $l }}</option>@endforeach</select></div>
+                            <div x-data="{ st: @js(old('status', $p->status)) }"><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Status' : 'Status'">Status</span></label><select name="status" x-model="st" style="{{ $fs }}">@foreach (array_diff_key($stOpts, ['resigned' => 1]) as $v => $l)<option value="{{ $v }}" @selected(old('status', $p->status) === $v)>{{ $l }}</option>@endforeach</select>@if ($p->status !== 'probation' && $p->confirmed_at)<p x-show="st === 'probation'" x-cloak data-undo-note style="font-size:11.5px;line-height:1.45;color:var(--amber-ink);background:var(--amber-tint);border:1px solid var(--amber-line);border-radius:8px;padding:8px 10px;margin:8px 0 0;"><span style="display:flex;gap:8px;align-items:flex-start;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;margin-top:2px;"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4M12 8h.01"></path></svg><span x-text="$store.ui.lang==='en' ? {{ json_encode('Saving as Probation removes the confirmation date '.$p->confirmed_at->format('d/m/Y').'. The Timeline keeps the record, shown as taken back.') }} : {{ json_encode('Menyimpan sebagai Percubaan membuang tarikh pengesahan '.$p->confirmed_at->format('d/m/Y').'. Garis Masa menyimpan rekod itu, ditunjukkan sebagai dibatalkan.') }}">Saving as Probation removes the confirmation date {{ $p->confirmed_at->format('d/m/Y') }}. The Timeline keeps the record, shown as taken back.</span></span></p>@endif</div>
                         @endif
-                        <button type="submit" class="uj-btn-primary" style="height:40px;font-size:13px;width:100%;padding:0 16px;display:flex;align-items:center;justify-content:center;margin-top:2px;"><span x-text="$store.ui.lang==='en' ? 'Save changes' : 'Simpan perubahan'">Save changes</span></button>
+                        <button type="submit" class="uj-btn-primary" style="height:40px;font-size:13px;width:100%;padding:0 16px;display:flex;align-items:center;justify-content:center;margin-top:2px;flex-shrink:0;"><span x-text="$store.ui.lang==='en' ? 'Save changes' : 'Simpan perubahan'">Save changes</span></button>
                     </div>
                 </form>
 
@@ -494,15 +494,27 @@
             @if ($leaveGate ?? false)
             <div x-show="tab === 'leave'" x-cloak class="uj-tab-stack" style="padding:20px;">
                 <div>
-                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Leave balances' : 'Baki cuti'">Leave balances</span></div>
+                    @php
+                        $thisYear = now()->year;
+                        $nextYear = $thisYear + 1;
+                        $trimD = fn ($d) => rtrim(rtrim(number_format((float) $d, 1), '0'), '.');
+                    @endphp
+                    <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Leave balances' : 'Baki cuti'">Leave balances</span>@if (! empty($leaveYears)) <span style="font-weight:400;color:var(--muted);">· {{ $thisYear }} &amp; {{ $nextYear }}</span>@endif</div>
                     <div style="display:flex;flex-wrap:wrap;gap:10px;">
                         @forelse ($p->leaveBalances as $b)
+                            @php $next = $leaveYears[$b->leave_type_id][$nextYear] ?? null; @endphp
                             <div style="min-width:130px;flex:1;border:1px solid var(--hairline-soft);border-radius:8px;padding:10px 12px;">
                                 <div style="font-size:11.5px;color:var(--muted);">{{ $b->leaveType?->name ?? '—' }}</div>
                                 {{-- A granted type (Replacement) has no yearly entitlement to count
                                      against — its quota is whatever HR granted — so it shows a bare
-                                     balance rather than a "/ 0" denominator. --}}
-                                <div style="font-size:16px;color:var(--ink);font-weight:600;font-family:var(--font-mono);">{{ rtrim(rtrim(number_format((float) $b->balance, 1), '0'), '.') }}@if (! $b->leaveType?->is_hr_granted_only && $b->effectiveEntitlement() > 0) <span style="font-size:11px;color:var(--muted);font-weight:400;">/ {{ rtrim(rtrim(number_format((float) $b->effectiveEntitlement(), 1), '0'), '.') }}</span>@endif</div>
+                                     balance rather than a "/ 0" denominator. Next to it, next year's
+                                     balance in December or while next year's leave exists. --}}
+                                <div style="display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;">
+                                    <div style="font-size:16px;color:var(--ink);font-weight:600;font-family:var(--font-mono);">@if (! empty($leaveYears) && $b->year)<span style="font-size:11px;color:var(--muted);font-weight:500;">{{ $b->year }}</span> @endif{{ $trimD($b->balance) }}@if (! $b->leaveType?->is_hr_granted_only && $b->effectiveEntitlement() > 0) <span style="font-size:11px;color:var(--muted);font-weight:400;">/ {{ $trimD($b->effectiveEntitlement()) }}</span>@endif</div>
+                                    @if ($next)
+                                        <div style="font-size:16px;color:var(--ink);font-weight:600;font-family:var(--font-mono);"><span style="font-size:11px;color:var(--muted);font-weight:500;">{{ $nextYear }}</span> {{ $trimD($next['left']) }} <span style="font-size:11px;color:var(--muted);font-weight:400;">/ {{ $trimD($next['quota']) }}</span></div>
+                                    @endif
+                                </div>
                             </div>
                         @empty
                             <div style="padding:24px 4px;text-align:center;font-size:13px;color:var(--muted);width:100%;" x-text="$store.ui.lang==='en' ? 'No leave balances set up.' : 'Tiada baki cuti ditetapkan.'">No leave balances set up.</div>
@@ -517,8 +529,23 @@
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $lcol }};"></span>
                             <div style="flex:1;min-width:0;">
+                                @php
+                                    $lrFrom = $leaveFacts?->fromBalance($lr);
+                                    $lrDecision = $leaveFacts?->decision($lr);
+                                @endphp
                                 <div style="font-size:13px;color:var(--ink);font-weight:500;">{{ $lr->leaveType?->name ?? '—' }}</div>
-                                <div style="font-size:11.5px;color:var(--muted);font-family:var(--font-mono);">{{ $lr->date_from?->format('d M') }} → {{ $lr->date_to?->format('d M Y') }} · {{ $lr->days }}d</div>
+                                <div style="font-size:11.5px;color:var(--muted);font-family:var(--font-mono);">{{ $lr->date_from?->format('d M') }} → {{ $lr->wholeDateTo()->format('d M Y') }} · {{ $trimD($lr->wholeDays()) }}d</div>
+                                @if ($lrFrom)
+                                    <div style="font-size:11.5px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'From balance:' : 'Daripada baki:'">From balance:</span> <span style="color:var(--ink);font-weight:500;" x-text="$store.ui.lang==='en' ? @js($lrFrom['en']) : @js($lrFrom['ms'])">{{ $lrFrom['en'] }}</span>
+                                        @if ($lrFrom['early'])<span class="uj-stamp" data-tone="amber" style="white-space:normal;" x-text="$store.ui.lang==='en' ? '2027 leave, paid from 2026' : 'Cuti 2027, dibayar daripada baki 2026'">2027 leave, paid from 2026</span>@endif
+                                    </div>
+                                @endif
+                                <div style="font-size:11.5px;color:var(--muted);">
+                                    <span x-text="$store.ui.lang==='en' ? 'Applied' : 'Dimohon'">Applied</span> {{ $lr->created_at?->format('d/m/Y') }}
+                                    @if ($lrDecision)
+                                        · <span x-text="$store.ui.lang==='en' ? @js($lrDecision['en']) : @js($lrDecision['ms'])">{{ $lrDecision['en'] }}</span> {{ $lrDecision['at']?->format('d/m/Y') }}@if ($lrDecision['by']) <span x-text="$store.ui.lang==='en' ? 'by' : 'oleh'">by</span> {{ $lrDecision['by'] }}@endif
+                                    @endif
+                                </div>
                             </div>
                             <span style="font-size:11px;font-weight:600;color:{{ $lcol }};white-space:nowrap;" x-text="$store.ui.lang==='en' ? @js($len) : @js($lms)">{{ $len }}</span>
                         </div>

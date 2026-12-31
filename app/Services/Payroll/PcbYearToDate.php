@@ -84,7 +84,7 @@ final class PcbYearToDate
             'mtdPaidX' => $opening('pcb_paid') + (float) $paidThisYear->sum(fn ($p) => $p->pcb + $p->pcb_additional),
             // ∑LP — TP1 optional deductions already claimed this year: the opening
             // balance from a previous employer plus this app's own earlier-month claims,
-            // each trimmed to its relief's yearly cap (Tp1Reliefs).
+            // each trimmed to its relief's yearly cap for this year (Tp1Reliefs).
             'optionalDeductions' => round($opening('optional_deductions') + $tp1['ytdOptional'], 2),
             'currentOptionalDeductions' => $tp1['currentOptional'],
             'currentZakat' => $tp1['currentZakat'],
@@ -149,7 +149,7 @@ final class PcbYearToDate
             if ($code === null || (float) $claim->amount <= 0) {
                 continue;
             }
-            $allowed = Tp1Reliefs::allowed($code, (float) $claim->amount, $usedByCode[$code] ?? 0.0);
+            $allowed = Tp1Reliefs::allowed($code, (float) $claim->amount, $usedByCode[$code] ?? 0.0, $year);
             $usedByCode[$code] = ($usedByCode[$code] ?? 0.0) + $allowed;
             $totals[$current ? 'currentOptional' : 'ytdOptional'] += $allowed;
         }

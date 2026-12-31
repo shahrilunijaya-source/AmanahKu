@@ -5303,7 +5303,36 @@ textarea.uj-lv-in { height: auto; min-height: 66px; padding: 11px 13px; line-hei
 .uj-ap-ic { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--info); cursor: pointer; }
 .uj-ap-ic:hover { background: var(--shelf); }
 .uj-ap-in { padding-left: 20px; }
+.uj-ap-from b { font-family: inherit; font-weight: 500; }
+.uj-ap-row .uj-stamp { margin-top: 4px; white-space: normal; }
+.uj-ap-bal { display: block; margin-top: 2px; font-size: var(--t-micro); color: var(--muted); }
+.uj-ap-filter { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border: 1px solid var(--hairline); border-radius: 9999px; background: #fff; font-size: var(--t-sm); font-weight: 500; color: var(--amber-ink); text-decoration: none; }
+.uj-ap-filter b { font-family: var(--font-mono); }
+.uj-ap-filter:hover { border-color: var(--amber-ink); }
+.uj-ap-filter[data-on] { background: var(--amber-ink); border-color: var(--amber-ink); color: #fff; }
+/* Bulk-select tick at the start of a pending row, beside the name. */
+.uj-ap-pick { display: flex; align-items: flex-start; gap: 10px; }
+.uj-ap-pick > .uj-lv-ck { flex: none; margin-top: 2px; }
+/* The decision under a pending row: day tiles left, the buttons on their balance line.
+   Approve is the success green (ink shade: white on --success is 4.3:1, on --success-ink 7.4:1),
+   Decline outlined in red. */
+.uj-ap-decide { display: flex; align-items: flex-end; gap: 16px; }
+.uj-ap-days { flex: 1; min-width: 0; }
+.uj-ap-btns { display: flex; gap: 8px; flex: none; margin-left: auto; }
+.uj-ap-yes, .uj-ap-no { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 16px; border-radius: 9px; font: 600 var(--t-sm) var(--font-sans); cursor: pointer; transition: background .14s ease-out, border-color .14s ease-out; }
+.uj-ap-yes { background: var(--success-ink); border: 1px solid var(--success-ink); color: #fff; }
+.uj-ap-yes:hover { background: color-mix(in srgb, var(--success-ink) 82%, #000); }
+.uj-ap-no { background: #fff; border: 1px solid var(--red-active); color: var(--red-active); }
+.uj-ap-no:hover { background: var(--red-tint); }
+.uj-ap-yes:focus-visible, .uj-ap-no:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.uj-ap-yes:disabled, .uj-ap-no:disabled { opacity: .6; cursor: progress; }
 @media (max-width: 720px) {
+    .uj-ap-decide { flex-direction: column; align-items: stretch; }
+    .uj-ap-btns { margin-left: 0; }
+    .uj-ap-btns form { flex: 1; }
+    .uj-ap-yes, .uj-ap-no { width: 100%; min-height: 44px; }
+    .uj-ap-band { flex-wrap: wrap; }
+    .uj-ap-total { order: 3; flex-basis: 100%; white-space: normal; }
     .uj-ap-head { display: none; }
     .uj-ap-row { grid-template-columns: 1fr 1fr; }
     .uj-ap-acts { grid-column: 1 / -1; justify-content: flex-start; }

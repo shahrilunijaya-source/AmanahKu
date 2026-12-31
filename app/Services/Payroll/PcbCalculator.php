@@ -8,14 +8,16 @@ use App\Models\Employee;
 use App\Models\SalaryStructure;
 
 /**
- * PCB / MTD (Monthly Tax Deduction) — LHDN Computerized Calculation Method, 2026.
+ * PCB / MTD (Monthly Tax Deduction) — LHDN Computerized Calculation Method, 2026 and 2027.
  *
  * Implements the full year-to-date method from docs/statutory/spesifikasi-kaedah-
  * pengiraan-berkomputer-pcb-2026.pdf: section D for the normal- and additional-
  * remuneration formulas, section E for rounding/truncation and the under-RM10 rule.
- * Verified end to end against Exhibit 5's four-month worked example (see
- * tests/Unit/PcbCalculatorTest.php) — every intermediate P and K2 value it prints
- * is reproduced exactly.
+ * The 2027 specification keeps the formula unchanged ("there is no amendment to the MTD
+ * formula", p.10); only the individual relief and Table 1 differ, and those come from
+ * PcbRules for PcbInputs::$taxYear. Verified end to end against both years' Exhibit 5
+ * four-month worked examples (see tests/Unit/PcbCalculatorTest.php) — every
+ * intermediate P and K2 value they print is reproduced exactly.
  *
  * Only the normal-remuneration and additional-remuneration formulas (D.b.1 and D.b.2)
  * and the non-resident flat rate (D.a) are implemented. REP, Knowledge Worker, and
@@ -53,9 +55,10 @@ final class PcbCalculator
     /** Annual cap on EPF/approved-scheme relief that feeds K2 (spec E.14.i.d). */
     private const EPF_RELIEF_CAP = 4000.0;
 
-    /** Fixed reliefs, spec E.14.i (a, b, e, f). Per-child (Q) is applied separately. */
-    private const INDIVIDUAL_RELIEF = 9000.0;
-
+    /**
+     * Fixed reliefs, spec E.14.i (b, e, f). The individual relief (a) changes by year and
+     * comes from PcbRules. Per-child (Q) is applied separately.
+     */
     private const SPOUSE_RELIEF = 4000.0;
 
     private const DISABLED_INDIVIDUAL_RELIEF = 7000.0;
@@ -67,31 +70,14 @@ final class PcbCalculator
     /** Below this, no deduction is made at all (spec E.3/E.4). */
     private const NO_DEDUCTION_THRESHOLD = 10.0;
 
-    /**
-     * Table 1 (spec D.b.1): [upper P bound, M, R%, B for category 1 & 3, B for category 2].
-     * The implicit band below RM5,001 has no entry — P at or under RM5,000 owes no MTD.
-     *
-     * @var array<int, array{0: int|float, 1: int|float, 2: int|float, 3: int|float, 4: int|float}>
-     */
-    private const TABLE_1 = [
-        [20000, 5000, 1, -400, -800],
-        [35000, 20000, 3, -250, -650],
-        [50000, 35000, 6, 600, 600],
-        [70000, 50000, 11, 1500, 1500],
-        [100000, 70000, 19, 3700, 3700],
-        [400000, 100000, 25, 9400, 9400],
-        [600000, 400000, 26, 84400, 84400],
-        [2000000, 600000, 28, 136400, 136400],
-        [PHP_INT_MAX, 2000000, 30, 528400, 528400],
-    ];
-
     public function calculate(PcbInputs $in): PcbResult
     {
         if (! $in->isResident) {
             return $this->calculateNonResident($in);
         }
 
-        $reliefs = $this->reliefs($in);
+        $rules = PcbRules::forYear($in->taxYear);
+        $reliefs = $this->reliefs($in, $rules);
         $n = $in->monthsRemainingAfterCurrent;
 
         // K*, K1*, Kt*: spec "K + K1 + K2 + Kt not exceeding the total qualifying amount per
@@ -111,7 +97,7 @@ final class PcbCalculator
             + ($in->currentGrossY1 - $k2Normal) * $n
             - $reliefs
         );
-        $normalMtdRaw = $this->truncate($this->taxOn($pNormal, $in->category, $n, $in->ytdZakatZ + $in->ytdMtdPaidX));
+        $normalMtdRaw = $this->truncate($this->taxOn($pNormal, $in->category, $n, $rules, $in->ytdZakatZ + $in->ytdMtdPaidX));
         $normalMtd = $this->applyThreshold($normalMtdRaw);
         $netNormalMtd = max(0.0, $normalMtd - $in->currentZakat);
 
@@ -134,7 +120,7 @@ final class PcbCalculator
         );
 
         // Step 3 — total tax for the year on the combined chargeable income (no ÷(n+1), no Z/X).
-        [$m, $r, $b] = $this->bandFor($pCombined, $in->category);
+        [$m, $r, $b] = $this->bandFor($pCombined, $in->category, $rules);
         $totalTaxForYear = $this->truncate(($pCombined - $m) * $r / 100 + $b);
 
         // Step 4 — the additional-remuneration MTD is the difference, plus zakat already paid.
@@ -173,7 +159,7 @@ final class PcbCalculator
     }
 
     /** [D + S + DU + SU + QC + (∑LP + LP1)] — spec E.14.i, category rules in D.b.1. */
-    private function reliefs(PcbInputs $in): float
+    private function reliefs(PcbInputs $in, PcbRules $rules): float
     {
         // Category 1 (single) has no spouse and, per the spec's own category definition,
         // no child relief through this formula (S = 0, C = 0) — category 3 covers a single
@@ -181,7 +167,7 @@ final class PcbCalculator
         $children = $in->category === 1 ? 0 : $in->qualifyingChildren;
         $spouse = $in->category === 2 ? self::SPOUSE_RELIEF : 0.0;
 
-        return self::INDIVIDUAL_RELIEF
+        return $rules->individualRelief
             + $spouse
             + ($in->disabledIndividual ? self::DISABLED_INDIVIDUAL_RELIEF : 0.0)
             + ($in->disabledSpouse ? self::DISABLED_SPOUSE_RELIEF : 0.0)
@@ -198,21 +184,21 @@ final class PcbCalculator
      * INSIDE the division — confirmed by re-deriving the fraction bar's actual span in the
      * PDF's own layout. Followed the worked numbers over the prose per the task brief.
      */
-    private function taxOn(float $p, int $category, int $n, float $zPlusX): float
+    private function taxOn(float $p, int $category, int $n, PcbRules $rules, float $zPlusX): float
     {
-        [$m, $r, $b] = $this->bandFor($p, $category);
+        [$m, $r, $b] = $this->bandFor($p, $category, $rules);
 
         return (($p - $m) * $r / 100 + $b - $zPlusX) / ($n + 1);
     }
 
-    /** @return array{0: float, 1: float, 2: float} [M, R, B] */
-    private function bandFor(float $p, int $category): array
+    /** @return array{0: float, 1: float, 2: float} [M, R, B] from the year's Table 1 */
+    private function bandFor(float $p, int $category, PcbRules $rules): array
     {
         if ($p <= 5000.0) {
             return [0.0, 0.0, 0.0];
         }
 
-        foreach (self::TABLE_1 as [$upper, $m, $r, $bCat13, $bCat2]) {
+        foreach ($rules->table as [$upper, $m, $r, $bCat13, $bCat2]) {
             if ($p <= $upper) {
                 return [$m, $r, $category === 2 ? $bCat2 : $bCat13];
             }

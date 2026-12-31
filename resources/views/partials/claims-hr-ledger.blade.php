@@ -319,6 +319,7 @@
                                 @endforeach
                             </dl>
                             @include('partials.claims-timeline', ['c' => $c, 'finalPayAware' => true])
+                            @include('partials.claims-hr-correct', ['c' => $c])
                         </div>
                         <div class="uj-ch-in-side">
                             @if ($c->reason)

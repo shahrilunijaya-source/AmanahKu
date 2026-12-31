@@ -17,6 +17,7 @@ use App\Services\Payroll\Statutory\StatutoryFileRegistry;
 use App\Services\Payroll\Statutory\StatutoryMonth;
 use App\Services\Payroll\Statutory\ZakatMonth;
 use App\Support\Csv;
+use App\Support\SalaryListing;
 use App\Support\StatutoryOptions;
 use App\Support\Xlsx;
 use App\Tenancy\CurrentTenant;
@@ -29,9 +30,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class PayrollExportController extends Controller
 {
     /** Keys for registerLine(), in the order it returns them. */
-    public const REGISTER_KEYS = ['basic', 'allowances', 'overtime', 'bonus', 'other_earnings', 'unpaid', 'gross',
-        'epf', 'socso', 'eis', 'skbbk', 'pcb', 'zakat', 'cp38', 'advance', 'other_deductions', 'total_deductions',
-        'claims', 'net', 'epf_er', 'socso_er', 'eis_er', 'hrdf', 'cost'];
+    public const REGISTER_KEYS = ['basic', 'bonus', 'allowances', 'overtime', 'other_earnings', 'unpaid', 'claims', 'gross_salary',
+        'epf', 'pcb', 'socso', 'eis', 'skbbk', 'zakat', 'advance', 'other_deductions', 'cp38', 'carried_forward', 'total_deductions',
+        'net', 'epf_er', 'socso_er', 'eis_er', 'hrdf', 'cost'];
 
     /**
      * Bank payment file for a finalized run: one row per employee with net pay. The
@@ -131,30 +132,101 @@ class PayrollExportController extends Controller
 
         AuditLog::record('Exported payroll register', $run->label.' · '.$payslips->count().' employees');
 
-        $money = self::REGISTER_KEYS;
-        $rows = $payslips->map(fn (Payslip $p) => array_combine($money, self::registerLine($p)));
+        $rows = $payslips->map(fn (Payslip $p) => self::registerLine($p));
+        // Same columns and order as the Salary Listing screen, then the employer cost lines only finance needs.
+        // The employer's EPF, SOCSO and EIS share a name with the employee's; the group row that tells
+        // them apart on screen and in the Excel does not exist in a CSV, so they say it in the label.
+        $labels = array_map(fn (array $c) => match (true) {
+            $c[0] === 'gross_salary' => $c[1].' ('.SalaryListing::GROSS_NOTE[0].')',
+            str_ends_with($c[0], '_er') => $c[1].' (Employer)',
+            default => $c[1],
+        }, SalaryListing::columns());
+        $money = [...array_column(SalaryListing::columns(), 0), 'hrdf', 'cost'];
 
-        return response()->streamDownload(function () use ($payslips, $rows, $money) {
+        return response()->streamDownload(function () use ($payslips, $rows, $money, $labels) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, [
-                'Staff ID', 'Employee', 'Department',
-                'Basic', 'Fixed allowances', 'Overtime', 'Bonus', 'Other earnings', 'Unpaid leave', 'Gross pay',
-                'EPF', 'SOCSO', 'EIS', 'SKBBK', 'PCB', 'Zakat', 'CP38', 'Mid-month advance', 'Loans & other', 'Total deductions',
-                'Claims reimbursed', 'Net pay',
-                'EPF (Employer)', 'SOCSO (Employer)', 'EIS (Employer)', 'HRDF levy', 'Total employer cost',
-            ]);
+            // escape '' keeps plain RFC 4180 quoting: with PHP's default backslash escape a remark
+            // like `\",=1+1` would close the quote early and push `=1+1` into a cell of its own.
+            fputcsv($out, ['Staff ID', 'Employee', 'Department', ...$labels, 'HRDF levy', 'Total employer cost', 'Remarks'], ',', '"', '');
             $fmt = fn (float $v) => number_format($v, 2, '.', '');
             foreach ($payslips as $i => $p) {
                 // Only the text columns are user-controlled; the figures are ours, and a
                 // negative one must stay a number for Excel, not be quoted as a formula.
                 fputcsv($out, [
                     ...Csv::safeRow([$p->employee?->staff_id, $p->employee?->name, $p->employee?->department?->name]),
-                    ...array_map($fmt, array_values($rows[$i])),
-                ]);
+                    ...array_map(fn (string $k) => $fmt($rows[$i][$k]), $money),
+                    ...Csv::safeRow([(string) $p->notes]),
+                ], ',', '"', '');
             }
-            fputcsv($out, ['TOTAL', '', '', ...array_map(fn ($k) => $fmt($rows->sum($k)), $money)]);
+            fputcsv($out, ['TOTAL', '', '', ...array_map(fn ($k) => $fmt((float) $rows->sum($k)), $money), ''], ',', '"', '');
             fclose($out);
         }, 'payroll-register-'.$run->period.'-'.$run->kind.'-'.$run->id.'.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    /**
+     * Payroll → Payment → Salary Listing as an Excel sheet laid out like the screen: same groups,
+     * columns, order and totals (SalaryListing), labels in the language picked on screen
+     * (?lang=ms for BM). Always the whole run, whatever the screen's search box holds. Unlike the
+     * register CSV a run still in draft can be downloaded too, marked as such in title and name.
+     */
+    public function listing(Request $request, PayrollRun $run): Response
+    {
+        $this->authorizePay($request);
+        abort_unless($run->tenant_id === app(CurrentTenant::class)->id(), 403);
+        abort_unless(Xlsx::available(), 503, 'Excel export needs the PHP zip extension on this server.');
+
+        $ms = $request->query('lang') === 'ms';
+        $draft = ! $run->isFinalized();
+        $run->load('payslips.employee');
+        [$payslips, $lines] = SalaryListing::lines($run);
+        $columns = SalaryListing::columns();
+        $keys = array_column($columns, 0);
+        // Every figure a number; a zero shows as "–" through the cell format, like the screen's blank.
+        $figure = fn (float $v) => abs($v) < 0.005 ? 0.0 : round($v, 2);
+
+        AuditLog::record('Exported payroll register', $run->label.' · '.$payslips->count().' employees · Excel'.($draft ? ' · draft' : ''));
+
+        $label = fn (string $key) => SalaryListing::label($key, $ms);
+        $month = CarbonImmutable::createFromFormat('!Y-m', $run->period)->locale($ms ? 'ms' : 'en')->translatedFormat('F Y');
+        $details = implode('  ·  ', [
+            $label($run->kind),
+            $label('pay_month').': '.$month,
+            $label('generated').': '.now()->locale($ms ? 'ms' : 'en')->translatedFormat('j F Y, g:i A'),
+        ]);
+        $fixed = 3; // #, name, staff ID
+        $colours = ['Earnings' => 'D4EAE1', 'Deductions' => 'F3E3CC', 'Net' => 'D6E2EF', 'Employer' => 'E4E1D8'];
+        $groups = [];
+        $at = $fixed;
+        foreach (SalaryListing::GROUPS as [$en, $bm, $groupColumns]) {
+            $groups[] = [$ms ? $bm : $en, $at, $at + count($groupColumns) - 1, $colours[$en]];
+            $at += count($groupColumns);
+        }
+        $headings = array_map(fn (array $c) => ($ms ? $c[2] : $c[1]).($c[0] === 'gross_salary' ? "\n(".SalaryListing::GROSS_NOTE[$ms ? 1 : 0].')' : ''), $columns);
+        $rows = $payslips->map(fn (Payslip $p, int $i) => [
+            $i + 1, (string) $p->employee?->name, (string) $p->employee?->staff_id,
+            ...array_map(fn (string $k) => $figure($lines[$i][$k]), $keys),
+            (string) $p->notes,
+        ])->all();
+
+        $path = Xlsx::writeReport(
+            $label('title'),
+            [
+                (string) app(CurrentTenant::class)->get()?->name,
+                $label('title').' · '.$month.($draft ? ' · '.$label('draft') : ''),
+                $details,
+            ],
+            $groups,
+            ['#', $label('name'), $label('staff_id'), ...$headings, $label('remarks')],
+            $rows,
+            [null, $label('total'), null, ...array_map(fn (string $k) => $figure((float) $lines->sum($k)), $keys), null],
+            array_map(fn (int $i) => $i + $fixed, array_keys(array_intersect($keys, SalaryListing::KEY_COLUMNS))),
+            $fixed,
+            $label('page'),
+        );
+
+        $name = 'salary-listing-'.$run->period.'-'.$run->kind.'-'.$run->id.($draft ? '-'.($ms ? 'belum-muktamad' : 'not-finalised') : '').'.xlsx';
+
+        return response()->download($path, $name, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
     }
 
     /**
@@ -208,9 +280,13 @@ class PayrollExportController extends Controller
     }
 
     /**
-     * One register row's money columns, in header order.
+     * One register row's money columns keyed by REGISTER_KEYS, in that order. Gross salary is
+     * everything paid out including claims, so every row reads Gross salary - Total deductions =
+     * Net pay to the sen; the payslip's own gross (without claims) is what EPF, SOCSO and PCB use.
+     * A shortfall carried to next month lowered the payslip's total deductions, so it shows as a
+     * minus in its own column instead of hiding inside the other deductions.
      *
-     * @return list<float>
+     * @return array<string, float>
      */
     public static function registerLine(Payslip $p): array
     {
@@ -218,16 +294,18 @@ class PayrollExportController extends Controller
         // Additions and one-off individual earnings have no column of their own, so they are what gross has left.
         $otherEarnings = $f('gross') - $f('basic') - $f('allowances_total') - $f('overtime_amount') - $f('bonus') + $f('unpaid_deduction');
         $pcb = (float) ($p->pcb_override ?? $p->pcb) + $f('pcb_additional');
+        $carried = -$f('carried_forward_amount');
         $named = $f('epf_employee') + $f('socso_employee') + $f('eis_employee') + $f('skbbk_employee')
-            + $pcb + $f('zakat') + $f('cp38') + $f('mid_month_advance');
+            + $pcb + $f('zakat') + $f('cp38') + $f('mid_month_advance') + $carried;
 
-        return [
-            $f('basic'), $f('allowances_total'), $f('overtime_amount'), $f('bonus'), round($otherEarnings, 2), -$f('unpaid_deduction'), $f('gross'),
-            $f('epf_employee'), $f('socso_employee'), $f('eis_employee'), $f('skbbk_employee'), $pcb, $f('zakat'), $f('cp38'),
-            $f('mid_month_advance'), round($f('total_deductions') - $named, 2), $f('total_deductions'),
-            $f('claims_reimbursement'), $f('net_pay'),
+        return array_combine(self::REGISTER_KEYS, [
+            $f('basic'), $f('bonus'), $f('allowances_total'), $f('overtime_amount'), round($otherEarnings, 2), -$f('unpaid_deduction'),
+            $f('claims_reimbursement'), round($f('gross') + $f('claims_reimbursement'), 2),
+            $f('epf_employee'), $pcb, $f('socso_employee'), $f('eis_employee'), $f('skbbk_employee'), $f('zakat'),
+            $f('mid_month_advance'), round($f('total_deductions') - $named, 2), $f('cp38'), $carried, $f('total_deductions'),
+            $f('net_pay'),
             $f('epf_employer'), $f('socso_employer'), $f('eis_employer'), $f('hrdf_levy'), $f('employer_cost'),
-        ];
+        ]);
     }
 
     /** management/hr only, own tenant, finalized runs only (drafts aren't submittable). */

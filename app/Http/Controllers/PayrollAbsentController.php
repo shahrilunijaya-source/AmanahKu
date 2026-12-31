@@ -32,6 +32,8 @@ class PayrollAbsentController extends Controller
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'kind' => ['required', Rule::in(['monthly', 'final'])],
             'employee_id' => ['nullable', 'integer'],
+            'employee_ids' => ['nullable', 'array', 'max:200'],
+            'employee_ids.*' => ['integer'],
         ]);
 
         $runPeople = $this->runPeople($data);
@@ -77,6 +79,8 @@ class PayrollAbsentController extends Controller
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'kind' => ['required', Rule::in(['monthly', 'final'])],
             'employee_id' => ['nullable', 'integer'],
+            'employee_ids' => ['nullable', 'array', 'max:200'],
+            'employee_ids.*' => ['integer'],
             'lens' => ['nullable', Rule::in(self::READING_LENSES)],
         ]);
 
@@ -137,11 +141,22 @@ class PayrollAbsentController extends Controller
     /**
      * Tenant-scoped (BelongsToTenant), the same people createRun() can pay.
      *
-     * @param  array{kind: string, employee_id?: int|string|null}  $data
+     * Final Pay for several leavers (employee_ids) lists those whose last working day is in the
+     * chosen month: days are decided one month at a time, so earlier months are decided by
+     * choosing that month.
+     *
+     * @param  array{kind: string, period: string, employee_id?: int|string|null, employee_ids?: array<int, int|string>|null}  $data
      * @return Collection<int, Employee>
      */
     private function runPeople(array $data): Collection
     {
+        if ($data['kind'] === 'final' && isset($data['employee_ids'])) {
+            $month = CarbonImmutable::parse($data['period'].'-01');
+
+            return Employee::whereIn('id', array_map('intval', $data['employee_ids']))->whereHas('salaryStructure')
+                ->whereDate('last_working_day', '>=', $month->toDateString())->whereDate('last_working_day', '<=', $month->endOfMonth()->toDateString())->get();
+        }
+
         return $data['kind'] === 'final'
             // The wizard only offers leavers with a last working day recorded; without one, show nothing.
             ? Employee::whereKey($data['employee_id'] ?? 0)->whereNotNull('last_working_day')->whereHas('salaryStructure')->get()

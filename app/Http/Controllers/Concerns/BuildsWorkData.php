@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Concerns;
 
 use App\Attendance\ScheduleResolver;
+use App\Http\Middleware\EnsurePayrollFullScope;
 use App\Models\Claim;
 use App\Models\Employee;
 use App\Models\FixedTransaction;
@@ -34,6 +35,7 @@ use App\Services\Payroll\PcbMissingPay;
 use App\Support\Calendar\CalendarSyncStatus;
 use App\Support\ClaimLedger;
 use App\Support\ClaimPayroll;
+use App\Support\LeaveFacts;
 use App\Support\Permissions;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Database\Eloquent\Builder;
@@ -475,7 +477,7 @@ trait BuildsWorkData
     {
         ['applyFor' => $applyFor, 'onBehalfStaff' => $onBehalfStaff] = $this->onBehalfData($request, $employee);
         // Who verified, approved or declined each claim, for the status timeline.
-        $actors = ['verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name'];
+        $actors = ['verifiedBy:id,name', 'approvedBy:id,name', 'rejectedBy:id,name', 'hrChangedBy:id,name'];
         $myClaims = $employee?->claims()->with($actors)->latest('date')->get() ?? collect();
         $payrollAllowed = app(FeatureManager::class)->screenAllowed(app(CurrentTenant::class)->get(), 'payroll');
 
@@ -557,6 +559,21 @@ trait BuildsWorkData
             }
         }
 
+        // HR corrects or cancels approved claims (ClaimCorrectionController). The dialog says
+        // when a draft payslip's claims figure HR typed will be cleared: claim id => that figure.
+        $data['hrCorrects'] = $this->hasTenantRole($request, ['hr']) && ! EnsurePayrollFullScope::limited($request);
+        $data['claimOverrides'] = [];
+        if ($data['hrCorrects']) {
+            Payslip::whereNotNull('claim_ids')->whereNotNull('claims_reimbursement_override')
+                ->whereHas('payrollRun', fn (Builder $q) => $q->where('status', '!=', 'finalized'))
+                ->get(['id', 'claim_ids', 'claims_reimbursement_override'])
+                ->each(function (Payslip $p) use (&$data) {
+                    foreach ($p->claim_ids ?? [] as $id) {
+                        $data['claimOverrides'][(int) $id] = (float) $p->claims_reimbursement_override;
+                    }
+                });
+        }
+
         return $data;
     }
 
@@ -583,8 +600,29 @@ trait BuildsWorkData
         $settledLeave = fn (array $statuses) => $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts.leaveType', ...$actors]), $request))
             ->whereNull('part_of_id')->whereIn('status', $statuses)->latest('date_from')->get();
         $givesFinalApproval = $this->hasTenantRole($request, Permissions::FINAL_APPROVAL_ROLES);
-        $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$actors]), $request))->latest()->get();
-        $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$actors]), $request))->latest()->get();
+        // Pending rows name the superior(s) they wait for (Employee::verifiers()).
+        $superiors = ['employee.reportsTo', 'employee.additionalManagers'];
+        $leaveToVerify = $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
+        $leaveToApprove = $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
+        $leaveAwaitingVerification = $givesFinalApproval
+            ? $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts', ...$superiors, ...$actors]), $request))
+                ->where('status', 'submitted')
+                ->whereIn('employee_id', Employee::active()->select('id'))
+                ->whereKeyNot([...$leaveToVerify->modelKeys(), ...$leaveToApprove->modelKeys()])
+                ->latest()->get()
+            : collect();
+        $leaveApproved = $settledLeave(['approved']);
+        $leaveRejected = $settledLeave(['rejected']);
+        $leaveCancelled = $settledLeave(['cancelled']);
+        // From balance, decided by, waiting for and the Annual balances in the group
+        // headers: worked out once for the whole page, not per row.
+        $leaveFacts = new LeaveFacts(collect([$leaveToVerify, $leaveToApprove, $leaveAwaitingVerification, $leaveApproved, $leaveRejected, $leaveCancelled])
+            ->flatMap(fn ($list) => $list->pluck('employee_id')));
+        // HR and the directors can narrow Approved to 2027 leave the old code took from 2026
+        // (the same rule as leave:correct-year-charges, which stays the way to correct it).
+        $seesPaidFromLegacy = $this->hasTenantRole($request, ['hr', 'director']);
+        $leavePaidFromLegacy = $seesPaidFromLegacy ? $leaveApproved->filter(fn ($r) => $r instanceof LeaveRequest && $leaveFacts->paidFromLegacyYear($r))->values() : collect();
+        $onlyPaidFromLegacy = $seesPaidFromLegacy && $request->boolean('early');
 
         // Also for the person themselves and whoever HR is applying for, if not active staff.
         foreach (array_filter([$employee, $applyFor]) as $person) {
@@ -635,18 +673,16 @@ trait BuildsWorkData
             // read-only, so nothing in the pipeline is hidden from them until it is verified.
             // Rows already in their own verify or approve queue (overdue for verification) are
             // left out to avoid listing them twice.
-            'leaveAwaitingVerification' => $givesFinalApproval
-                ? $filter($this->scopeReviewable(LeaveRequest::with(['employee', ...$actors]), $request))
-                    ->where('status', 'submitted')
-                    ->whereIn('employee_id', Employee::active()->select('id'))
-                    ->whereKeyNot([...$leaveToVerify->modelKeys(), ...$leaveToApprove->modelKeys()])
-                    ->latest()->get()
-                : collect(),
+            'leaveAwaitingVerification' => $leaveAwaitingVerification,
             'leaveToApprove' => $leaveToApprove,
             // Every settled request from the people this viewer can act on, whoever decided it.
-            'leaveApproved' => $settledLeave(['approved']),
-            'leaveRejected' => $settledLeave(['rejected']),
-            'leaveCancelled' => $settledLeave(['cancelled']),
+            'leaveApproved' => $onlyPaidFromLegacy ? $leavePaidFromLegacy : $leaveApproved,
+            'leaveRejected' => $leaveRejected,
+            'leaveCancelled' => $leaveCancelled,
+            'leaveFacts' => $leaveFacts,
+            // null hides the filter: only HR and the directors get it.
+            'leavePaidFromLegacyCount' => $seesPaidFromLegacy ? $leavePaidFromLegacy->count() : null,
+            'onlyPaidFromLegacy' => $onlyPaidFromLegacy,
             'approvalFilters' => $filters,
             // Gates the tab itself. Deliberately not "is anything pending" — see
             // canReviewAnything: a cleared queue must not take the history with it.
@@ -717,6 +753,7 @@ trait BuildsWorkData
                 'readinessBlockingCount' => 0,
                 'payrollWizard' => null,
                 'wizardResultRun' => null,
+                'wizardResultRuns' => collect(),
             ];
         }
 
@@ -779,6 +816,11 @@ trait BuildsWorkData
                 : null,
             // Step 4 Results: the run createRun just made, already loaded as $activeRun.
             'wizardResultRun' => $request->query('step') === 'results' && $request->filled('run') ? $activeRun : null,
+            // Step 4 Results after Final Pay for several leavers (?runs=1,2,3): the new drafts, each linked to its review.
+            'wizardResultRuns' => $request->query('step') === 'results' && $request->filled('runs')
+                ? PayrollRun::with('employee:id,name,staff_id', 'payslips:id,payroll_run_id,gross,net_pay')->where('kind', 'final')
+                    ->whereIn('id', array_map('intval', explode(',', (string) $request->query('runs'))))->get()->sortBy('employee.name')->values()
+                : collect(),
             // Spec F12: statutory filings, soonest deadline first, submitted ones last.
             'payrollSubmissions' => PayrollSubmission::with('payrollRun')->orderByRaw('submitted_at is not null')->orderBy('due_on')->get(),
             // Spec F11: statutory notices, open ones first.
@@ -918,9 +960,41 @@ trait BuildsWorkData
             // Bonus cycle: who has a bonus queued, per period (same rows createRun pays).
             'bonusByPeriod' => IndividualTransaction::forBonusRun(true)->select('period', 'employee_id')->distinct()->get()
                 ->groupBy('period')->map(fn ($g) => $g->pluck('employee_id')->unique()->values()->all())->all(),
-            'leavers' => $finalPayCandidates->map(fn (Employee $e): array => $person($e, $readiness->gapsFor($e))
-                + ['last_working_day' => $e->last_working_day?->toDateString()])->values()->all(),
+            'leavers' => $this->finalPayLeavers($finalPayCandidates, $person, $readiness, $defaultPeriod),
         ];
+    }
+
+    /**
+     * Final Pay's tick list: every leaver with a last working day and no final pay yet, with the month
+     * their run falls in and, when they cannot be ticked, why (EN and BM). Recent leavers without
+     * a salary structure are listed too, so HR sees why they are missing.
+     *
+     * @param  EloquentCollection<int, Employee>  $candidates
+     * @param  callable(Employee, array{blocking: list<string>, warnings: list<string>}): array<string, mixed>  $person
+     * @return list<array<string, mixed>>
+     */
+    private function finalPayLeavers(EloquentCollection $candidates, callable $person, PayrollReadiness $readiness, string $defaultPeriod): array
+    {
+        $noStructure = Employee::with(['salaryStructure', 'department:id,name', 'employmentType:id,name', 'positionBand:id,title', 'reportsTo:id,name', 'workSite:id,name', 'branch:id,name'])->whereNotNull('last_working_day')->whereNull('final_pay_run_id')->whereDoesntHave('salaryStructure')
+            ->whereDate('last_working_day', '>=', Carbon::parse($defaultPeriod.'-01')->subMonths(6)->toDateString())->orderBy('name')->get();
+        $ids = [...$candidates->pluck('id')->all(), ...$noStructure->pluck('id')->all()];
+        // A draft final run has not stamped final_pay_run_id yet, but it already holds that leaver.
+        $draftFinal = Payslip::whereIn('employee_id', $ids)->whereHas('payrollRun', fn (Builder $q) => $q->where('kind', 'final'))
+            ->with('payrollRun:id,label')->get()->keyBy('employee_id');
+        $monthly = Payslip::whereIn('employee_id', $ids)->whereHas('payrollRun', fn (Builder $q) => $q->where('kind', 'monthly'))
+            ->with('payrollRun:id,period')->get()->groupBy('employee_id');
+
+        return $candidates->concat($noStructure)->sortBy('name')->map(function (Employee $e) use ($person, $readiness, $draftFinal, $monthly): array {
+            $month = $e->last_working_day->format('Y-m');
+            $reason = match (true) {
+                $e->salaryStructure === null => ['No salary structure. Set up their pay first.', 'Tiada struktur gaji. Tetapkan gaji mereka dahulu.'],
+                isset($draftFinal[$e->id]) => ['Already has a draft final pay run ('.$draftFinal[$e->id]->payrollRun?->label.'). Review or delete it first.', 'Sudah ada draf gaji akhir ('.$draftFinal[$e->id]->payrollRun?->label.'). Semak atau padamkannya dahulu.'],
+                collect($monthly[$e->id] ?? [])->contains(fn (Payslip $p) => $p->payrollRun?->period === $month) => ['Already has a payslip in the '.$month.' monthly run.', 'Sudah ada slip gaji dalam run bulanan '.$month.'.'],
+                default => null,
+            };
+
+            return $person($e, $readiness->gapsFor($e)) + ['last_working_day' => $e->last_working_day->toDateString(), 'month' => $month, 'reason' => $reason];
+        })->values()->all();
     }
 
     /**

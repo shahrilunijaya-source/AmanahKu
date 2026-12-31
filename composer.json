@@ -15,6 +15,7 @@
         "laravel/sanctum": "^4.3",
         "laravel/tinker": "^3.0",
         "league/commonmark": "^2.9",
+        "minishlink/web-push": "^11.0",
         "sentry/sentry-laravel": "^4.27",
         "symfony/yaml": "^7.4"
     },

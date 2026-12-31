@@ -1,6 +1,7 @@
 {{-- Wizard Review step (step 3 internally), Selected Employees. Posts include_employee_ids[] (switched-on rows plus
      Additional Selections) and carries the readiness gate that used to be its own panel.
-     A Final Pay run is that one leaver, so it posts employee_id and no include list. --}}
+     Final Pay posts leavers[i][employee_id] and leavers[i][payment_date] for every ticked leaver to payroll.runs.final:
+     one draft final pay run per person. --}}
 @php
     $gapPills = <<<'HTML'
         <template x-for="g in p.blocking" :key="'b' + g"><span class="uj-pill" style="background:var(--red-tint);color:var(--error);margin:2px 4px 0 0;display:inline-block;" x-text="g"></span></template>
@@ -10,6 +11,14 @@
 <div x-show="step === 3">
     <template x-if="kind !== 'final'">
         <div><template x-for="id in includedIds()" :key="id"><input type="hidden" name="include_employee_ids[]" :value="id"></template></div>
+    </template>
+    <template x-if="kind === 'final'">
+        <div>
+            <template x-for="(l, i) in pickedLeavers()" :key="'fl' + l.id">
+                <span><input type="hidden" :name="'leavers[' + i + '][employee_id]'" :value="l.id"><input type="hidden" :name="'leavers[' + i + '][payment_date]'" :value="finalDates[l.id] || ''"></span>
+            </template>
+            <input type="hidden" name="confirm_earlier" :value="confirmEarlier ? '1' : '0'">
+        </div>
     </template>
 
     {{-- Spec A0: a box left unticked with something waiting this month. Warns only; the boxes stay unticked by default. --}}
@@ -26,13 +35,13 @@
             <div style="font-size:14px;font-weight:600;color:var(--ink);margin-bottom:12px;" x-text="t('Your Selection Summary', 'Ringkasan Pilihan Anda')">Your Selection Summary</div>
             <div class="pw-row" style="justify-content:center;">
                 <div class="pw-summary"><div style="font-size:15px;font-weight:600;color:var(--red);" x-text="t(...methodLabel())"></div><div style="font-size:12px;color:var(--muted);" x-text="t('Method', 'Kaedah')">Method</div></div>
-                <div class="pw-summary"><div style="font-size:15px;font-weight:600;color:var(--red);font-family:var(--font-mono);" x-text="selection.length"></div><div style="font-size:12px;color:var(--muted);" x-text="t('Your Selection', 'Pilihan Anda')">Your Selection</div></div>
+                <div class="pw-summary"><div style="font-size:15px;font-weight:600;color:var(--red);font-family:var(--font-mono);" x-text="kind === 'final' ? leaverIds.length : selection.length"></div><div style="font-size:12px;color:var(--muted);" x-text="t('Your Selection', 'Pilihan Anda')">Your Selection</div></div>
                 <div class="pw-summary"><div style="font-size:15px;font-weight:600;color:var(--red);font-family:var(--font-mono);" x-text="additional.length"></div><div style="font-size:12px;color:var(--muted);" x-text="t('Additional Selection', 'Pilihan Tambahan')">Additional Selection</div></div>
             </div>
         </div>
-        <button type="submit" class="uj-btn-primary" style="height:34px;padding:0 22px;font-size:13px;border-radius:9999px;" :disabled="! canProcess() || $store.absentGate?.left > 0" :style="canProcess() && ! ($store.absentGate?.left > 0) ? {} : { opacity: .5, cursor: 'not-allowed' }"
+        <button type="submit" class="uj-btn-primary" style="height:34px;padding:0 22px;font-size:13px;border-radius:9999px;" :disabled="! canProcess() || sending || $store.absentGate?.left > 0" :style="canProcess() && ! sending && ! ($store.absentGate?.left > 0) ? {} : { opacity: .5, cursor: 'not-allowed' }"
                 :title="canProcess() ? '' : t('Switch someone on, and fix or switch off everyone with a red gap below.', 'Hidupkan sekurang-kurangnya seorang, dan betulkan atau matikan setiap orang yang ada jurang merah di bawah.')"
-                x-text="t('Process Payroll', 'Proses Gaji')">Process Payroll</button>
+                x-text="kind === 'final' && leaverIds.length > 1 ? t('Create ' + leaverIds.length + ' final pays', 'Cipta ' + leaverIds.length + ' gaji akhir') : t('Process Payroll', 'Proses Gaji')">Process Payroll</button>
         <div x-show="$store.absentGate?.left > 0" x-cloak style="flex-basis:100%;text-align:right;font-size:12px;font-weight:600;color:var(--ink);margin-top:-4px;"
              x-text="t($store.absentGate?.left + ' days still to decide', 'Tinggal ' + $store.absentGate?.left + ' hari belum diputuskan')"></div>
     </div>
@@ -149,6 +158,9 @@
             </div>
         </div>
         @include('partials.payroll.process.absent-skipped')
+        {{-- Final Pay for several leavers: days are decided one month at a time; the server names anyone still undecided. --}}
+        <div x-show="kind === 'final' && pickedLeavers().some(l => l.month !== period)" x-cloak data-absent-other-months style="font-size:12.5px;color:var(--body);background:var(--canvas);border-radius:8px;padding:8px 12px;margin-bottom:8px;"
+             x-text="t('Listed: leavers whose last day is in ' + monthName(period) + '. To decide days for ' + pickedLeavers().filter(l => l.month !== period).map(l => l.name).join(', ') + ', choose their month on Month; the ticks stay.', 'Disenaraikan: pekerja yang hari akhirnya dalam ' + monthName(period) + '. Untuk memutuskan hari bagi ' + pickedLeavers().filter(l => l.month !== period).map(l => l.name).join(', ') + ', pilih bulan mereka di Bulan; tanda kekal.')"></div>
         <div x-show="absent.until" style="font-size:12px;color:var(--muted);margin-bottom:8px;" x-text="t('Days after ' + absentUntil() + ' are not included yet.', 'Hari selepas ' + absentUntil() + ' belum termasuk.')"></div>
         <div x-show="absent.loading" style="font-size:12.5px;color:var(--muted);" x-text="t('Checking attendance...', 'Menyemak kehadiran...')"></div>
         <div x-show="absent.error" style="font-size:12.5px;color:var(--error);" x-text="t('Could not check attendance. Nothing will be cut; go back and try again.', 'Kehadiran tidak dapat disemak. Tiada apa akan dipotong; kembali dan cuba lagi.')"></div>
@@ -201,8 +213,40 @@
         @include('partials.payroll.process.absent-decision-bar')
     </section>
 
+    {{-- Final Pay: the ticked leavers, each with their own pay date and anything the server found wrong. --}}
+    <div x-show="kind === 'final'" data-final-review style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;">
+        <div style="font-size:16px;font-weight:600;color:var(--ink);margin-bottom:4px;"><span x-text="t('Final pay for', 'Gaji akhir untuk')">Final pay for</span> (<span x-text="leaverIds.length"></span>)</div>
+        <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px;" x-text="t('One draft final pay run is made for each person. Nothing is made unless every person below is ready.', 'Satu draf run gaji akhir dibuat bagi setiap orang. Tiada apa dibuat melainkan setiap orang di bawah sudah sedia.')"></div>
+        <div x-show="earlierPicked().length && ! confirmEarlier" class="pw-lv-earlier" style="margin:0 0 10px;" x-text="t('Leavers from an earlier month are ticked. Go back to Month and confirm the double pay check.', 'Pekerja dari bulan lebih awal ditanda. Kembali ke Bulan dan sahkan semakan bayaran berganda.')"></div>
+        <input x-show="leaverIds.length > 8" type="search" x-model="q" :placeholder="t('Search...', 'Cari...')" :aria-label="t('Search leavers', 'Cari pekerja berhenti')" class="pw-input uj-field" style="height:38px;font-size:13px;margin-bottom:8px;" />
+        <ul class="pw-lv-list" style="max-height:none;border:1px solid var(--hairline);border-radius:10px;">
+            <template x-for="p in pickedLeavers().filter(x => ! q || [x.name, x.staff_id, x.department].join(' ').toLowerCase().includes(q.toLowerCase()))" :key="'fr' + p.id">
+                <li :data-problem="problemsFor(p.id).length || p.blocking.length ? '' : null">
+                    <div class="pw-lv-row" style="cursor:default;flex-wrap:wrap;">
+                        <span class="pw-lv-who" style="flex:1 1 220px;">
+                            <span class="pw-lv-name" :title="p.name" x-text="p.name"></span>
+                            <span class="pw-lv-sub" x-text="[p.staff_id, p.department].filter(Boolean).join(' · ')"></span>
+                            <span>{!! $gapPills !!}</span>
+                            <template x-for="(pair, i) in problemsFor(p.id)" :key="i"><span class="pw-lv-reason" style="font-weight:500;" x-text="t(pair[0], pair[1])"></span></template>
+                        </span>
+                        <span class="pw-lv-sub" style="flex:0 0 auto;display:flex;flex-direction:column;gap:3px;min-width:120px;">
+                            <span x-text="t('Last day ', 'Hari akhir ') + dayName(p.last_working_day)"></span>
+                            <span><span class="pw-lv-month" :data-earlier="period && p.month < period ? '' : null" x-text="monthName(p.month)"></span></span>
+                        </span>
+                        <label style="flex:0 0 auto;display:flex;flex-direction:column;gap:2px;font-size:11.5px;color:var(--muted);">
+                            <span x-text="t('Pay date', 'Tarikh bayaran')"></span>
+                            <input type="date" x-model="finalDates[p.id]" class="pw-input uj-field pw-fp-date" :aria-label="t('Pay date for', 'Tarikh bayaran untuk') + ' ' + p.name">
+                        </label>
+                        <button type="button" class="pw-pillbtn" style="align-self:center;" @click="untickLeaver(p.id)" :aria-label="t('Untick', 'Nyahtanda') + ' ' + p.name" x-text="t('Untick', 'Nyahtanda')"></button>
+                    </div>
+                </li>
+            </template>
+            <li x-show="! leaverIds.length" class="pw-lv-empty" x-text="t('Nobody is ticked. Go back to Month to tick leavers.', 'Tiada sesiapa ditanda. Kembali ke Bulan untuk menanda pekerja berhenti.')"></li>
+        </ul>
+    </div>
+
     {{-- Your Selections --}}
-    <div style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;">
+    <div x-show="kind !== 'final'" style="border:1px solid var(--hairline);border-radius:12px;padding:18px 20px;margin-bottom:16px;">
         <div style="font-size:16px;font-weight:600;color:var(--ink);margin-bottom:12px;"><span x-text="t('Your Selections', 'Pilihan Anda')">Your Selections</span> (<span x-text="selection.length"></span>)</div>
         <div style="overflow-x:auto;">
             <table class="pw-table">

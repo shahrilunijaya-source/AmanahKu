@@ -82,6 +82,8 @@ class PayrollProcessWizardTest extends TestCase
     /**
      * The simpler screen posts exactly the fields the four-step one did, so the same choices
      * make the same run: Pull Attendance Data is a screen control with no field of its own.
+     * Final Pay (SPEC-20261230 part B) posts leavers[i][employee_id] and leavers[i][payment_date],
+     * named by Alpine per ticked leaver, plus confirm_earlier, to payroll.runs.final instead of employee_id.
      */
     public function test_the_simpler_screen_posts_the_same_fields_as_before(): void
     {
@@ -91,7 +93,7 @@ class PayrollProcessWizardTest extends TestCase
         preg_match_all('/\sname="([^"]+)"/', $form, $m);
 
         $this->assertEqualsCanonicalizing([
-            '_token', 'period', 'kind', 'mid_month_basis', 'mid_month_value', 'employee_id', 'payment_date',
+            '_token', 'period', 'kind', 'mid_month_basis', 'mid_month_value', 'confirm_earlier', 'payment_date',
             'pull_fixed', 'pull_overtime', 'pull_claims', 'pull_unpaid', 'pull_absent', 'remarks', 'include_employee_ids[]',
         ], array_values(array_unique($m[1])));
     }

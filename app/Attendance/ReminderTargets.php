@@ -200,7 +200,7 @@ class ReminderTargets
     }
 
     /** @return Collection<int, int> */
-    private function employeeIdsOnLeave(Carbon $now): Collection
+    public function employeeIdsOnLeave(Carbon $now): Collection
     {
         $day = $now->toDateString();
 

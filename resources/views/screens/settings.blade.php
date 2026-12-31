@@ -89,7 +89,7 @@
                 c2: @js(old('secondary_color', $company->secondary_color) ?? ''),
                 msg: @js(old('welcome_message', $company->welcome_message) ?? ''),
                 logo: @js($company->logo_path ? '/storage/'.$company->logo_path : null),
-                dirty: false, journalOpen: @js($journalOpen),
+                dirty: false, journalOpen: @js($journalOpen) || location.hash === '#payroll-journal',
                 hex(v, fallback) { return /^#[0-9a-f]{6}$/i.test(v || '') ? v : fallback },
                 initials() { return (this.name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() },
                 pick(e) { const f = e.target.files[0]; if (f) { this.logo = URL.createObjectURL(f) } },
@@ -212,7 +212,7 @@
                 </div>
 
                 <div class="uj-cs-grp">
-                    <div class="uj-cs-disc" :class="{ 'open': journalOpen }">
+                    <div class="uj-cs-disc" id="payroll-journal" :class="{ 'open': journalOpen }">
                         <button type="button" class="uj-cs-disc-btn" @click="journalOpen = ! journalOpen" :aria-expanded="journalOpen ? 'true' : 'false'" aria-controls="set-journal">
                             <span class="t">
                                 <b x-text="$store.ui.lang==='en' ? 'Payroll journal account codes' : 'Kod akaun jurnal gaji'">Payroll journal account codes</b>
@@ -529,7 +529,7 @@
 
             <div class="uj-ww-sep"></div>
 
-            <div class="uj-ww-sech">
+            <div class="uj-ww-sech" id="special-days">
                 <h4 x-text="L('Special days','Hari khas')">Special days</h4>
                 <button type="button" class="uj-btn-ghost uj-ww-add" x-show="!editing" @click="startNew()">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
@@ -1064,7 +1064,8 @@
 
                 <h4 class="uj-cs-modg uj-cs-modg--settings" x-text="$store.ui.lang==='en' ? 'Settings' : 'Tetapan'">Settings</h4>
                 @foreach ($featureRows['settings'] as $row)
-                    <div class="uj-cs-setr">
+                    {{-- Settings rows "Sign-in security" and "Payroll controls" land on the first of their group. --}}
+                    <div class="uj-cs-setr" @if ($row['key'] === 'security.2fa') id="sign-in-security" @elseif ($row['key'] === 'payroll.four_eyes') id="payroll-controls" @endif>
                         <div>
                             <b>
                                 <span x-text="$store.ui.lang==='en' ? @js($row['label']) : @js($row['label_ms'])">{{ $row['label'] }}</span>

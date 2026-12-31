@@ -1,8 +1,8 @@
 {{-- One timeline card for an EmployeeProgression $row. Expects $row, $canSeeSalary, $open (bool). --}}
 @php
     $L = fn ($en, $ms) => '<span x-text="'.e("\$store.ui.lang==='en' ? ".json_encode($en).' : '.json_encode($ms)).'">'.e($en).'</span>';
-    $titles = ['hired' => ['Hired', 'Diambil Bekerja'], 'confirmed' => ['Confirmed', 'Disahkan'], 'updated' => ['Updated', 'Dikemas kini'], 'resigned' => ['Resigned', 'Berhenti'], 'withdrawn' => ['Resignation Withdrawn', 'Perletakan Jawatan Ditarik Balik'], 'rehired' => ['Rehired', 'Diambil Semula']];
-    $labels = ['status' => 'Status', 'department' => 'Department', 'division' => 'Division', 'section' => 'Section', 'position' => 'Position', 'job_grade' => 'Job Grade', 'category' => 'Category', 'line' => 'Line', 'branch' => 'Branch', 'reports_to' => 'Reporting To', 'employment_type' => 'Employment Type', 'probation_months' => 'Probation (months)', 'probation_days' => 'Probation (days)', 'basic_salary' => 'Basic Salary', 'pay_mode' => 'Pay Mode', 'payment_term' => 'Payment Term', 'payment_method' => 'Payment Method', 'reason' => 'Reason', 'last_working_day' => 'Last Working Day'];
+    $titles = ['hired' => ['Hired', 'Diambil Bekerja'], 'confirmed' => ['Confirmed', 'Disahkan'], 'updated' => ['Updated', 'Dikemas kini'], 'resigned' => ['Resigned', 'Berhenti'], 'withdrawn' => ['Resignation Withdrawn', 'Perletakan Jawatan Ditarik Balik'], 'rehired' => ['Rehired', 'Diambil Semula'], 'unconfirmed' => ['Confirmation Undone', 'Pengesahan Dibatalkan']];
+    $labels = ['status' => 'Status', 'department' => 'Department', 'division' => 'Division', 'section' => 'Section', 'position' => 'Position', 'job_grade' => 'Job Grade', 'category' => 'Category', 'line' => 'Line', 'branch' => 'Branch', 'reports_to' => 'Reporting To', 'employment_type' => 'Employment Type', 'probation_months' => 'Probation (months)', 'probation_days' => 'Probation (days)', 'basic_salary' => 'Basic Salary', 'pay_mode' => 'Pay Mode', 'payment_term' => 'Payment Term', 'payment_method' => 'Payment Method', 'reason' => 'Reason', 'last_working_day' => 'Last Working Day', 'confirmed_on' => 'Confirmation Date Removed'];
     $fmt = function (string $k, $v) {
         if ($v === null || $v === '') {
             return '—';
@@ -29,12 +29,13 @@
         $updateType = ['Others: '.$snap['update_type_other'], 'Lain-lain: '.$snap['update_type_other']];
     }
     unset($snap['update_type'], $snap['update_type_other']);
+    $takenBack = $row->type === 'confirmed' && in_array($row->id, $takenBackIds ?? \App\Models\EmployeeProgression::takenBackIds($row->employee_id), true);
 @endphp
 <div x-data="{ open: {{ (($open ?? false) || $failed) ? 'true' : 'false' }} }" style="border-left:2px solid var(--info);padding-left:16px;margin-left:6px;position:relative;">
     <span style="position:absolute;left:-7px;top:8px;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid var(--info);"></span>
     <span style="display:inline-block;background:var(--info);color:#fff;font-size:11.5px;font-weight:600;border-radius:6px;padding:4px 10px;">{{ $row->effective_on->format('D, jS F Y') }}</span>
     <div class="uj-card" style="margin-top:8px;padding:16px;">
-        <button type="button" @click="open = !open" style="display:flex;justify-content:space-between;align-items:center;width:100%;background:transparent;border:0;padding:0;cursor:pointer;font-size:17px;font-weight:600;color:var(--ink);"><span style="text-align:left;min-width:0;overflow-wrap:anywhere;">{!! $L(...($titles[$row->type] ?? [ucfirst($row->type), ucfirst($row->type)])) !!}@if ($updateType) <span style="font-size:12px;font-weight:500;color:var(--muted);margin-left:8px;">· {!! $L(...$updateType) !!}</span>@endif</span><span x-text="open ? '▴' : '▾'" style="font-size:13px;color:var(--muted);"></span></button>
+        <button type="button" @click="open = !open" style="display:flex;justify-content:space-between;align-items:center;width:100%;background:transparent;border:0;padding:0;cursor:pointer;font-size:17px;font-weight:600;color:var(--ink);"><span style="text-align:left;min-width:0;overflow-wrap:anywhere;">{!! $L(...($titles[$row->type] ?? [ucfirst($row->type), ucfirst($row->type)])) !!}@if ($updateType) <span style="font-size:12px;font-weight:500;color:var(--muted);margin-left:8px;">· {!! $L(...$updateType) !!}</span>@endif @if ($takenBack) <span style="display:inline-block;font-size:11px;font-weight:600;color:var(--red);border:1px solid var(--red);border-radius:6px;padding:2px 8px;margin-left:8px;vertical-align:middle;">{!! $L('Taken back', 'Dibatalkan') !!}</span>@endif</span><span x-text="open ? '▴' : '▾'" style="font-size:13px;color:var(--muted);"></span></button>
         <div x-show="open" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 32px;margin-top:12px;">
             {{-- Walk $labels, not $snap: MySQL JSON columns reorder object keys on write. --}}
             @foreach ($labels as $k => $label)

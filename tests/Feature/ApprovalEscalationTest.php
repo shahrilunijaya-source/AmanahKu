@@ -110,7 +110,7 @@ class ApprovalEscalationTest extends TestCase
         $this->travel(4)->days();
 
         $this->actingAsEmployee($this->director)->get('/app/leave?tab=approvals')->assertOk()
-            ->assertSee('Manager has not verified')
+            ->assertSee('not verified in time, you can approve')
             ->assertSee(route('leave.approve', $leave), false);
     }
 

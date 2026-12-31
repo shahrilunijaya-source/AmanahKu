@@ -131,6 +131,34 @@ class BankStatutoryTabTest extends TestCase
         $this->get("/app/profile?emp={$e->id}&tab=bank")->assertOk()->assertSee('<option value="Maybank" selected', false);
     }
 
+    /**
+     * Islamic arms give their parent bank ("islam" in "Islamic" used to hit Bank Islam too, so
+     * they came back null). Pairs per BNM's list of licensed Islamic banks.
+     */
+    public function test_an_islamic_arm_gives_its_parent_bank(): void
+    {
+        foreach ([
+            'Maybank Islamic' => 'Maybank', 'Maybank Islamic Berhad' => 'Maybank', 'CIMB Islamic Bank Berhad' => 'CIMB Bank',
+            'RHB Islamic' => 'RHB Bank', 'Public Islamic Bank' => 'Public Bank', 'Hong Leong Islamic Bank' => 'Hong Leong Bank',
+            'Affin Islamic Bank' => 'Affin Bank', 'Alliance Islamic Bank Berhad' => 'Alliance Bank', 'AmBank Islamic Berhad' => 'AmBank',
+            'AmIslamic Bank Berhad' => 'AmBank', 'HSBC Amanah Malaysia' => 'HSBC Bank', 'OCBC Al-Amin Bank Berhad' => 'OCBC Bank',
+            'Standard Chartered Saadiq Berhad' => 'Standard Chartered',
+        ] as $typed => $bank) {
+            $this->assertSame($bank, StatutoryOptions::bankFor($typed), $typed);
+        }
+    }
+
+    /** Bank Islam itself still matches; a name that names no bank, or two, stays null. */
+    public function test_bank_islam_still_matches_and_unclear_names_stay_null(): void
+    {
+        $this->assertSame('Bank Islam', StatutoryOptions::bankFor('Bank Islam'));
+        $this->assertSame('Bank Islam', StatutoryOptions::bankFor('BANK ISLAM MALAYSIA BERHAD'));
+        $this->assertSame('Bank Islam', StatutoryOptions::bankFor('BIMB'));
+        foreach (['Islamic Bank', 'Bank Islamic', 'Islamic', 'Maybank / Bank Islam', 'CIMB or RHB', 'AmIslamic or Maybank'] as $unclear) {
+            $this->assertNull(StatutoryOptions::bankFor($unclear), $unclear);
+        }
+    }
+
     /** A super admin looking around a tenant (no membership) gets the HR view of Bank & Statutory. */
     public function test_a_super_admin_observer_sees_bank_and_statutory(): void
     {

@@ -72,6 +72,12 @@ class ClaimController extends Controller
             $data['amount'] = round(round($trip['distance_km'] * $trip['mileage_rate'], 2) + $trip['toll'] + $trip['parking'], 2);
         }
 
+        // Medical waits for confirmation, for the person the claim is for (Employee::medicalClaimRefusal).
+        $notOpen = $data['type'] === 'medical' ? $employee->medicalClaimRefusal($data['date']) : null;
+        if ($notOpen !== null) {
+            throw ValidationException::withMessages([$employee->status === 'probation' ? 'type' : 'date' => $notOpen[app()->isLocale('ms') ? 'ms' : 'en']]);
+        }
+
         // After the last receipt date staff use the medical panel. Goes by the receipt date, so
         // a receipt dated up to the last day can still be sent afterwards.
         $medicalLast = Claim::medicalLastDate(app(CurrentTenant::class)->get());
@@ -258,7 +264,8 @@ class ClaimController extends Controller
             $flipped = Claim::whereKey($claim->id)
                 ->whereIn('status', ['submitted', 'verified', 'approved'])
                 ->whereNull('paid_at')
-                ->update(['status' => 'cancelled']);
+                // An earlier HR correction no longer names the canceller; the audit log keeps it.
+                ->update(['status' => 'cancelled', 'hr_changed_by_id' => null, 'hr_changed_at' => null, 'hr_change_reason' => null]);
             abort_if($flipped === 0, 422, app()->isLocale('ms') ? 'Tuntutan yang sudah dibayar tidak boleh dibatalkan.' : 'A claim already paid cannot be cancelled.');
         });
 

@@ -31,6 +31,7 @@ use App\Services\DataScope;
 use App\Services\FeatureManager;
 use App\Services\LeaveLedger;
 use App\Support\DashboardPrefs;
+use App\Support\LeaveFacts;
 use App\Support\Permissions;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Http\Request;
@@ -225,9 +226,17 @@ trait BuildsPeopleData
                 ->get()
             : collect();
 
+        // One request is one entry (split parts folded in), with what HR reads on the
+        // Approvals rows: which balance paid, applied, decided and by whom (LeaveFacts).
         $leaveHistory = ($e && $leaveGate)
-            ? $e->leaveRequests()->with('leaveType')->orderByDesc('date_from')->limit(12)->get()
+            ? $e->leaveRequests()->whereNull('part_of_id')
+                ->with(['leaveType', 'parts.leaveType', 'employee', 'approvedBy:id,name,position_id', 'rejectedBy:id,name,position_id'])
+                ->orderByDesc('date_from')->limit(12)->get()
             : collect();
+        // Both years side by side in December, or while next year's leave is on the books.
+        $leaveYears = ($e && $leaveGate && (now()->month === 12 || $e->leaveRequests()
+            ->whereIn('status', [...LeaveLedger::PENDING, 'approved'])->whereYear('date_to', now()->year + 1)->exists()))
+            ? LeaveLedger::yearsFor($e) : [];
 
         $payslips = ($e && $payrollGate)
             ? $e->payslips()->with('payrollRun')->orderByDesc('id')->limit(12)->get()
@@ -335,6 +344,8 @@ trait BuildsPeopleData
             'attendance' => $attendance,
             'leaveGate' => $leaveGate,
             'leaveHistory' => $leaveHistory,
+            'leaveYears' => $leaveYears,
+            'leaveFacts' => $leaveGate ? new LeaveFacts : null,
             'kpiGate' => $kpiGate,
             'goalsGate' => $goalsGate,
             'goals' => $goals,

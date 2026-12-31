@@ -14,7 +14,7 @@ function absentLeave(leaveUrl, decideUrl, attUrl, reportUrl) {
             if (this.att.key !== key) this.att = { key, counts: {}, people: [], from: null, to: null, loading: false, error: false };
             if (this.att.loading || this.att.from) return;
             this.att.loading = true; this.att.error = false;
-            const params = new URLSearchParams({ period: this.period, kind: this.pvKind(), employee_id: this.pvKind() === 'final' ? this.employeeId : '' });
+            const params = this.pvParams();
             fetch(attUrl + '?' + params, { headers: { Accept: 'application/json' } })
                 .then(r => r.ok ? r.json() : Promise.reject(r))
                 .then(d => { if (this.att.key !== key) return; Object.assign(this.att, { counts: d.counts, people: d.people.map(x => ({ ...x, days: [], decisions: {}, leave: {}, ref: true })), from: d.from, to: d.to, loading: false }); })
