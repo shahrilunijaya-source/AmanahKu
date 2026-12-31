@@ -20,6 +20,7 @@ use App\Tenancy\CurrentTenant;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Auth;
@@ -109,6 +110,7 @@ class LeaverPayslipOnlyTest extends TestCase
             'last day today' => [['resigned_at' => '2026-12-01', 'last_working_day' => '2026-12-31'], false],
             'last day tomorrow' => [['resigned_at' => '2026-12-01', 'last_working_day' => '2027-01-01'], false],
             'active' => [[], false],
+            'active, past last day, no resignation' => [['last_working_day' => '2026-06-30'], false],
         ];
 
         foreach ($cases as $name => [$attributes, $left]) {
@@ -116,6 +118,30 @@ class LeaverPayslipOnlyTest extends TestCase
             $employee->forceFill($attributes);
             $this->assertSame($left, $employee->hasLeft(), $name);
         }
+    }
+
+    public function test_an_active_person_with_a_past_last_day_but_no_resignation_keeps_full_access(): void
+    {
+        $this->leaver->forceFill(['status' => 'active', 'resigned_at' => null, 'last_working_day' => '2026-06-30'])->save();
+        $this->asLeaver()->get('/app/leave')->assertOk();
+
+        // How such a record arises: someone archived while still active gets a resigned row with
+        // a last day from the staff import (the status stays, the date is written), then HR
+        // restores them. They keep full access.
+        $hrUser = $this->user('import-hr@example.com', $this->tenant, 'hr');
+        $this->employee($this->tenant, $hrUser);
+        $this->leaver->forceFill(['last_working_day' => null, 'archived_at' => now()])->save();
+        $csv = "name,status,joined,nric,last_working_day\n{$this->leaver->name},resigned,,,2026-03-31\n";
+        $this->asUser($hrUser)->post('/app/employees/import', ['file' => UploadedFile::fake()->createWithContent('staff.csv', $csv)])->assertRedirect();
+        $this->asUser($hrUser)->post(route('employees.restore', $this->leaver))->assertRedirect();
+
+        $after = $this->leaver->fresh();
+        $this->assertSame('active', $after->status);
+        $this->assertSame('2026-03-31', $after->last_working_day?->toDateString());
+        $this->assertNull($after->archived_at);
+        $this->assertNull($after->resigned_at);
+        $this->assertFalse($after->hasLeft());
+        $this->asLeaver()->get('/app/leave')->assertOk();
     }
 
     public function test_serving_notice_keeps_full_access(): void

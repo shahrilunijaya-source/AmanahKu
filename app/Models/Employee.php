@@ -263,16 +263,18 @@ class Employee extends Model
     }
 
     /**
-     * Has this person left the company? Archived, marked resigned, or past their last working
-     * day. Someone still serving notice (last day today or later) has not, and a withdrawal
-     * or rehire clears the dates and status, so they have not either. This is the one rule
+     * Has this person left the company? Archived, marked resigned, or resigned and past their
+     * last working day. A last working day alone does not count: the staff import can store one
+     * on someone still active (as staff:archive-departed also requires resigned_at). Someone
+     * still serving notice (last day today or later) has not left, and a withdrawal or rehire
+     * clears the dates and status, so they have not either. This is the one rule
      * the leaver payslip-only access (EnsureNotArchived, ApiTenant, the payslip email) reads.
      */
     public function hasLeft(): bool
     {
         return $this->isArchived()
             || $this->status === 'resigned'
-            || ($this->last_working_day !== null && $this->last_working_day->lt(today()));
+            || ($this->resigned_at !== null && $this->last_working_day !== null && $this->last_working_day->lt(today()));
     }
 
     /**
