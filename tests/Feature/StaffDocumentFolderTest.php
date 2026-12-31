@@ -169,7 +169,7 @@ class StaffDocumentFolderTest extends TestCase
         EmployeeCertificate::create(['tenant_id' => $this->tenant->id, 'employee_id' => $this->staff->id, 'name' => 'Cert A', 'document_id' => $doc->id]);
 
         $this->as($this->staff)->get('/app/profile')->assertOk()
-            ->assertDontSee('data-tab="attachment"', false)
+            ->assertDontSee('data-section="attachment"', false)
             ->assertDontSee('Salinan IC rahsia')
             ->assertSee('Sijil kongsi');
     }
@@ -306,7 +306,7 @@ class StaffDocumentFolderTest extends TestCase
         $this->as($me)->get('/app/documents')->assertOk()->assertSee('Nurul Demo')->assertSee('data-folder-list', false);
         $this->as($me)->get("/app/documents?staff={$this->staff->id}")->assertOk()->assertSee('Salinan IC rahsia');
         $this->as($me)->get("/app/profile?emp={$this->staff->id}")->assertOk()
-            ->assertSee('data-tab="attachment"', false)->assertSee('Salinan IC rahsia');
+            ->assertSee('data-section="attachment"', false)->assertSee('Salinan IC rahsia');
         $this->as($me)->post("/app/documents/{$doc->id}/delete")->assertRedirect();
         $this->assertModelMissing($doc);
     }
@@ -323,7 +323,7 @@ class StaffDocumentFolderTest extends TestCase
             ->assertSee('data-no-permission', false)->assertDontSee('Kontrak kongsi');
         $this->as($manager)->get("/app/documents/{$shared->id}/download")->assertForbidden();
         $this->as($manager)->post("/app/documents/{$shared->id}/delete")->assertForbidden();
-        $this->as($manager)->get("/app/profile?emp={$this->staff->id}")->assertOk()->assertDontSee('data-tab="attachment"', false);
+        $this->as($manager)->get("/app/profile?emp={$this->staff->id}")->assertOk()->assertDontSee('data-section="attachment"', false);
         $this->as($manager)->get('/app/documents')->assertOk()->assertDontSee('data-folder-list', false);
     }
 

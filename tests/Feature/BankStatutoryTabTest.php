@@ -167,7 +167,7 @@ class BankStatutoryTabTest extends TestCase
         $admin->forceFill(['is_super_admin' => true])->save();
         $this->actingAs($admin)->withSession(['current_tenant' => $this->tenant->id]);
 
-        $this->get("/app/profile?emp={$e->id}&tab=bank")->assertOk()->assertSee('Bank &amp; Statutory', false);
+        $this->get("/app/profile?emp={$e->id}&tab=bank")->assertOk()->assertSee('Bank, tax and statutory');
     }
 
     /** Worksy's EPF block: Custom keeps its two rates; switching to Statutory drops them and keeps the Additional. */

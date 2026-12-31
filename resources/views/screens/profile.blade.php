@@ -300,18 +300,51 @@
                 $tabs[] = ['money', 'Money', 'Wang'];
             }
         @endphp
-        <div class="uj-card" x-data="{ tab: new URLSearchParams(location.search).get('tab') || 'overview' }">
-            <div style="display:flex;gap:4px;padding:6px;border-bottom:1px solid var(--hairline);flex-wrap:wrap;">
-                @foreach ($tabs as $tab)
-                    <button type="button" data-tab="{{ $tab[0] }}" @click="tab = '{{ $tab[0] }}'"
+        @php
+            $visibleGroups = \App\Support\ProfileGroups::visible(array_column($tabs, 0));
+            $resolved = \App\Support\ProfileGroups::resolve(request()->query('tab'), $visibleGroups);
+            $multiSections = collect($visibleGroups)->filter(fn ($panels) => count($panels) > 1)->flatten()->all();
+        @endphp
+        <style>
+            .uj-pg-select { display: none; }
+            @media (max-width: 720px) { .uj-pg-bar { display: none !important; } .uj-pg-select { display: block; } }
+            .uj-pg-btn:focus-visible, .uj-pg-select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+        </style>
+        <div class="uj-card" data-profile-groups data-active-group="{{ $resolved['group'] }}" data-active-section="{{ $resolved['section'] }}" x-data="{
+                group: @js($resolved['group']),
+                section: @js($resolved['section']),
+                map: @js($visibleGroups),
+                has(k) { return (this.map[this.group] || []).includes(k); },
+                go(g) { this.group = g; this.section = null; const u = new URL(location.href); u.searchParams.set('tab', g); u.searchParams.delete('edit'); history.replaceState(null, '', u); },
+                move(e, step) { const b = [...this.$refs.bar.querySelectorAll('[data-group]')]; const i = b.indexOf(document.activeElement); if (i < 0) { return; } const n = b[(i + step + b.length) % b.length]; n.focus(); this.go(n.dataset.group); },
+                init() { if (this.section) { this.$nextTick(() => document.getElementById('sec-' + this.section)?.scrollIntoView({ block: 'start' })); } },
+            }">
+            @if ($resolved['notice'])
+                <div role="status" data-tab-notice style="margin:10px 10px 0;padding:10px 14px;border:1px solid var(--amber-line);background:var(--amber-tint);color:var(--amber-ink);border-radius:8px;font-size:13px;" x-data="{ open: true }" x-show="open">
+                    <span x-text="$store.ui.lang==='en' ? 'That page of this profile does not exist or is not open to you, so Overview is shown.' : 'Halaman profil itu tiada atau tidak dibuka kepada anda, jadi Ringkasan dipaparkan.'">That page of this profile does not exist or is not open to you, so Overview is shown.</span>
+                </div>
+            @endif
+            <div class="uj-pg-bar" x-ref="bar" role="tablist" @keydown.arrow-right.prevent="move($event, 1)" @keydown.arrow-left.prevent="move($event, -1)" style="display:flex;gap:4px;padding:6px;border-bottom:1px solid var(--hairline);flex-wrap:wrap;">
+                @foreach ($visibleGroups as $gKey => $gPanels)
+                    @php [$gEn, $gMs] = \App\Support\ProfileGroups::GROUPS[$gKey]; @endphp
+                    <button type="button" role="tab" class="uj-pg-btn" data-group="{{ $gKey }}" @click="go('{{ $gKey }}')"
+                        :aria-selected="group === '{{ $gKey }}' ? 'true' : 'false'" :tabindex="group === '{{ $gKey }}' ? 0 : -1"
                         style="font-size:13px;padding:7px 14px;border-radius:7px;white-space:nowrap;cursor:pointer;border:0;transition:background .12s;"
-                        :style="tab === '{{ $tab[0] }}' ? { color:'#fff', background:'var(--red)', fontWeight:'600' } : { color:'var(--body)', background:'transparent', fontWeight:'400' }"
-                        x-text="$store.ui.lang==='en' ? @js($tab[1]) : @js($tab[2])">{{ $tab[1] }}</button>
+                        :style="group === '{{ $gKey }}' ? { color:'#fff', background:'var(--red)', fontWeight:'600' } : { color:'var(--body)', background:'transparent', fontWeight:'400' }"
+                        x-text="$store.ui.lang==='en' ? @js($gEn) : @js($gMs)">{{ $gEn }}</button>
                 @endforeach
+            </div>
+            <div style="padding:8px 10px 0;">
+                <select class="uj-pg-select" data-group-select aria-label="Profile group" x-model="group" @change="go(group)" style="{{ $fs }}">
+                    @foreach ($visibleGroups as $gKey => $gPanels)
+                        @php [$gEn, $gMs] = \App\Support\ProfileGroups::GROUPS[$gKey]; @endphp
+                        <option value="{{ $gKey }}" x-text="$store.ui.lang==='en' ? @js($gEn) : @js($gMs)">{{ $gEn }}</option>
+                    @endforeach
+                </select>
             </div>
 
             {{-- Overview · career timeline, employment details, skills tags, personality, interests, documents link-out --}}
-            <div x-show="tab === 'overview'" class="uj-tab-stack" style="padding:20px;">
+            <div id="sec-overview" data-section="overview" x-show="has('overview')" class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'overview'])
                 <div>
                     <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Employment' : 'Pekerjaan'">Employment</span></div>
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px 24px;font-size:13px;">
@@ -365,35 +398,35 @@
 
             @if ($employmentGate ?? false)
                 {{-- Employment · the Worksy employment record; Timeline · one card per progression row --}}
-                <div x-show="tab === 'employment'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.employment-tab')</div>
-                <div x-show="tab === 'timeline'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.timeline-tab')</div>
+                <div id="sec-employment" data-section="employment" x-show="has('employment')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'employment'])@include('partials.profile.employment-tab')</div>
+                <div id="sec-timeline" data-section="timeline" x-show="has('timeline')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'timeline'])@include('partials.profile.timeline-tab')</div>
             @endif
 
             @if ($personalGate ?? false)
                 {{-- Personal · Worksy personal information; Family · parents, spouse, children, dependents --}}
-                <div x-show="tab === 'personal'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.personal-tab')</div>
-                <div x-show="tab === 'family'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.family-tab')</div>
+                <div id="sec-personal" data-section="personal" x-show="has('personal')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'personal'])@include('partials.profile.personal-tab')</div>
+                <div id="sec-family" data-section="family" x-show="has('family')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'family'])@include('partials.profile.family-tab')</div>
             @endif
 
             @if ($bankGate ?? false)
                 {{-- Bank & Statutory · the salary structure (SalaryStructure) as Worksy shows it --}}
-                <div x-show="tab === 'bank'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.bank-tab')</div>
+                <div id="sec-bank" data-section="bank" x-show="has('bank')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'bank'])@include('partials.profile.bank-tab')</div>
             @endif
             @if ($experienceGate ?? false)
                 {{-- Experience · TP3, previous employment, education, certificates, awards, languages, training, skills --}}
-                <div x-show="tab === 'experience'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.experience-tab')</div>
+                <div id="sec-experience" data-section="experience" x-show="has('experience')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'experience'])@include('partials.profile.experience-tab')</div>
             @endif
             @if ($workGate ?? false)
                 {{-- Work · work details, work location, assets --}}
-                <div x-show="tab === 'workinfo'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.work-tab')</div>
+                <div id="sec-workinfo" data-section="workinfo" x-show="has('workinfo')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'workinfo'])@include('partials.profile.work-tab')</div>
             @endif
             @if ($attachmentGate ?? false)
                 {{-- Dokumen · the person's document folder (HR/management only), same as Peti Dokumen --}}
-                <div x-show="tab === 'attachment'" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.attachment-tab')</div>
+                <div id="sec-attachment" data-section="attachment" x-show="has('attachment')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'attachment'])@include('partials.profile.attachment-tab')</div>
             @endif
 
             {{-- Tasks · work items + assigned-tasks box with the Assign modal --}}
-            <div x-show="tab === 'work'" x-cloak style="padding:6px 0;">
+            <div id="sec-work" data-section="work" x-show="has('work')" x-cloak style="padding:6px 0;">@include('partials.profile.section-head', ['k' => 'work'])
                 <div class="uj-section-head" style="margin:14px 20px 6px;"><span x-text="$store.ui.lang==='en' ? 'Work items' : 'Item kerja'">Work items</span></div>
                 @forelse ($wItems as $w)
                     @php [$tl, $tc] = $wTag[$w->type] ?? ['Task', 'var(--info)']; [$sl, $scol] = $wStatus[$w->status] ?? ['—', 'var(--muted)']; @endphp
@@ -492,7 +525,7 @@
 
             {{-- Leave & Attendance · balances by type, request history, this-month attendance --}}
             @if ($leaveGate ?? false)
-            <div x-show="tab === 'leave'" x-cloak class="uj-tab-stack" style="padding:20px;">
+            <div id="sec-leave" data-section="leave" x-show="has('leave')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'leave'])
                 <div>
                     @php
                         $thisYear = now()->year;
@@ -578,7 +611,7 @@
 
             {{-- KPI History · objectives with progress (hidden when Performance module is off) --}}
             @if ($kpiGate ?? false)
-            <div x-show="tab === 'kpi'" x-cloak style="padding:6px 0;">
+            <div id="sec-kpi" data-section="kpi" x-show="has('kpi')" x-cloak style="padding:6px 0;">@include('partials.profile.section-head', ['k' => 'kpi'])
                 @forelse ($p->kpiItems as $k)
                     <div style="padding:13px 20px;border-bottom:1px solid var(--hairline-soft);">
                         <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:7px;">
@@ -595,7 +628,7 @@
 
             {{-- Performance · goals, reviews, probation, skill matrix --}}
             @if ($perfShow)
-            <div x-show="tab === 'performance'" x-cloak class="uj-tab-stack" style="padding:20px;">
+            <div id="sec-performance" data-section="performance" x-show="has('performance')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'performance'])
                 @if ($goalsGate ?? false)
                 <div>
                     <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Goals' : 'Matlamat'">Goals</span></div>
@@ -670,7 +703,7 @@
 
             {{-- Money · payslips, claims, loans, overtime --}}
             @if ($moneyShow)
-            <div x-show="tab === 'money'" x-cloak class="uj-tab-stack" style="padding:20px;">
+            <div id="sec-money" data-section="money" x-show="has('money')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'money'])
                 @if ($payrollGate ?? false)
                 <div>
                     <div class="uj-section-head" style="margin-bottom:12px;"><span x-text="$store.ui.lang==='en' ? 'Payslips' : 'Slip gaji'">Payslips</span></div>
