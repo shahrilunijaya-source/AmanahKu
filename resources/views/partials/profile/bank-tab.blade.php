@@ -123,8 +123,6 @@
                 <div><label style="{{ $lbl }}">{!! $L('Resident', 'Pemastautin') !!}</label>{!! $sel('tax_resident', ['1' => 'Yes', '0' => 'No'], old('tax_resident', $s ? ($s->tax_resident ? '1' : '0') : '1'), true) !!}</div>
                 <div><label style="{{ $lbl }}">{!! $L('Employee Status', 'Status Pekerja') !!}</label>{!! $sel('employee_tax_status', StatutoryOptions::EMPLOYEE_TAX_STATUS, $old('employee_tax_status'), true) !!}</div>
                 <div><label style="{{ $lbl }}">{!! $L('Tax Category', 'Kategori Cukai') !!}</label>{!! $sel('tax_category', StatutoryOptions::TAX_CATEGORIES, $old('tax_category'), true) !!}</div>
-                <div><label style="{{ $lbl }}">{!! $L('Citizenship status for payroll', 'Status warganegara untuk gaji') !!}</label>
-                    <select name="nationality" style="{{ $fs }}">@foreach ($payCitizen as $ck => [$cen, $cms])<option value="{{ $ck }}" @selected(old('nationality', $payCitizenNow) === $ck)>{{ $cen }} / {{ $cms }}</option>@endforeach</select></div>
                 <div><label style="{{ $lbl }}">{!! $L('Child relief units (PCB)', 'Unit pelepasan anak (PCB)') !!}</label><input name="children_relief_count" type="number" min="0" max="20" value="{{ $old('children_relief_count', 0) }}" style="{{ $fs }}" /></div>
                 <label style="{{ $chkRow }}">{!! $chk('spouse_working', (bool) $s?->spouse_working) !!} {!! $L('Spouse working', 'Pasangan bekerja') !!}</label>
                 <label style="{{ $chkRow }}">{!! $chk('disabled_self', (bool) $s?->disabled_self) !!} {!! $L('Disabled (self)', 'OKU (sendiri)') !!}</label>
@@ -165,7 +163,7 @@
                 </div>
                 <div><label style="{{ $lbl }}">{!! $L('SOCSO No', 'No. PERKESO') !!}</label><input name="socso_no" value="{{ $old('socso_no') }}" maxlength="40" style="{{ $fs }}" /></div>
                 <div><label style="{{ $lbl }}">{!! $L('SOCSO Category', 'Kategori PERKESO') !!}</label>{!! $sel('socso_category', StatutoryOptions::SOCSO_CATEGORIES, $old('socso_category'), true) !!}</div>
-                <div><label style="{{ $lbl }}">{!! $L('Nationality (statutory)', 'Kewarganegaraan (statutori)') !!}</label>{!! $sel('nationality', ['citizen' => 'Citizen', 'pr' => 'Permanent resident', 'foreign' => 'Foreign'], $old('nationality', 'citizen'), true) !!}</div>
+                <div><label style="{{ $lbl }}">{!! $L('Citizenship status for payroll', 'Status warganegara untuk gaji') !!}</label>{!! $sel('nationality', ['citizen' => 'Citizen', 'pr' => 'Permanent resident', 'foreign' => 'Foreign'], $old('nationality', 'citizen'), true) !!}<p style="font-size:11px;color:var(--muted);margin:4px 0 0;">{!! $L('Used by payroll. Not the country in Personal.', 'Digunakan oleh gaji. Bukan negara di Peribadi.') !!}</p></div>
                 <label style="{{ $chkRow }}">{!! $chk('socso_exempt', (bool) $s?->socso_exempt) !!} {!! $L('SOCSO exempt (no PERKESO number required)', 'Dikecualikan PERKESO (no. PERKESO tidak diperlukan)') !!}</label>
                 <label style="{{ $chkRow }}">{!! $chk('hrdf_exempt', (bool) $s?->hrdf_exempt) !!} {!! $L('HRD Corp levy exempt', 'Dikecualikan levi HRD Corp') !!}</label>
                 <label style="{{ $chkRow }}">{!! $chk('skbbk_opt_in', (bool) $s?->skbbk_opt_in) !!} {!! $L('SKBBK (Lindung 24 Jam, employee-paid)', 'SKBBK (Lindung 24 Jam, dibayar pekerja)') !!}</label>

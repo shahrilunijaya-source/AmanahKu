@@ -87,7 +87,7 @@
                     <span><span x-text="$store.ui.lang==='en' ? 'Joined' : 'Menyertai'">Joined</span>: <span style="font-family:var(--font-mono);color:var(--ink);">{{ $p->joined_at?->format('d M Y') ?? '—' }}</span></span>
                 </div>
             </div>
-            <div style="display:flex;gap:8px;flex-shrink:0;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;max-width:100%;">
                 @if (($msgEnabled ?? false) && ! $isOwn)
                     <a href="{{ route('app.screen', 'messages') }}?to={{ $p->id }}" class="uj-btn-primary" style="height:38px;padding:0 16px;font-size:13px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;"><span x-text="$store.ui.lang==='en' ? 'Message' : 'Mesej'">Message</span></a>
                 @endif
@@ -377,7 +377,7 @@
             @if ($employmentGate ?? false)
                 {{-- Employment · the Worksy employment record; Timeline · one card per progression row --}}
                 <div id="sec-employment" data-section="employment" x-show="has('employment')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'employment'])@include('partials.profile.employment-tab')</div>
-                <div id="sec-timeline" data-section="timeline" x-show="has('timeline')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'timeline'])@include('partials.profile.timeline-tab')</div>
+                <div id="sec-timeline" data-section="timeline" x-show="has('timeline')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.timeline-tab')</div>
             @endif
 
             @if ($personalGate ?? false)
@@ -396,7 +396,7 @@
             @endif
             @if ($workGate ?? false)
                 {{-- Work · work details, work location, assets --}}
-                <div id="sec-workinfo" data-section="workinfo" x-show="has('workinfo')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.section-head', ['k' => 'workinfo'])@include('partials.profile.work-tab')</div>
+                <div id="sec-workinfo" data-section="workinfo" x-show="has('workinfo')" x-cloak class="uj-tab-stack" style="padding:20px;">@include('partials.profile.work-tab')</div>
             @endif
             @if ($attachmentGate ?? false)
                 {{-- Dokumen · the person's document folder (HR/management only), same as Peti Dokumen --}}

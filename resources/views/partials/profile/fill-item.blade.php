@@ -6,7 +6,7 @@
         ? route('app.screen', 'profile-test')
         : route('app.screen', 'profile').'?emp='.$p->id.'&tab='.$item['section'].($item['edit'] ? '&edit='.$item['edit'] : '');
 @endphp
-<li data-fill-item="{{ $item['key'] }}" style="display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--hairline-soft);font-size:13px;">
+<li data-fill-item="{{ $item['key'] }}" style="break-inside:avoid;display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--hairline-soft);font-size:13px;">
     <span style="min-width:0;"><b style="color:var(--ink);font-weight:500;" x-text="$store.ui.lang==='en' ? @js($item['label']) : @js($item['label_ms'])">{{ $item['label'] }}</b>
         <span style="color:var(--muted);font-size:12px;"> · <span x-text="$store.ui.lang==='en' ? @js($gEn) : @js($gMs)">{{ $gEn }}</span> › <span x-text="$store.ui.lang==='en' ? @js($sectionName[0]) : @js($sectionName[1])">{{ $sectionName[0] }}</span></span></span>
     @if ($item['canFill'])

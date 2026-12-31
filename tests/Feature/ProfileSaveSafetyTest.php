@@ -186,7 +186,9 @@ class ProfileSaveSafetyTest extends TestCase
         $this->actor('hr');
         $html = $this->get("/app/profile?emp={$e->id}&tab=bank")->assertOk()->getContent();
         $this->assertStringContainsString('Citizenship status for payroll', $html);
-        $this->assertStringContainsString('name="nationality"', $html);
+        // Exactly one control with that name inside the bank form (the Personal form has its own, for the country).
+        $bankForm = substr($html, $start = strpos($html, '/app/payroll/salary'), strpos($html, '</form>', $start) - $start);
+        $this->assertSame(1, substr_count($bankForm, 'name="nationality"'));
         $this->assertStringContainsString('data-citizen-mismatch', $html);
 
         $me = $this->actor('employee');
