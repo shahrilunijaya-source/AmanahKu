@@ -1,8 +1,18 @@
 {{-- Account actions menu (HR and management): login, password, payroll only and archive, each shown only when it applies.
      Expects $p, $isOwn, $payRoleLocked, $canSetPayrollOnly, $fs. Separate forms, so none nests inside another. --}}
-<div x-data="{ open: false }" @keydown.escape.window="open = false" data-account-actions style="position:relative;">
+<div x-data="{ open: {{ $errors->has('email') ? 'true' : 'false' }} }" @keydown.escape.window="open = false" data-account-actions style="position:relative;">
     <button type="button" class="uj-btn-ghost" @click="open = ! open" aria-haspopup="menu" :aria-expanded="open ? 'true' : 'false'" style="height:38px;padding:0 16px;font-size:13px;"><span x-text="$store.ui.lang==='en' ? 'Account actions' : 'Tindakan akaun'">Account actions</span></button>
     <div x-show="open" x-cloak @click.outside="open = false" role="menu" style="position:absolute;right:0;top:44px;width:min(360px,86vw);z-index:60;background:#fff;border:1px solid var(--hairline);border-radius:12px;padding:14px;box-shadow:0 10px 30px rgba(18,18,30,.14);max-height:70vh;overflow-y:auto;">
+                <form method="post" action="{{ route('employees.update', $p) }}" data-login-email-form>
+                    @csrf
+                    <input type="hidden" name="name" value="{{ $p->name }}" />
+                    <input type="hidden" name="status" value="{{ $p->status }}" />
+                    <label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Login e-mail' : 'E-mel log masuk'">Login e-mail</span></label>
+                    <input name="email" type="email" value="{{ old('email', $p->email) }}" maxlength="160" style="{{ $fs }}" @readonly($payRoleLocked ?? false) />
+                    @if ($payRoleLocked ?? false)<p data-pay-role-locked style="font-size:11px;color:var(--muted);margin:4px 0 0;" x-text="$store.ui.lang==='en' ? 'This is the login of an HR or director: only HR or a director can change it.' : 'Ini login HR atau pengarah: hanya HR atau pengarah boleh mengubahnya.'">This is the login of an HR or director: only HR or a director can change it.</p>
+                    @else<button type="submit" class="uj-btn-ghost" style="height:34px;font-size:12.5px;width:100%;margin-top:8px;"><span x-text="$store.ui.lang==='en' ? 'Save e-mail' : 'Simpan e-mel'">Save e-mail</span></button>@endif
+                    @error('email')<p style="font-size:11.5px;color:var(--red);margin:4px 0 0;">{{ $message }}</p>@enderror
+                </form>
                     @if ($p->email && ! $p->user_id)
                 <form method="post" action="{{ route('members.create-login', $p) }}" style="margin-top:8px;">
                     @csrf

@@ -13,7 +13,7 @@
     $missingCount = count($fillItems ?? []);
 @endphp
 <div class="uj-card" data-profile-top style="padding:0;overflow:visible;">
-        <div x-data="{ pick: {{ ($isOwn && ! $p->cover_path) || $errors->has('photo') || $errors->has('preset') ? 'true' : 'false' }} }" @cover-pick.window="pick = !pick" data-cover-strip>
+        <div x-data="{ pick: {{ $errors->has('photo') || $errors->has('preset') ? 'true' : 'false' }} }" @cover-pick.window="pick = !pick" data-cover-strip>
             <div class="pf-cover">
                 <span>{!! T::l('Cover picture', 'Gambar sampul') !!}</span>
                 <span style="display:flex;gap:8px;flex-wrap:wrap;">

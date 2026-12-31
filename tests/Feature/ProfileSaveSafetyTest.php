@@ -104,6 +104,19 @@ class ProfileSaveSafetyTest extends TestCase
         $this->assertNotSame('North', $e->fresh()->division);
     }
 
+    public function test_the_display_name_is_edited_in_personal_by_hr_and_ignored_from_the_person(): void
+    {
+        $this->actor('hr');
+        $e = $this->subject();
+        $this->post("/app/employees/{$e->id}/personal", ['name' => 'Renamed Person', 'nickname' => 'Ren'])->assertSessionHasNoErrors();
+        $e->refresh();
+        $this->assertSame(['Renamed Person', 'RP', 'Ren'], [$e->name, $e->initials, $e->nickname]);
+
+        $me = $this->actor('employee');
+        $this->post("/app/employees/{$me->id}/personal", ['name' => 'Hacked Name', 'nickname' => 'Me'])->assertSessionHasNoErrors();
+        $this->assertSame(['Employee Demo', 'Me'], [$me->fresh()->name, $me->fresh()->nickname]);
+    }
+
     public function test_hr_can_still_change_payment_term_and_method(): void
     {
         $this->actor('hr');

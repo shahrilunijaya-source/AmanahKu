@@ -331,6 +331,7 @@ trait BuildsPeopleData
             'personalGate' => $employmentGate,
             'canEditPersonal' => $canEditPersonal,
             'canEditIdentity' => $canEdit,
+            'canRenameStaff' => $canEdit && (bool) ($tenantNow = app(CurrentTenant::class)->get()) && (bool) $request->user()?->canInTenant($tenantNow, 'staff.update'),
             'familyMembers' => $employmentGate ? $e->familyMembers : collect(),
             'bankGate' => $bankGate,
             'canEditSalaryStructure' => $canEditSalaryStructure,

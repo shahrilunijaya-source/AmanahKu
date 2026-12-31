@@ -42,9 +42,9 @@
     @endif
     @if ($canSeeSalary ?? false)
     <div @if ($inCard) class="pf-f" @endif><label style="{{ $lbl }}">{!! $L('Payment Term', 'Tempoh Bayaran') !!}</label>
-        <select name="payment_term" style="{{ $fs }}">@foreach (['monthly' => 'Monthly', 'biweekly' => 'Bi-Weekly', 'weekly' => 'Weekly', 'daily' => 'Daily'] as $key => $t)<option value="{{ $key }}" @selected(($v('payment_term') ?? 'monthly') === $key)>{{ $t }}</option>@endforeach</select></div>
+        <select name="payment_term" style="{{ $fs }}">@foreach (['monthly' => ['Monthly', 'Bulanan'], 'biweekly' => ['Every two weeks', 'Dua mingguan'], 'weekly' => ['Weekly', 'Mingguan'], 'daily' => ['Daily', 'Harian']] as $key => [$tEn, $tMs])<option value="{{ $key }}" @selected(($v('payment_term') ?? 'monthly') === $key) x-text="$store.ui.lang==='en' ? @js($tEn) : @js($tMs)">{{ $tEn }}</option>@endforeach</select></div>
     <div @if ($inCard) class="pf-f" @endif><label style="{{ $lbl }}">{!! $L('Payment Method', 'Kaedah Bayaran') !!}</label>
-        <select name="payment_method" style="{{ $fs }}">@foreach (['bank' => 'Bank', 'cash' => 'Cash', 'cheque' => 'Cheque'] as $key => $t)<option value="{{ $key }}" @selected(($v('payment_method') ?? 'bank') === $key)>{{ $t }}</option>@endforeach</select></div>
+        <select name="payment_method" style="{{ $fs }}">@foreach (['bank' => ['Bank transfer', 'Pindahan bank'], 'cash' => ['Cash', 'Tunai'], 'cheque' => ['Cheque', 'Cek']] as $key => [$tEn, $tMs])<option value="{{ $key }}" @selected(($v('payment_method') ?? 'bank') === $key) x-text="$store.ui.lang==='en' ? @js($tEn) : @js($tMs)">{{ $tEn }}</option>@endforeach</select></div>
     @endif
 </div>
 <div @if ($inCard) class="pf-f" style="padding:0 20px 16px;" @endif><label style="{{ $lbl }}">{!! $L('Remark', 'Catatan') !!}</label><textarea name="employment_remark" rows="2" maxlength="2000" style="{{ $fs }}height:auto;padding:8px 11px;">{{ $v('employment_remark') }}</textarea></div>

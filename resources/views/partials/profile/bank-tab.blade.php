@@ -29,7 +29,7 @@
         ]],
         ['Income Tax', 'Cukai Pendapatan', [
             ['Tax No', 'No. Cukai', $v($s?->tax_no)], ['Resident', 'Pemastautin', $s ? $yn($s->tax_resident) : '—'],
-            ...($canEdit ? [['Citizenship status for payroll', 'Status warganegara untuk gaji', ($payCitizen[$payCitizenNow][0] ?? $payCitizenNow)]] : []),
+            ...($canEdit ? [['Citizenship status for payroll', 'Status warganegara untuk gaji', isset($payCitizen[$payCitizenNow]) ? $L(...$payCitizen[$payCitizenNow]) : $payCitizenNow]] : []),
             ['Employee Status', 'Status Pekerja', StatutoryOptions::EMPLOYEE_TAX_STATUS[$s?->employee_tax_status] ?? '—'],
             ['Tax Category', 'Kategori Cukai', StatutoryOptions::TAX_CATEGORIES[$s?->tax_category] ?? '—'],
             ['Spouse Working', 'Pasangan Bekerja', $s ? $yn($s->spouse_working) : '—'], ['Child Relief Units', 'Unit Pelepasan Anak', $v($s?->children_relief_count)],

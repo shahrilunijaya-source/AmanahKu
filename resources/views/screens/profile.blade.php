@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@php use App\Support\Amanahku; $p = $profile; $pers = $p?->personality ?? []; @endphp
+@php use App\Support\Amanahku; use App\Support\ProfileText as T; $p = $profile; $pers = $p?->personality ?? []; @endphp
 
 @if ($p?->cover_path)
     @section('hero')
@@ -34,7 +34,7 @@
             $stOpts = ['active' => 'Active', 'probation' => 'Probation', 'on_leave' => 'On Leave', 'resigned' => 'Resigned'];
             $stColor = ['active' => 'var(--success)', 'probation' => 'var(--amber)', 'on_leave' => 'var(--muted)', 'resigned' => 'var(--error)'][$p->status] ?? 'var(--success)';
         @endphp
-        <span style="display:inline-block;font-size:11px;font-weight:600;color:{{ $stColor }};background:var(--canvas);padding:4px 11px;border-radius:9999px;">{{ $stOpts[$p->status] ?? ucfirst($p->status) }}</span>
+        <span style="display:inline-block;font-size:11px;font-weight:600;color:{{ $stColor }};background:var(--canvas);padding:4px 11px;border-radius:9999px;">{!! T::l(...T::status($p->status, $p->confirmed_at !== null)) !!}</span>
         @include('partials.awards.badges', ['awardBadges' => $awardBadges ?? collect()])
         @include('partials.awards.side-quest-badges', ['questBadges' => $questBadges ?? collect()])
         <div style="margin-top:14px;font-size:12.5px;color:var(--muted);display:flex;flex-direction:column;gap:6px;">
@@ -56,55 +56,12 @@
         $stColor = ['active' => 'var(--success)', 'probation' => 'var(--amber)', 'on_leave' => 'var(--muted)', 'resigned' => 'var(--error)'][$p->status] ?? 'var(--success)';
         $fs = 'height:38px;padding:0 11px;border:1px solid var(--hairline);border-radius:8px;font-size:13px;background:#fff;color:var(--ink);outline:none;width:100%;';
     @endphp
-    <div x-data="{ editStat: false, editSalary: false, editStatus: {{ $errors->has('status') ? 'true' : 'false' }}, edit: {{ ($errors->any() && ! $errors->has('status') && ! $errors->has('effective_on') && ! in_array(session('form'), ['personal', 'family', 'bank', 'work', 'asset'], true) && ! str_starts_with((string) session('form'), 'experience:')) ? 'true' : 'false' }}, editEmployment: {{ $errors->has('effective_on') ? 'true' : 'false' }}, editPersonal: {{ ($errors->any() && session('form') === 'personal') ? 'true' : 'false' }}, editBank: {{ ($errors->any() && session('form') === 'bank') ? 'true' : 'false' }} || (new URLSearchParams(location.search).get('edit') === 'bank' && (history.replaceState(null, '', location.href.replace('&edit=bank', '')), true)), editWork: {{ ($errors->any() && session('form') === 'work') ? 'true' : 'false' }}, init() { const u = new URL(location.href); const k = { personal: 'editPersonal', employment: 'editEmployment', work: 'editWork', statutory: 'editStat' }[u.searchParams.get('edit')]; if (k) { this[k] = true; u.searchParams.delete('edit'); history.replaceState(null, '', u); } } }" style="display:flex;flex-direction:column;gap:16px;">
+    <div x-data="{ editStat: false, editSalary: false, editStatus: {{ $errors->has('status') ? 'true' : 'false' }}, editEmployment: {{ $errors->hasAny(['effective_on', 'staff_id', 'joined_at', 'confirmed_at', 'work_arrangement']) ? 'true' : 'false' }}, editPersonal: {{ ($errors->any() && session('form') === 'personal') ? 'true' : 'false' }}, editBank: {{ ($errors->any() && session('form') === 'bank') ? 'true' : 'false' }} || (new URLSearchParams(location.search).get('edit') === 'bank' && (history.replaceState(null, '', location.href.replace('&edit=bank', '')), true)), editWork: {{ ($errors->any() && session('form') === 'work') ? 'true' : 'false' }}, init() { const u = new URL(location.href); const k = { personal: 'editPersonal', employment: 'editEmployment', work: 'editWork', statutory: 'editStat' }[u.searchParams.get('edit')]; if (k) { this[k] = true; u.searchParams.delete('edit'); history.replaceState(null, '', u); } } }" style="display:flex;flex-direction:column;gap:16px;">
 
         @include('partials.profile.styles')
         @include('partials.profile.top')
 
 
-        {{-- Edit modal — teleported to body + centered. Route/method/field names unchanged. --}}
-        @if ($canEdit)
-            @php $bandsByDept = $allPositions->groupBy(fn ($pos) => $pos->department?->name ?? '—'); @endphp
-            <template x-teleport="body">
-            <div x-show="edit" x-cloak @click.self="edit = false"
-                 style="position:fixed;inset:0;z-index:120;display:flex;padding:40px 16px;background:rgba(18,18,30,.42);overflow-y:auto;"
-                 @keydown.escape.window="edit = false">
-                <div class="uj-card" style="width:100%;max-width:560px;margin:auto;padding:0;overflow:hidden;max-height:calc(100vh - 80px);display:flex;flex-direction:column;">
-                <form method="post" action="{{ route('employees.update', $p) }}"
-                      x-data="{ pid: '{{ old('position_id', $p->position_id) }}', max: @js($allPositions->mapWithKeys(fn ($pos) => [$pos->id => (float) $pos->max_salary])) }"
-                      style="display:contents;">
-                    @csrf
-                    <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--hairline);flex-shrink:0;">
-                        <span style="font-size:13px;font-weight:600;color:var(--ink);">
-                            <span x-text="$store.ui.lang==='en' ? 'Edit' : 'Sunting'">Edit</span> {{ $p->name }}
-                        </span>
-                        <button type="button" @click="edit = false" style="font-size:20px;line-height:1;color:var(--muted);background:transparent;cursor:pointer;">×</button>
-                    </div>
-                    <div style="padding:20px;overflow-y:auto;flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;">
-                        @if ($errors->any())<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}</div>@endif
-                        <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Full name' : 'Nama penuh'">Full name</span></label><input name="name" type="text" value="{{ old('name', $p->name) }}" required maxlength="120" style="{{ $fs }}" /></div>
-                        <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Nickname' : 'Nama panggilan'">Nickname</span></label><input name="nickname" type="text" value="{{ old('nickname', $p->nickname) }}" maxlength="60" style="{{ $fs }}" />@include('partials.hint', ['en' => 'The short name colleagues use, such as "Hakime". Used instead of the full name in every list and picker.', 'ms' => 'Nama pendek yang digunakan rakan sekerja, contohnya "Hakime". Digunakan sebagai ganti nama penuh dalam setiap senarai dan pemilih.'])</div>
-                        <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Email' : 'Emel'">Email</span></label><input name="email" type="email" value="{{ old('email', $p->email) }}" maxlength="160" style="{{ $fs }}" @readonly($payRoleLocked ?? false) />@if ($payRoleLocked ?? false)<p data-pay-role-locked style="font-size:11px;color:var(--muted);margin:4px 0 0;" x-text="$store.ui.lang==='en' ? 'This is the login of an HR or director: only HR or a director can change it.' : 'Ini login HR atau pengarah: hanya HR atau pengarah boleh mengubahnya.'">This is the login of an HR or director: only HR or a director can change it.</p>@endif</div>
-                        <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Staff ID' : 'ID Staf'">Staff ID</span></label><input name="staff_id" type="text" value="{{ old('staff_id', $p->staff_id) }}" placeholder="Auto if blank" style="{{ $fs }}font-family:var(--font-mono);" /></div>
-                        <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Joined date' : 'Tarikh menyertai'">Joined date</span></label><input name="joined_at" type="date" value="{{ old('joined_at', $p->joined_at?->format('Y-m-d')) }}" max="{{ now()->toDateString() }}" style="{{ $fs }}" />@include('partials.hint', ['en' => 'The first day of work. Payroll proration, monthly leave accrual, the probation due date and years of service count from this date. Past payslips and leave balances are not recalculated.', 'ms' => 'Hari pertama bekerja. Prorata gaji, akruan cuti bulanan, tarikh tamat percubaan dan tempoh perkhidmatan dikira dari tarikh ini. Slip gaji dan baki cuti yang lalu tidak dikira semula.'])</div>
-                        @if ($p->status === 'probation')
-                            <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Confirmation date' : 'Tarikh pengesahan'">Confirmation date</span></label><input type="date" disabled value="{{ $p->confirmed_at?->format('Y-m-d') }}" style="{{ $fs }}opacity:.6;" /><p style="font-size:11.5px;color:var(--muted);margin:4px 0 0;"><span x-text="$store.ui.lang==='en' ? 'On probation: confirm through' : 'Dalam percubaan: sahkan melalui'">On probation: confirm through</span> <a href="{{ route('app.screen', 'progression') }}?emp={{ $p->id }}&action=confirmation" style="color:var(--red);" x-text="$store.ui.lang==='en' ? 'Progression > Confirmation' : 'Kemajuan Kerjaya > Pengesahan'">Progression &gt; Confirmation</a>.</p></div>
-                        @else
-                            <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Confirmation date' : 'Tarikh pengesahan'">Confirmation date</span></label><input name="confirmed_at" type="date" value="{{ old('confirmed_at', $p->confirmed_at?->format('Y-m-d')) }}" style="{{ $fs }}" />@include('partials.hint', ['en' => 'The day this person was confirmed in the job. Changing it only corrects the record and the Confirmed row on the Timeline: status, salary, leave and past payslips stay as they are. To take back a confirmation made by mistake, use Undo confirmation under Progression > Confirmation.', 'ms' => 'Hari orang ini disahkan dalam jawatan. Mengubahnya hanya membetulkan rekod dan baris Disahkan pada Garis Masa: status, gaji, cuti dan slip gaji lalu kekal seperti sedia ada. Untuk membatalkan pengesahan yang tersilap, guna Batalkan pengesahan di Kemajuan Kerjaya > Pengesahan.'])</div>
-                        @endif
-                        <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Date of birth' : 'Tarikh lahir'">Date of birth</span></label><input name="date_of_birth" type="date" value="{{ old('date_of_birth', $p->date_of_birth?->format('Y-m-d')) }}" style="{{ $fs }}" /></div>
-                        @php $waOpts = ['office' => 'Office', 'client' => 'Client site', 'wfh' => 'Work from home', 'hybrid' => 'Hybrid']; @endphp
-                        <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Work arrangement' : 'Pengaturan kerja'">Work arrangement</span></label><select name="work_arrangement" style="{{ $fs }}">@foreach ($waOpts as $v => $l)<option value="{{ $v }}" @selected(old('work_arrangement', $p->work_arrangement ?? 'office') === $v)>{{ $l }}</option>@endforeach</select>@include('partials.hint', ['en' => 'Where this person clocks in. Client site location and hybrid office days are set on the Attendance Setup screen.', 'ms' => 'Di mana orang ini merekod kehadiran. Lokasi tapak klien dan hari pejabat hibrid ditetapkan pada skrin Persediaan Kehadiran.'])</div>
-                        {{-- Status moved to Job > Job record (Change status); the field stays in this form only because the server requires it. --}}
-                        <input type="hidden" name="status" value="{{ $p->status }}" />
-                        <button type="submit" class="uj-btn-primary" style="height:40px;font-size:13px;width:100%;padding:0 16px;display:flex;align-items:center;justify-content:center;margin-top:2px;flex-shrink:0;"><span x-text="$store.ui.lang==='en' ? 'Save changes' : 'Simpan perubahan'">Save changes</span></button>
-                    </div>
-                </form>
-
-                </div>
-            </div>
-            </template>
-        @endif
 
 
         @php
@@ -224,7 +181,7 @@
                     </template>
                 </ul>
             </div>
-            <div>
+            <div style="display:contents;">
                 <select class="uj-pg-select" data-group-select aria-label="Profile group" x-model="group" @change="go(group)" style="{{ $fs }}">
                     @foreach ($visibleGroups as $gKey => $gPanels)
                         @php [$gEn, $gMs] = \App\Support\ProfileGroups::GROUPS[$gKey]; @endphp
@@ -249,7 +206,7 @@
             @if ($personalGate ?? false)
                 {{-- Personal · Worksy personal information; Family · parents, spouse, children, dependents --}}
                 <div id="sec-personal" data-section="personal" x-show="has('personal')" x-cloak class="pf-stack">@include('partials.profile.personal-tab')</div>
-                <div id="sec-family" data-section="family" x-show="has('family')" x-cloak class="pf-stack">@include('partials.profile.family-tab')</div>
+                <div id="sec-family" data-section="family" x-show="has('family')" x-cloak class="pf-stack"><section class="uj-card pf-card" data-card="family"><div class="pf-sh"><h3>{!! \App\Support\ProfileText::l('Family and emergency', 'Keluarga dan kecemasan') !!}</h3></div><div class="uj-tab-stack" style="padding:0 20px 16px;">@include('partials.profile.family-tab')</div></section></div>
             @endif
 
             @if ($bankGate ?? false)
@@ -258,7 +215,7 @@
             @endif
             @if ($experienceGate ?? false)
                 {{-- Experience · TP3, previous employment, education, certificates, awards, languages, training, skills --}}
-                <div id="sec-experience" data-section="experience" x-show="has('experience')" x-cloak class="pf-stack">@include('partials.profile.experience-tab')</div>
+                <div id="sec-experience" data-section="experience" x-show="has('experience')" x-cloak class="pf-stack"><section class="uj-card pf-card" data-card="experience"><div class="pf-sh"><h3>{!! \App\Support\ProfileText::l('Experience and skills', 'Pengalaman dan kemahiran') !!}</h3></div><div class="uj-tab-stack" style="padding:0 20px 16px;">@include('partials.profile.experience-tab')</div></section></div>
             @endif
             @if ($workGate ?? false)
                 {{-- Work · work details, work location, assets --}}
@@ -266,7 +223,7 @@
             @endif
             @if ($attachmentGate ?? false)
                 {{-- Dokumen · the person's document folder (HR/management only), same as Peti Dokumen --}}
-                <div id="sec-attachment" data-section="attachment" x-show="has('attachment')" x-cloak class="pf-stack">@include('partials.profile.attachment-tab')</div>
+                <div id="sec-attachment" data-section="attachment" x-show="has('attachment')" x-cloak class="pf-stack"><section class="uj-card pf-card" data-card="documents"><div class="pf-sh"><h3>{!! \App\Support\ProfileText::l('Documents', 'Dokumen') !!}</h3></div><div style="padding:0 20px 16px;">@include('partials.profile.attachment-tab')</div></section></div>
             @endif
 
             {{-- Tasks · work items + assigned-tasks box with the Assign modal --}}
@@ -280,10 +237,10 @@
                     <div class="uj-row" style="display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--hairline-soft);">
                         <div style="flex:1;min-width:0;">
                             <div style="font-size:13.5px;color:var(--ink);font-weight:500;">{{ $w->title }}</div>
-                            <div style="font-size:11.5px;color:var(--muted);margin-top:2px;"><span style="color:{{ $tc }};font-weight:600;">{{ $tl }}</span>@if ($w->due_label) · {{ $w->due_label }}@endif</div>
+                            <div style="font-size:11.5px;color:var(--muted);margin-top:2px;"><span style="color:{{ $tc }};font-weight:600;">{!! T::state($w->type) !!}</span>@if ($w->due_label) · {{ $w->due_label }}@endif</div>
                         </div>
-                        @if ($w->priority)<span style="font-size:10.5px;font-weight:600;color:{{ $wPri[$w->priority] ?? 'var(--muted)' }};">{{ ucfirst($w->priority) }}</span>@endif
-                        <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:{{ $scol }};white-space:nowrap;"><span style="width:8px;height:8px;border-radius:50%;background:{{ $scol }};"></span>{{ $sl }}</span>
+                        @if ($w->priority)<span style="font-size:10.5px;font-weight:600;color:{{ $wPri[$w->priority] ?? 'var(--muted)' }};">{!! T::state($w->priority) !!}</span>@endif
+                        <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:{{ $scol }};white-space:nowrap;"><span style="width:8px;height:8px;border-radius:50%;background:{{ $scol }};"></span>{!! T::state($w->status) !!}</span>
                     </div>
                 @empty
                     <div style="padding:32px 20px;text-align:center;font-size:13px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'No work items in progress.' : 'Tiada item kerja sedang berjalan.'">No work items in progress.</div>
@@ -312,8 +269,8 @@
                             <div style="flex:1;min-width:0;">
                                 <div style="font-size:13px;color:var(--ink);font-weight:500;line-height:1.35;">{{ $t->title }}</div>
                                 <div style="font-size:11.5px;color:var(--muted);margin-top:3px;">
-                                    {{ $tlab }} · {{ $t->assignedBy?->name ?? '—' }}
-                                    @if ($t->due_at)<span style="color:{{ $overdue ? 'var(--error)' : 'var(--muted)' }};">· {{ $t->due_at->format('d M') }}{{ $overdue ? ' · overdue' : '' }}</span>@endif
+                                    {!! T::state($t->status) !!} · {{ $t->assignedBy?->name ?? '—' }}
+                                    @if ($t->due_at)<span style="color:{{ $overdue ? 'var(--error)' : 'var(--muted)' }};">· {!! T::dayMonth($t->due_at) !!}{!! $overdue ? ' · '.T::state('overdue') : '' !!}</span>@endif
                                 </div>
                             </div>
                         </div>
@@ -415,16 +372,16 @@
                                     $lrDecision = $leaveFacts?->decision($lr);
                                 @endphp
                                 <div style="font-size:13px;color:var(--ink);font-weight:500;">{{ $lr->leaveType?->name ?? '—' }}</div>
-                                <div style="font-size:11.5px;color:var(--muted);font-family:var(--font-mono);">{{ $lr->date_from?->format('d M') }} → {{ $lr->wholeDateTo()->format('d M Y') }} · {{ $trimD($lr->wholeDays()) }}d</div>
+                                <div style="font-size:11.5px;color:var(--muted);font-family:var(--font-mono);">{!! T::dayMonth($lr->date_from) !!} → {!! T::date($lr->wholeDateTo()) !!} · {{ $trimD($lr->wholeDays()) }}d</div>
                                 @if ($lrFrom)
                                     <div style="font-size:11.5px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'From balance:' : 'Daripada baki:'">From balance:</span> <span style="color:var(--ink);font-weight:500;" x-text="$store.ui.lang==='en' ? @js($lrFrom['en']) : @js($lrFrom['ms'])">{{ $lrFrom['en'] }}</span>
                                         @if ($lrFrom['early'])<span class="uj-stamp" data-tone="amber" style="white-space:normal;" x-text="$store.ui.lang==='en' ? '2027 leave, paid from 2026' : 'Cuti 2027, dibayar daripada baki 2026'">2027 leave, paid from 2026</span>@endif
                                     </div>
                                 @endif
                                 <div style="font-size:11.5px;color:var(--muted);">
-                                    <span x-text="$store.ui.lang==='en' ? 'Applied' : 'Dimohon'">Applied</span> {{ $lr->created_at?->format('d/m/Y') }}
+                                    <span x-text="$store.ui.lang==='en' ? 'Applied' : 'Dimohon'">Applied</span> {!! T::date($lr->created_at) !!}
                                     @if ($lrDecision)
-                                        · <span x-text="$store.ui.lang==='en' ? @js($lrDecision['en']) : @js($lrDecision['ms'])">{{ $lrDecision['en'] }}</span> {{ $lrDecision['at']?->format('d/m/Y') }}@if ($lrDecision['by']) <span x-text="$store.ui.lang==='en' ? 'by' : 'oleh'">by</span> {{ $lrDecision['by'] }}@endif
+                                        · <span x-text="$store.ui.lang==='en' ? @js($lrDecision['en']) : @js($lrDecision['ms'])">{{ $lrDecision['en'] }}</span> {!! T::date($lrDecision['at']) !!}@if ($lrDecision['by']) <span x-text="$store.ui.lang==='en' ? 'by' : 'oleh'">by</span> {{ $lrDecision['by'] }}@endif
                                     @endif
                                 </div>
                             </div>
@@ -448,7 +405,7 @@
                         @endphp
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $aDot }};"></span>
-                            <span style="font-size:12.5px;color:var(--ink);font-weight:500;min-width:54px;">{{ $a->date->format('d M') }}</span>
+                            <span style="font-size:12.5px;color:var(--ink);font-weight:500;min-width:54px;">{!! T::dayMonth($a->date) !!}</span>
                             <span style="font-size:12.5px;color:var(--body);font-family:var(--font-mono);">{{ $aIn }} → {{ $aOut }}</span>
                             @if ($aLate)<span style="font-size:10.5px;color:var(--amber);font-weight:600;margin-left:auto;"><span x-text="$store.ui.lang==='en' ? 'Late' : 'Lewat'">Late</span></span>@endif
                         </div>
@@ -466,7 +423,7 @@
                 @forelse ($p->kpiItems as $k)
                     <div style="padding:13px 20px;border-bottom:1px solid var(--hairline-soft);">
                         <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:7px;">
-                            <div style="min-width:0;"><div style="font-size:13.5px;color:var(--ink);font-weight:500;">{{ $k->title }}</div><div style="font-size:11px;color:var(--muted);text-transform:capitalize;">{{ $k->category }}</div></div>
+                            <div style="min-width:0;"><div style="font-size:13.5px;color:var(--ink);font-weight:500;">{{ $k->title }}</div><div style="font-size:11px;color:var(--muted);text-transform:capitalize;">{!! T::state($k->category) !!}</div></div>
                             <div style="text-align:right;white-space:nowrap;"><span style="font-size:12.5px;color:var(--ink);font-weight:600;font-family:var(--font-mono);">{{ $k->actual }}</span><span style="font-size:11.5px;color:var(--muted);"> / {{ $k->target }}</span></div>
                         </div>
                         <div style="display:flex;align-items:center;gap:8px;"><div class="uj-progress" style="flex:1;"><span style="width:{{ $k->progress }}%;background:{{ Amanahku::SWATCH[$k->status] ?? 'var(--success)' }};"></span></div><span style="font-size:11px;color:var(--muted);font-family:var(--font-mono);">{{ $k->progress }}%</span><span style="font-size:11px;color:var(--muted);">· w{{ $k->weight }}</span></div>
@@ -487,8 +444,8 @@
                     @forelse ($goals ?? [] as $g)
                         <div style="padding:11px 0;border-top:1px solid var(--hairline-soft);">
                             <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:6px;">
-                                <div style="min-width:0;"><div style="font-size:13.5px;color:var(--ink);font-weight:500;">{{ $g->title }}</div><div style="font-size:11px;color:var(--muted);text-transform:capitalize;">{{ $g->category }} · {{ $g->period }}</div></div>
-                                <span style="font-size:11px;font-weight:600;color:var(--muted);text-transform:capitalize;white-space:nowrap;">{{ $g->status }}</span>
+                                <div style="min-width:0;"><div style="font-size:13.5px;color:var(--ink);font-weight:500;">{{ $g->title }}</div><div style="font-size:11px;color:var(--muted);text-transform:capitalize;">{!! T::state($g->category) !!} · {{ $g->period }}</div></div>
+                                <span style="font-size:11px;font-weight:600;color:var(--muted);text-transform:capitalize;white-space:nowrap;">{!! T::state($g->status) !!}</span>
                             </div>
                             <div style="display:flex;align-items:center;gap:8px;"><div class="uj-progress" style="flex:1;"><span style="width:{{ $g->progress }}%;background:var(--success);"></span></div><span style="font-size:11px;color:var(--muted);font-family:var(--font-mono);">{{ $g->progress }}%</span></div>
                         </div>
@@ -508,7 +465,7 @@
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $r->acknowledged_at ? 'var(--success)' : 'var(--amber)' }};"></span>
                             <div style="flex:1;min-width:0;">
                                 <div style="font-size:13px;color:var(--ink);font-weight:500;">{{ $r->period_label ?? $r->cycle }}</div>
-                                <div style="font-size:11.5px;color:var(--muted);font-family:var(--font-mono);">{{ $r->review_date?->format('d M Y') }}</div>
+                                <div style="font-size:11.5px;color:var(--muted);font-family:var(--font-mono);">{!! T::date($r->review_date) !!}</div>
                             </div>
                             <span style="font-size:12.5px;color:var(--ink);font-weight:600;font-family:var(--font-mono);white-space:nowrap;">{{ $r->rating_label ?? $r->overall_rating }}</span>
                         </div>
@@ -527,10 +484,10 @@
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $probSt[$pr->status] ?? 'var(--muted)' }};"></span>
                             <div style="flex:1;min-width:0;">
-                                <div style="font-size:13px;color:var(--ink);font-weight:500;font-family:var(--font-mono);">{{ $pr->start_date?->format('d M Y') }} → {{ $pr->end_date?->format('d M Y') }}</div>
+                                <div style="font-size:13px;color:var(--ink);font-weight:500;font-family:var(--font-mono);">{!! T::date($pr->start_date) !!} → {!! T::date($pr->end_date) !!}</div>
                                 <div style="font-size:11.5px;color:var(--muted);">{{ $pr->length_days }} <span x-text="$store.ui.lang==='en' ? 'days' : 'hari'">days</span></div>
                             </div>
-                            <span style="font-size:11px;font-weight:600;color:{{ $probSt[$pr->status] ?? 'var(--muted)' }};text-transform:capitalize;white-space:nowrap;">{{ $pr->status }}</span>
+                            <span style="font-size:11px;font-weight:600;color:{{ $probSt[$pr->status] ?? 'var(--muted)' }};text-transform:capitalize;white-space:nowrap;">{!! T::state($pr->status) !!}</span>
                         </div>
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No probation record.' : 'Tiada rekod percubaan.'">No probation record.</p>
@@ -576,7 +533,7 @@
                                 @else
                                     <div style="font-size:13px;color:var(--ink);font-weight:500;font-family:var(--font-mono);">{{ $money($ps->net_pay) }}</div>
                                 @endif
-                                <div style="font-size:11.5px;color:var(--muted);">{{ $ps->created_at?->format('d M Y') }}</div>
+                                <div style="font-size:11.5px;color:var(--muted);">{!! T::date($ps->created_at) !!}</div>
                             </div>
                             <span style="font-size:11.5px;color:var(--muted);font-family:var(--font-mono);white-space:nowrap;"><span x-text="$store.ui.lang==='en' ? 'Gross' : 'Kasar'"></span> {{ $money($ps->gross) }}</span>
                         </div>
@@ -596,11 +553,11 @@
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $claimSt[$cl->status] ?? 'var(--muted)' }};"></span>
                             <div style="flex:1;min-width:0;">
                                 <div style="font-size:13px;color:var(--ink);font-weight:500;">{{ $cl->title ?? $cl->type }}</div>
-                                <div style="font-size:11.5px;color:var(--muted);font-family:var(--font-mono);">{{ $cl->date?->format('d M Y') }}</div>
+                                <div style="font-size:11.5px;color:var(--muted);font-family:var(--font-mono);">{!! T::date($cl->date) !!}</div>
                             </div>
                             <div style="text-align:right;white-space:nowrap;">
                                 <div style="font-size:13px;color:var(--ink);font-weight:600;font-family:var(--font-mono);">{{ $money($cl->amount) }}</div>
-                                <div style="font-size:11px;font-weight:600;color:{{ $claimSt[$cl->status] ?? 'var(--muted)' }};text-transform:capitalize;">{{ $cl->status }}</div>
+                                <div style="font-size:11px;font-weight:600;color:{{ $claimSt[$cl->status] ?? 'var(--muted)' }};text-transform:capitalize;">{!! T::state($cl->status) !!}</div>
                             </div>
                         </div>
                     @empty
@@ -618,12 +575,12 @@
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $loanSt[$ln->status] ?? 'var(--muted)' }};"></span>
                             <div style="flex:1;min-width:0;">
-                                <div style="font-size:13px;color:var(--ink);font-weight:500;text-transform:capitalize;">{{ $ln->type }}</div>
+                                <div style="font-size:13px;color:var(--ink);font-weight:500;text-transform:capitalize;">{!! T::state($ln->type) !!}</div>
                                 <div style="font-size:11.5px;color:var(--muted);">{{ $ln->installments }} <span x-text="$store.ui.lang==='en' ? 'installments' : 'ansuran'"></span></div>
                             </div>
                             <div style="text-align:right;white-space:nowrap;">
                                 <div style="font-size:13px;color:var(--ink);font-weight:600;font-family:var(--font-mono);">{{ $money($ln->amount) }}</div>
-                                <div style="font-size:11px;font-weight:600;color:{{ $loanSt[$ln->status] ?? 'var(--muted)' }};text-transform:capitalize;">{{ $ln->status }}</div>
+                                <div style="font-size:11px;font-weight:600;color:{{ $loanSt[$ln->status] ?? 'var(--muted)' }};text-transform:capitalize;">{!! T::state($ln->status) !!}</div>
                             </div>
                         </div>
                     @empty
@@ -641,10 +598,10 @@
                         <div class="uj-row" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--hairline-soft);">
                             <span style="flex-shrink:0;width:8px;height:8px;border-radius:50%;background:{{ $otSt[$ot->status] ?? 'var(--muted)' }};"></span>
                             <div style="flex:1;min-width:0;">
-                                <div style="font-size:13px;color:var(--ink);font-weight:500;font-family:var(--font-mono);">{{ $ot->ot_date?->format('d M Y') }}</div>
+                                <div style="font-size:13px;color:var(--ink);font-weight:500;font-family:var(--font-mono);">{!! T::date($ot->ot_date) !!}</div>
                                 <div style="font-size:11.5px;color:var(--muted);">{{ $ot->hours }}h · ×{{ $ot->rate_multiplier }}</div>
                             </div>
-                            <span style="font-size:11px;font-weight:600;color:{{ $otSt[$ot->status] ?? 'var(--muted)' }};text-transform:capitalize;white-space:nowrap;">{{ $ot->status }}</span>
+                            <span style="font-size:11px;font-weight:600;color:{{ $otSt[$ot->status] ?? 'var(--muted)' }};text-transform:capitalize;white-space:nowrap;">{!! T::state($ot->status) !!}</span>
                         </div>
                     @empty
                         <p style="font-size:12.5px;color:var(--muted);margin:0;" x-text="$store.ui.lang==='en' ? 'No overtime records.' : 'Tiada rekod kerja lebih masa.'">No overtime records.</p>

@@ -48,14 +48,18 @@ class PersonalRecordController extends Controller
         ];
         if ($isHr) {
             $rules += [
-                // The display name lives here now (one place to edit it); the header form is gone.
-                'name' => ['required', 'string', 'max:120'],
                 'nric' => ['nullable', 'string', 'max:20'],
                 'passport_no' => ['nullable', 'string', 'max:40'],
                 'passport_expiry' => ['nullable', 'date'],
                 'permit_no' => ['nullable', 'string', 'max:60'],
                 'permit_expiry' => ['nullable', 'date'],
             ];
+        }
+
+        // The display name lives here now (one place to edit it), for whoever may update staff (the permission the old header form needed).
+        $tenant = app(CurrentTenant::class)->get();
+        if ($isHr && $tenant && $request->user()?->canInTenant($tenant, 'staff.update')) {
+            $rules['name'] = ['required', 'string', 'max:120'];
         }
 
         $validator = validator($request->all(), $rules);

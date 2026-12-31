@@ -39,7 +39,7 @@
                         <div class="was">{!! T::l('Corrects the record only. To take back a confirmation, use Undo confirmation under Progression > Confirmation.', 'Hanya membetulkan rekod. Untuk membatalkan pengesahan, guna Batalkan pengesahan di Kemajuan Kerjaya > Pengesahan.') !!}</div></div>
                 @endif
                 <div class="pf-f"><label>{!! T::l('Work arrangement', 'Pengaturan kerja') !!}</label>
-                    <select name="work_arrangement">@foreach ($waOpts as $v => [$wEn, $wMs])<option value="{{ $v }}" @selected(old('work_arrangement', $p->work_arrangement ?? 'office') === $v)>{{ $wEn }}</option>@endforeach</select></div>
+                    <select name="work_arrangement">@foreach ($waOpts as $v => [$wEn, $wMs])<option value="{{ $v }}" @selected(old('work_arrangement', $p->work_arrangement ?? 'office') === $v) x-text="$store.ui.lang==='en' ? @js($wEn) : @js($wMs)">{{ $wEn }}</option>@endforeach</select></div>
             </div>
             @include('partials.profile.employment-form-fields', ['e' => $p, 'canSeeSalary' => $canSeeSalary ?? false, 'inCard' => true, 'fs' => ''])
             @include('partials.profile.card-bar', ['close' => 'editEmployment = false'])

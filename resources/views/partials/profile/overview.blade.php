@@ -24,8 +24,7 @@
     @include('partials.profile.fill-card')
     <div class="pf-g2">
         <section class="uj-card pf-card" data-card="sekilas">
-            <div class="pf-sh"><h3>{!! T::l('At a glance', 'Sekilas') !!}</h3>
-                @if ($canEdit)<button type="button" class="uj-btn-ghost pf-btn sm" @click="edit = true" data-interim-edit>{!! T::l('Edit', 'Sunting') !!}</button>@endif</div>
+            <div class="pf-sh"><h3>{!! T::l('At a glance', 'Sekilas') !!}</h3></div>
             <dl class="pf-rows">
                 @foreach ($sekilas as $r)<div class="pf-r"><dt>{!! T::l($r['en'], $r['ms']) !!}</dt><dd>{{ $r['value'] }}</dd></div>@endforeach
             </dl>

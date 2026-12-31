@@ -85,4 +85,34 @@ final class ProfileText
 
         return $pair ? self::l($pair[0], $pair[1]) : new HtmlString('—');
     }
+
+    /** A date as "12 Jan" / "12 Jan" with the Malay month name. */
+    public static function dayMonth(?DateTimeInterface $date): HtmlString
+    {
+        if ($date === null) {
+            return new HtmlString('—');
+        }
+        $m = (int) $date->format('n') - 1;
+
+        return self::l($date->format('j').' '.self::MONTHS_EN[$m], $date->format('j').' '.self::MONTHS_MS[$m]);
+    }
+
+    /** The word for a request, task, goal or probation state (and a few related short words), in both languages. */
+    public static function state(?string $value): HtmlString
+    {
+        $words = [
+            'todo' => ['To do', 'Belum mula'], 'prog' => ['In progress', 'Sedang berjalan'], 'in_progress' => ['In progress', 'Sedang berjalan'], 'review' => ['In review', 'Dalam semakan'],
+            'done' => ['Done', 'Selesai'], 'completed' => ['Completed', 'Selesai'], 'not_started' => ['Not started', 'Belum mula'],
+            'approved' => ['Approved', 'Diluluskan'], 'pending' => ['Pending', 'Menunggu'], 'verified' => ['Verified', 'Disahkan pengurus'], 'submitted' => ['Submitted', 'Dihantar'],
+            'rejected' => ['Rejected', 'Ditolak'], 'cancelled' => ['Cancelled', 'Dibatalkan'], 'draft' => ['Draft', 'Draf'],
+            'active' => ['Active', 'Aktif'], 'confirmed' => ['Confirmed', 'Disahkan'], 'extended' => ['Extended', 'Dilanjutkan'], 'terminated' => ['Ended', 'Ditamatkan'],
+            'assignment' => ['Assignment', 'Tugasan'], 'task' => ['Task', 'Tugas'], 'adhoc' => ['Ad hoc', 'Ad hoc'],
+            'high' => ['High', 'Tinggi'], 'medium' => ['Medium', 'Sederhana'], 'low' => ['Low', 'Rendah'],
+            'results' => ['Results', 'Hasil'], 'execution' => ['Execution', 'Pelaksanaan'], 'behaviour' => ['Behaviour', 'Tingkah laku'], 'development' => ['Development', 'Pembangunan'],
+            'loan' => ['Loan', 'Pinjaman'], 'advance' => ['Advance', 'Pendahuluan'], 'overdue' => ['overdue', 'tertunggak'],
+        ];
+        $pair = $words[$value ?? ''] ?? null;
+
+        return $pair ? self::l($pair[0], $pair[1]) : new HtmlString(e(ucfirst((string) $value)));
+    }
 }

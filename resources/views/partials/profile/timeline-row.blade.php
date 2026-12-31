@@ -18,7 +18,7 @@
     };
     $snap = $row->snapshot ?? [];
     if (! ($canSeeSalary ?? false)) {
-        unset($snap['basic_salary']);
+        unset($snap['basic_salary'], $snap['pay_mode']);
     }
     // Payment term and method are the person's, HR's and the directors' only, in the history too.
     if (! (($canSeeSalary ?? false) || ($canSeePaymentTerms ?? false))) {
