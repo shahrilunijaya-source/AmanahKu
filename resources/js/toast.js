@@ -79,11 +79,15 @@ export function registerToast(Alpine) {
         timeout: 2000,
         action: null,
         corner: false,
+        // Optional quiet line under the title: `{ en, ms, link_en, link_ms, url }`. A card
+        // with the line never closes by itself (no countdown bar either): only OK closes it.
+        line: null,
         _timer: null,
 
-        show({ title, body = '', tone = 'success', timeout = 2000, action = null, corner = false }) {
+        show({ title, body = '', tone = 'success', timeout = 2000, action = null, corner = false, line = null }) {
             clearTimeout(this._timer);
-            Object.assign(this, { title, body, tone, timeout, action, corner, open: true });
+            if (line) timeout = 0;
+            Object.assign(this, { title, body, tone, timeout, action, corner, line, open: true });
             this.seq++;
             if (timeout > 0) this._timer = setTimeout(() => this.close(), timeout);
         },

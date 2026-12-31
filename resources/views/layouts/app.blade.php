@@ -589,7 +589,7 @@
         {{-- A punch is the one save staff must be sure of, so it gets the centered popup.
              Not on a holiday-eve clock-out: that full-screen greeting already says it. --}}
         @if (session('clock_ok') && ! session('holiday_eve'))
-        Alpine.store('notice').show({ title: @js(session('clock_ok')) });
+        Alpine.store('notice').show({ title: @js(session('clock_ok')) @if (session('clock_reminder')), line: @js(session('clock_reminder')) @endif });
         @endif
 
         // Deploy watcher. A release that ships new JS/CSS changes the Vite manifest hash,

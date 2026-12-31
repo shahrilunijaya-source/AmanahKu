@@ -910,3 +910,13 @@ test('a successful Submit day or save fires ts-saved, so the Review tab knows to
         Object.assign(globalThis, saved);
     }
 });
+
+test('init() opens on the day a reminder link names (?day=), when that day is in the week', () => {
+    const c = makeComponent({ days: 5, focusDay: THURSDAY });
+    c.init();
+    expect(c.selected).toBe(THURSDAY);
+
+    const outside = makeComponent({ days: 5, focusDay: '2026-09-01' });
+    outside.init();
+    expect(outside.selected).not.toBe('2026-09-01');
+});

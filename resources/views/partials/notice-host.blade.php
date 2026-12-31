@@ -31,6 +31,11 @@
             style="font-size:18px;font-weight:600;color:var(--ink);margin:0 0 8px;letter-spacing:-0.3px;"></h2>
         <p x-show="$store.notice.body" x-text="$store.notice.body"
            style="font-size:14px;color:var(--muted);margin:0 0 20px;line-height:1.5;"></p>
+        {{-- Quiet timesheet line (clock card only). Canvas strip, no icon, no fill; OK stays the one loud button. --}}
+        <div x-show="$store.notice.line" x-cloak role="status" class="uj-notice-line">
+            <p x-text="$store.ui.lang === 'en' ? $store.notice.line?.en : $store.notice.line?.ms"></p>
+            <a :href="$store.notice.line?.url" x-text="$store.ui.lang === 'en' ? $store.notice.line?.link_en : $store.notice.line?.link_ms"></a>
+        </div>
         {{-- Labels never wrap; when the pair does not fit (BM on a phone) the buttons stack,
              and wrap-reverse puts the main one on top. --}}
         <div style="display:flex;flex-wrap:wrap-reverse;gap:10px;justify-content:center;margin-top:12px;">
