@@ -43,7 +43,7 @@
 <div x-data="{ open: {{ (($open ?? false) || $failed) ? 'true' : 'false' }} }" data-history-row style="border-top:1px solid var(--hairline-soft);">
     <button type="button" @click="open = !open" :aria-expanded="open ? 'true' : 'false'" class="pf-li" style="width:100%;text-align:left;background:none;border:0;cursor:pointer;">
         <span class="d">{!! \App\Support\ProfileText::date($row->effective_on) !!}</span>
-        <span class="t"><span class="t1">{!! $L(...($titles[$row->type] ?? [ucfirst($row->type), ucfirst($row->type)])) !!}@if ($updateType) <span style="font-size:12px;font-weight:500;color:var(--muted);margin-left:8px;">· {!! $L(...$updateType) !!}</span>@endif @if ($takenBack) <span style="display:inline-block;font-size:11px;font-weight:600;color:var(--red);border:1px solid var(--red);border-radius:6px;padding:2px 8px;margin-left:8px;vertical-align:middle;">{!! $L('Taken back', 'Dibatalkan') !!}</span>@endif</span>@if ($changedEn !== '')<span class="t2" style="display:block;">{!! $L($changedEn, $changedMs) !!}</span>@endif</span>
+        <span class="t" style="min-width:0;overflow-wrap:anywhere;"><span class="t1">{!! $L(...($titles[$row->type] ?? [ucfirst($row->type), ucfirst($row->type)])) !!}@if ($updateType) <span style="font-size:12px;font-weight:500;color:var(--muted);margin-left:8px;">· {!! $L(...$updateType) !!}</span>@endif @if ($takenBack) <span style="display:inline-block;font-size:11px;font-weight:600;color:var(--red);border:1px solid var(--red);border-radius:6px;padding:2px 8px;margin-left:8px;vertical-align:middle;">{!! $L('Taken back', 'Dibatalkan') !!}</span>@endif</span>@if ($changedEn !== '')<span class="t2" style="display:block;">{!! $L($changedEn, $changedMs) !!}</span>@endif</span>
         <svg class="pf-ico" viewBox="0 0 24 24" aria-hidden="true" :style="open ? 'transform:rotate(90deg)' : ''"><path d="M9 6l6 6-6 6"/></svg>
     </button>
     <div x-show="open" x-cloak style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 32px;padding:4px 20px 16px;">
@@ -56,7 +56,7 @@
                     <div style="font-size:13px;color:var(--ink);">{{ $fmt($k, $val) }}</div>
                 </div>
             @endforeach
-            @if ($row->remark)<div style="grid-column:1/-1;font-size:12.5px;color:var(--body);">{{ $row->remark }}</div>@endif
+            @if ($row->remark)<div style="grid-column:1/-1;font-size:12.5px;color:var(--body);min-width:0;overflow-wrap:anywhere;">{{ $row->remark }}</div>@endif
             @if ($editable ?? false)
                 <div style="grid-column:1/-1;" x-data="{ editing: {{ $failed ? 'true' : 'false' }} }">
                     <div x-show="!editing"><button type="button" @click="editing = true" title="Correct this record" aria-label="Correct this record" style="display:inline-flex;align-items:center;gap:6px;background:transparent;border:0;padding:0;cursor:pointer;font-size:12px;color:var(--info);">
