@@ -76,6 +76,7 @@ a.pf-li:hover{background:#fbfbf9}
 @media (max-width:760px){
  .pf-g2{display:flex;flex-direction:column}
  .pf-hero{padding:16px}.pf-acts{margin-left:0;width:100%}.pf-btn,.pf-btn.sm{height:44px}
+ .pf-find{min-height:44px;height:44px;box-sizing:border-box}.pf-nav select,[data-group-select]{min-height:44px;height:44px;box-sizing:border-box}
  main button:not(.pf-li),main .uj-btn-ghost,main .uj-btn-primary,[data-profile-back],.uj-guide-trigger{min-height:44px}
  .pf-acts>div>button{height:44px!important}
  .pf-acts.one-line{flex-wrap:nowrap}.pf-acts.one-line>*{flex:1 1 0;min-width:0}.pf-acts.one-line .pf-btn,.pf-acts.one-line>div>button{width:100%;padding:0 6px!important;font-size:12px!important;justify-content:center;white-space:normal;line-height:1.15;text-align:center;gap:4px!important}.pf-acts.one-line{gap:6px}
@@ -98,7 +99,7 @@ a.pf-li:hover{background:#fbfbf9}
 .pf-tabs button:focus-visible,.pf-find:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 .pf-tabs .n{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:var(--amber-tint);border:1px solid var(--amber-line);color:var(--amber-ink);font-size:12px;font-weight:700}
 .pf-find{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;border:1px solid var(--hairline);border-radius:10px;background:#fff;color:var(--muted);margin-left:auto;min-width:240px;flex:0 1 292px}
-.pf-find input{flex:1;min-width:0;height:42px;border:0;outline:0;background:none;font:inherit;font-size:13.5px;color:var(--ink)}
+.pf-find input{flex:1;min-width:0;height:42px;min-height:42px;border:0;outline:0;background:none;font:inherit;font-size:13.5px;color:var(--ink)}
 @media (min-width:1400px){.pf-nav{flex-wrap:nowrap}.pf-tabs{flex-wrap:nowrap}}
 @media (max-width:720px){.pf-find{margin-left:0;flex:1 1 100%;min-width:0}}
 </style>
