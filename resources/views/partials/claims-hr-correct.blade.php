@@ -1,12 +1,19 @@
 {{-- HR's Correct / Cancel for one approved claim, inside its folded detail (Approvals settled
      rows and the All claims ledger), so the row itself never shifts. HR only, never on their
      own claim. A claim in a finalised or paid payroll shows the way out instead of buttons.
-     ClaimCorrectionController checks all of it again.
+     ClaimCorrectionController checks all of it again. Anyone else who opens an approved claim
+     sees one quiet line saying who can change it (item 1304: only HR, rights unchanged).
 
-     Params: $c (Claim). Shared: $hrCorrects, $claimPayroll, $claimOverrides. --}}
+     Params: $c (Claim). Shared: $hrCorrects, $hrRole, $claimPayroll, $claimOverrides. --}}
 @php
-    $mayAct = ($hrCorrects ?? false) && in_array($c->status, ['approved', 'paid'], true)
-        && request()->attributes->get('employee')?->id !== $c->employee_id;
+    $ownClaim = request()->attributes->get('employee')?->id === $c->employee_id;
+    $mayAct = ($hrCorrects ?? false) && in_array($c->status, ['approved', 'paid'], true) && ! $ownClaim;
+    $whoMay = match (true) {
+        $mayAct || $c->status !== 'approved' => null,
+        ! ($hrRole ?? false) => ['Only HR can correct or cancel this claim.', 'Hanya HR boleh betulkan atau batalkan tuntutan ini.'],
+        $ownClaim => ['Another HR person must change your own claim.', 'HR lain perlu mengubah tuntutan anda sendiri.'],
+        default => ['You need access to all staff to change this claim.', 'Anda perlu akses kepada semua staf untuk mengubah tuntutan ini.'],
+    };
     if ($mayAct) {
         $hrRun = (($claimPayroll ?? [])[$c->id] ?? [])['run'] ?? null;
         $runMs = $hrRun ? (($m = \Illuminate\Support\Carbon::createFromFormat('!Y-m', $hrRun->period))->format('F Y') === $hrRun->label ? $m->locale('ms')->translatedFormat('F Y') : $hrRun->label) : null;
@@ -66,6 +73,10 @@
             </dialog>
         @endif
     </div>
+@elseif ($whoMay)
+    <div class="uj-hrc" data-hr-who-may><p class="uj-hrc-out" x-text="$store.ui.lang==='en' ? @js($whoMay[0]) : @js($whoMay[1])">{{ $whoMay[0] }}</p></div>
+@endif
+@if ($mayAct || $whoMay)
     @once
         <style>
             .uj-hrc { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline-soft); }
