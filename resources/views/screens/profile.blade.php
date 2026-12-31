@@ -56,7 +56,7 @@
         $stColor = ['active' => 'var(--success)', 'probation' => 'var(--amber)', 'on_leave' => 'var(--muted)', 'resigned' => 'var(--error)'][$p->status] ?? 'var(--success)';
         $fs = 'height:38px;padding:0 11px;border:1px solid var(--hairline);border-radius:8px;font-size:13px;background:#fff;color:var(--ink);outline:none;width:100%;';
     @endphp
-    <div x-data="{ edit: {{ ($errors->any() && ! $errors->has('effective_on') && ! in_array(session('form'), ['personal', 'family', 'bank', 'work', 'asset'], true) && ! str_starts_with((string) session('form'), 'experience:')) ? 'true' : 'false' }}, editEmployment: {{ $errors->has('effective_on') ? 'true' : 'false' }}, editPersonal: {{ ($errors->any() && session('form') === 'personal') ? 'true' : 'false' }}, editBank: {{ ($errors->any() && session('form') === 'bank') ? 'true' : 'false' }} || (new URLSearchParams(location.search).get('edit') === 'bank' && (history.replaceState(null, '', location.href.replace('&edit=bank', '')), true)), editWork: {{ ($errors->any() && session('form') === 'work') ? 'true' : 'false' }} }" style="display:flex;flex-direction:column;gap:16px;">
+    <div x-data="{ editStatus: {{ $errors->has('status') ? 'true' : 'false' }}, edit: {{ ($errors->any() && ! $errors->has('status') && ! $errors->has('effective_on') && ! in_array(session('form'), ['personal', 'family', 'bank', 'work', 'asset'], true) && ! str_starts_with((string) session('form'), 'experience:')) ? 'true' : 'false' }}, editEmployment: {{ $errors->has('effective_on') ? 'true' : 'false' }}, editPersonal: {{ ($errors->any() && session('form') === 'personal') ? 'true' : 'false' }}, editBank: {{ ($errors->any() && session('form') === 'bank') ? 'true' : 'false' }} || (new URLSearchParams(location.search).get('edit') === 'bank' && (history.replaceState(null, '', location.href.replace('&edit=bank', '')), true)), editWork: {{ ($errors->any() && session('form') === 'work') ? 'true' : 'false' }} }" style="display:flex;flex-direction:column;gap:16px;">
 
         {{-- Cover controls. The cover picture itself is the full-width hero yielded in
              the layout (see @section('hero') above); this band only carries the pills. --}}
@@ -95,6 +95,7 @@
                     @include('partials.flower-give', ['employee' => $p, 'flowersLeft' => $flowersLeft ?? 0, 'alreadyGaveThisMonth' => $alreadyGaveThisMonth ?? false])
                 @endif
                 @if ($canEdit)<button type="button" @click="edit = true" class="uj-btn-ghost" style="height:38px;padding:0 16px;font-size:13px;"><span x-text="$store.ui.lang==='en' ? 'Edit' : 'Sunting'">Edit</span></button>@endif
+                @if ($canEdit)@include('partials.profile.account-actions')@endif
                 <a href="{{ route('app.screen', 'orgchart') }}" class="uj-btn-ghost" style="height:38px;padding:0 16px;font-size:13px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;"><span x-text="$store.ui.lang==='en' ? 'Org chart' : 'Carta organisasi'">Org chart</span></a>
             </div>
             @if ($isOwn)
@@ -156,74 +157,12 @@
                         <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Date of birth' : 'Tarikh lahir'">Date of birth</span></label><input name="date_of_birth" type="date" value="{{ old('date_of_birth', $p->date_of_birth?->format('Y-m-d')) }}" style="{{ $fs }}" /></div>
                         @php $waOpts = ['office' => 'Office', 'client' => 'Client site', 'wfh' => 'Work from home', 'hybrid' => 'Hybrid']; @endphp
                         <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Work arrangement' : 'Pengaturan kerja'">Work arrangement</span></label><select name="work_arrangement" style="{{ $fs }}">@foreach ($waOpts as $v => $l)<option value="{{ $v }}" @selected(old('work_arrangement', $p->work_arrangement ?? 'office') === $v)>{{ $l }}</option>@endforeach</select>@include('partials.hint', ['en' => 'Where this person clocks in. Client site location and hybrid office days are set on the Attendance Setup screen.', 'ms' => 'Di mana orang ini merekod kehadiran. Lokasi tapak klien dan hari pejabat hibrid ditetapkan pada skrin Persediaan Kehadiran.'])</div>
-                        @if ($p->status === 'resigned')
-                            {{-- Resigned is left only through Rehire; the server keeps it whatever is posted. --}}
-                            <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Status' : 'Status'">Status</span></label><input type="hidden" name="status" value="resigned" /><p style="font-size:13px;color:var(--ink);margin:0;"><span x-text="$store.ui.lang==='en' ? 'Resigned' : 'Berhenti'">Resigned</span></p><p style="font-size:11.5px;color:var(--muted);margin:4px 0 0;"><span x-text="$store.ui.lang==='en' ? 'To bring them back, use' : 'Untuk mengambil semula, guna'">To bring them back, use</span> <a href="{{ route('app.screen', 'progression') }}?emp={{ $p->id }}&action=rehire" style="color:var(--red);" x-text="$store.ui.lang==='en' ? 'Progression > Rehire' : 'Kemajuan Kerjaya > Ambil Semula'">Progression &gt; Rehire</a>.</p></div>
-                        @else
-                            <div x-data="{ st: @js(old('status', $p->status)) }"><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Status' : 'Status'">Status</span></label><select name="status" x-model="st" style="{{ $fs }}">@foreach (array_diff_key($stOpts, ['resigned' => 1]) as $v => $l)<option value="{{ $v }}" @selected(old('status', $p->status) === $v)>{{ $l }}</option>@endforeach</select>@if ($p->status !== 'probation' && $p->confirmed_at)<p x-show="st === 'probation'" x-cloak data-undo-note style="font-size:11.5px;line-height:1.45;color:var(--amber-ink);background:var(--amber-tint);border:1px solid var(--amber-line);border-radius:8px;padding:8px 10px;margin:8px 0 0;"><span style="display:flex;gap:8px;align-items:flex-start;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;margin-top:2px;"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4M12 8h.01"></path></svg><span x-text="$store.ui.lang==='en' ? {{ json_encode('Saving as Probation removes the confirmation date '.$p->confirmed_at->format('d/m/Y').'. The Timeline keeps the record, shown as taken back.') }} : {{ json_encode('Menyimpan sebagai Percubaan membuang tarikh pengesahan '.$p->confirmed_at->format('d/m/Y').'. Garis Masa menyimpan rekod itu, ditunjukkan sebagai dibatalkan.') }}">Saving as Probation removes the confirmation date {{ $p->confirmed_at->format('d/m/Y') }}. The Timeline keeps the record, shown as taken back.</span></span></p>@endif</div>
-                        @endif
+                        {{-- Status moved to Job > Job record (Change status); the field stays in this form only because the server requires it. --}}
+                        <input type="hidden" name="status" value="{{ $p->status }}" />
                         <button type="submit" class="uj-btn-primary" style="height:40px;font-size:13px;width:100%;padding:0 16px;display:flex;align-items:center;justify-content:center;margin-top:2px;flex-shrink:0;"><span x-text="$store.ui.lang==='en' ? 'Save changes' : 'Simpan perubahan'">Save changes</span></button>
                     </div>
                 </form>
 
-                {{-- Login/password/archive actions — separate forms so they never nest inside the edit form above. --}}
-                <div style="padding:16px 20px 20px;border-top:1px solid var(--hairline);flex-shrink:0;">
-                    @if ($p->email && ! $p->user_id)
-                        <form method="post" action="{{ route('members.create-login', $p) }}" style="margin-top:8px;">
-                            @csrf
-                            <button type="submit" class="uj-btn-ghost" style="height:38px;font-size:12.5px;width:100%;"><span x-text="$store.ui.lang==='en' ? 'Create login' : 'Cipta login'">Create login</span></button>
-                            <p style="font-size:11px;color:var(--muted);margin:6px 0 0;"><span x-text="$store.ui.lang==='en' ? 'Sends an email invite to this address to activate the account and set a password.' : 'Menghantar jemputan emel ke alamat ini untuk mengaktifkan akaun dan menetapkan kata laluan.'"></span></p>
-                        </form>
-                    @elseif ($p->user_id)
-                        <p style="font-size:11px;color:var(--muted);margin-top:8px;"><span x-text="$store.ui.lang==='en' ? 'This person already has a login.' : 'Orang ini sudah ada login.'">This person already has a login.</span></p>
-                        @if ($payRoleLocked ?? false)
-                        <p data-pay-role-locked style="font-size:11px;color:var(--muted);margin-top:8px;"><span x-text="$store.ui.lang==='en' ? 'Password reset and invites for an HR or director are done by HR or a director only, because the role gives access to everyone\'s pay.' : 'Set semula kata laluan dan jemputan untuk HR atau pengarah hanya dilakukan oleh HR atau pengarah, kerana peranan itu memberi akses kepada gaji semua orang.'">Password reset and invites for an HR or director are done by HR or a director only.</span></p>
-                        @else
-                        {{-- Never activated: the invite is queued mail and can be lost without a trace, so HR needs a way to send it again (see MemberController::resendInvite). --}}
-                        @if ($p->user?->password_change_required)
-                            <form method="post" action="{{ route('members.resend-invite', $p) }}" style="margin-top:8px;">
-                                @csrf
-                                <button type="submit" class="uj-btn-ghost" style="height:38px;font-size:12.5px;width:100%;"><span x-text="$store.ui.lang==='en' ? 'Resend invite' : 'Hantar semula jemputan'">Resend invite</span></button>
-                                <p style="font-size:11px;color:var(--muted);margin:6px 0 0;"><span x-text="$store.ui.lang==='en' ? 'This person has not activated their account yet. Sends a fresh invite email; any earlier invite stops working.' : 'Orang ini belum mengaktifkan akaun mereka. Menghantar emel jemputan baharu; jemputan terdahulu berhenti berfungsi.'"></span></p>
-                            </form>
-                        @endif
-                        {{-- Reset password: mints a fresh one-time password shown to HR once (see MemberController::resetPassword). The employee must change it on next sign-in. --}}
-                        <form method="post" action="{{ route('members.reset-password', $p) }}"
-                              @submit.prevent="$store.ask.form($el, { title: $store.ui.lang==='en' ? @js('Reset the password for '.$p->name.'? A new one-time password will be shown to you and they must change it on next sign-in.') : @js('Set semula kata laluan '.$p->name.'? Kata laluan sekali guna baharu akan dipaparkan kepada anda dan mereka mesti menukarnya semasa log masuk seterusnya.') })"
-                              style="margin-top:8px;">
-                            @csrf
-                            <button type="submit" class="uj-btn-ghost" style="height:38px;font-size:12.5px;width:100%;"><span x-text="$store.ui.lang==='en' ? 'Reset password' : 'Set semula kata laluan'">Reset password</span></button>
-                            <p style="font-size:11px;color:var(--muted);margin:6px 0 0;"><span x-text="$store.ui.lang==='en' ? 'Generates a new one-time password shown to you once. The employee must set their own password on next sign-in.' : 'Menjana kata laluan sekali guna baharu yang dipaparkan kepada anda sekali sahaja. Pekerja mesti menetapkan kata laluan sendiri semasa log masuk seterusnya.'"></span></p>
-                        </form>
-                        @endif
-                    @endif
-                    {{-- Payroll only (HR/director): still paid, hidden from attendance, timesheets and reports. See EmployeeController::payrollOnly. --}}
-                    @if ($canSetPayrollOnly ?? false)
-                        <form method="post" action="{{ route('employees.payroll-only', $p) }}" x-data="{ on: {{ $p->payroll_only ? 'true' : 'false' }} }" style="margin-top:8px;padding:12px;border:1px solid var(--hairline);border-radius:8px;">
-                            @csrf
-                            <input type="hidden" name="payroll_only" :value="on ? 1 : 0" />
-                            <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;">
-                                <input type="checkbox" x-model="on" style="margin-top:3px;" />
-                                <span>
-                                    <b style="display:block;font-size:13px;color:var(--ink);" x-text="$store.ui.lang==='en' ? 'Payroll only' : 'Gaji sahaja'">Payroll only</b>
-                                    <small style="font-size:11.5px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'Still paid every month, but hidden from attendance, timesheets and reports. No clock-in reminders, never late or absent.' : 'Masih dibayar setiap bulan, tetapi disembunyikan daripada kehadiran, lembaran masa dan laporan. Tiada peringatan clock-in, tidak dikira lewat atau tidak hadir.'">Still paid every month, but hidden from attendance, timesheets and reports.</small>
-                                </span>
-                            </label>
-                            <div x-show="on && {{ $p->payroll_only ? 'false' : 'true' }}" x-cloak style="margin-top:8px;">
-                                <label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;"><span x-text="$store.ui.lang==='en' ? 'Reason (goes into the audit log)' : 'Sebab (direkod dalam log audit)'">Reason (goes into the audit log)</span></label>
-                                <input name="reason" type="text" maxlength="255" :required="on && {{ $p->payroll_only ? 'false' : 'true' }}" style="{{ $fs }}" />
-                            </div>
-                            <button type="submit" x-show="on !== {{ $p->payroll_only ? 'true' : 'false' }}" x-cloak class="uj-btn-ghost" style="height:34px;font-size:12.5px;width:100%;margin-top:8px;"><span x-text="$store.ui.lang==='en' ? 'Save' : 'Simpan'">Save</span></button>
-                        </form>
-                    @endif
-                    {{-- Archive (soft-delete): hides the person from the directory; history kept, restorable. Separate form so it never nests inside the edit form. --}}
-                    <form method="post" action="{{ route('employees.destroy', $p) }}"
-                          @submit.prevent="$store.ask.form($el, { title: $store.ui.lang==='en' ? @js('Archive '.$p->name.'?') : @js('Arkib '.$p->name.'?'), body: $store.ui.lang==='en' ? 'They will be removed from the directory. Their history is kept and they can be restored.' : 'Mereka akan dikeluarkan dari direktori. Sejarah dikekalkan dan boleh dipulihkan.', ok: $store.ui.lang==='en' ? 'Archive' : 'Arkib' })"
-                          style="margin-top:8px;">
-                        @csrf
-                        <button type="submit" class="uj-btn-ghost" style="height:38px;font-size:12.5px;width:100%;color:var(--red);border-color:var(--red);"><span x-text="$store.ui.lang==='en' ? 'Archive staff' : 'Arkib staf'">Archive staff</span></button>
-                    </form>
-                </div>
                 </div>
             </div>
             </template>
@@ -235,8 +174,12 @@
             @if ($kpiGate ?? false)
             <div class="uj-card" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'KPI · H1' : 'KPI · H1'">KPI · H1</span></div><div class="uj-stat-value" style="font-size:22px;color:var(--success);">{{ $p->kpi_pct }}%</div></div>
             @endif
-            <div class="uj-card" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Workload' : 'Beban kerja'">Workload</span></div><div style="font-size:15px;font-weight:600;color:{{ Amanahku::SWATCH[$p->workload] }};margin-top:5px;">● {{ $p->workload_label }}</div></div>
             <div class="uj-card" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Open tasks' : 'Tugas terbuka'">Open tasks</span></div><div class="uj-stat-value" style="font-size:22px;">{{ $p->workItems->whereIn('status', ['todo','prog','review'])->count() }}</div></div>
+            @if ($viewedCompletion ?? null)
+            <div class="uj-card" data-fact="completion" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Profile complete' : 'Profil lengkap'">Profile complete</span></div><div class="uj-stat-value" style="font-size:22px;">{{ $viewedCompletion['pct'] }}%</div></div>
+            @else
+            <div class="uj-card" data-fact="status" style="flex:1;min-width:120px;padding:16px;"><div class="uj-stat-label"><span x-text="$store.ui.lang==='en' ? 'Status' : 'Status'">Status</span></div><div style="font-size:15px;font-weight:600;color:{{ $stColor }};margin-top:5px;">{{ $stOpts[$p->status] ?? ucfirst($p->status) }}@if ($p->status === 'probation' && $p->confirmed_at === null) <span style="font-weight:400;font-size:12px;color:var(--muted);"><span x-text="$store.ui.lang==='en' ? 'not confirmed' : 'belum disahkan'">not confirmed</span></span>@endif</div></div>
+            @endif
         </div>
 
         {{-- Wall (CR-13 wishes + CR-23 flowers): everything this person has received,
@@ -427,6 +370,9 @@
 
             {{-- Tasks · work items + assigned-tasks box with the Assign modal --}}
             <div id="sec-work" data-section="work" x-show="has('work')" x-cloak style="padding:6px 0;">@include('partials.profile.section-head', ['k' => 'work'])
+                <div data-workload-row style="display:flex;gap:28px;flex-wrap:wrap;padding:12px 20px 4px;font-size:13px;color:var(--muted);">
+                    <span><span x-text="$store.ui.lang==='en' ? 'Workload' : 'Beban kerja'">Workload</span>: <b style="color:{{ Amanahku::SWATCH[$p->workload] }};">● {{ $p->workload_label }}</b></span>
+                </div>
                 <div class="uj-section-head" style="margin:14px 20px 6px;"><span x-text="$store.ui.lang==='en' ? 'Work items' : 'Item kerja'">Work items</span></div>
                 @forelse ($wItems as $w)
                     @php [$tl, $tc] = $wTag[$w->type] ?? ['Task', 'var(--info)']; [$sl, $scol] = $wStatus[$w->status] ?? ['—', 'var(--muted)']; @endphp

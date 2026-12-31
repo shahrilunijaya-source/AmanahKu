@@ -33,6 +33,7 @@ use App\Services\LeaveLedger;
 use App\Support\DashboardPrefs;
 use App\Support\LeaveFacts;
 use App\Support\Permissions;
+use App\Support\ProfileCompletion;
 use App\Tenancy\CurrentTenant;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -334,6 +335,10 @@ trait BuildsPeopleData
             // server guards in MemberController and EmployeeController.
             'payRoleLocked' => $e?->user_id && ! $this->mayAdministerLogin($request, User::find($e->user_id)),
             'canSeeMoney' => $canSeeMoney,
+            // The fourth profile fact: how complete THIS person's profile is, for them and for HR and directors only.
+            'viewedCompletion' => ($e && $canViewFull && ($this->hasTenantRole($request, ['director', 'hr']) || ($own && $own->id === $e->id)))
+                ? app(ProfileCompletion::class)->summary($e)
+                : null,
             'assignedTasks' => $assignedTasks,
             // CR-31: "Keep it plain" also lives on the profile screen, same prefs key as
             // the dashboard picker (App\Support\DashboardPrefs), own profile only.

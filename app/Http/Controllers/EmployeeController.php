@@ -318,6 +318,11 @@ class EmployeeController extends Controller
         $this->authorizePermission('staff.delete');
         abort_unless($employee->tenant_id === app(CurrentTenant::class)->id(), 403);
 
+        // Nobody archives themselves: the button is hidden on one's own profile, and this is the server-side guard.
+        if ($request->attributes->get('employee')?->id === $employee->id) {
+            return back()->with('warn', app()->isLocale('ms') ? 'Anda tidak boleh mengarkibkan diri sendiri. Minta HR atau pengarah lain melakukannya.' : 'You cannot archive yourself. Ask another HR or director to do it.');
+        }
+
         // Archive + detach in one place — the same path the scheduled departed-staff job uses.
         $archiver->archive($employee);
 

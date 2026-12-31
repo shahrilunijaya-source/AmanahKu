@@ -9,6 +9,8 @@
     $due = ($p->joined_at && ($p->probation_months || $p->probation_days)) ? $p->joined_at->copy()->addMonths((int) $p->probation_months)->addDays((int) $p->probation_days) : null;
 @endphp
 
+@include('partials.profile.status-row')
+
 <div style="display:flex;flex-wrap:wrap;gap:16px 32px;font-size:12.5px;color:var(--muted);align-items:center;">
     <div>{!! $L('Date Hired', 'Tarikh Mula') !!}: <b style="color:var(--ink);">{{ $d($p->joined_at) }}</b></div>
     <div>{!! $L('Years of Service', 'Tempoh Perkhidmatan') !!}: <b style="color:var(--ink);">{{ $service ? "{$service->y}Y {$service->m}M {$service->d}D" : '—' }}</b></div>
