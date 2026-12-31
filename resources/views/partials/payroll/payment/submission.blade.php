@@ -50,8 +50,10 @@
 @php
     $summaryYears = \App\Models\PayrollRun::where('tenant_id', app(\App\Tenancy\CurrentTenant::class)->id())->where('status', 'finalized')
         ->pluck('period')->map(fn ($p) => substr($p, 0, 4))->push((string) now()->year)->unique()->sortDesc()->values();
+    // A run opened by id starts on its own year.
+    $summaryYear = request()->filled('run') && ($activeRun ?? null) && $summaryYears->contains(substr($activeRun->period, 0, 4)) ? substr($activeRun->period, 0, 4) : $summaryYears->first();
 @endphp
-<div class="uj-card" style="max-width:820px;padding:20px;margin-top:16px;" x-data="{ year: @js($summaryYears->first()) }">
+<div class="uj-card" style="max-width:820px;padding:20px;margin-top:16px;" x-data="{ year: @js($summaryYear) }">
     <div style="font-size:14px;font-weight:600;color:var(--ink);" x-text="$store.ui.lang==='en' ? 'Payroll summary by month' : 'Ringkasan gaji mengikut bulan'">Payroll summary by month</div>
     <div style="font-size:12.5px;color:var(--muted);margin:4px 0 12px;" x-text="$store.ui.lang==='en' ? 'One row per month: gross, deductions, net paid and employer cost. Finalized runs only, so the numbers stay put once sent.' : 'Satu baris sebulan: kasar, potongan, bersih dibayar dan kos majikan. Run yang dimuktamadkan sahaja, jadi angka tidak berubah selepas dihantar.'">One row per month: gross, deductions, net paid and employer cost. Finalized runs only, so the numbers stay put once sent.</div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -59,6 +61,6 @@
         <select id="summary-year" x-model="year" style="height:36px;padding:0 8px;border:1px solid var(--hairline);border-radius:8px;font-size:12px;background:#fff;color:var(--ink);">
             @foreach ($summaryYears as $y)<option value="{{ $y }}">{{ $y }}</option>@endforeach
         </select>
-        <a href="{{ route('payroll.export.summary', $summaryYears->first()) }}" :href="@js(url('/app/payroll/summary')).concat('/', year)" class="uj-btn-ghost" style="height:36px;padding:0 12px;font-size:12px;display:inline-flex;align-items:center;text-decoration:none;" x-text="$store.ui.lang==='en' ? 'Download summary' : 'Muat turun ringkasan'">Download summary</a>
+        <a href="{{ route('payroll.export.summary', $summaryYear) }}" :href="@js(url('/app/payroll/summary')).concat('/', year)" class="uj-btn-ghost" style="height:36px;padding:0 12px;font-size:12px;display:inline-flex;align-items:center;text-decoration:none;" x-text="$store.ui.lang==='en' ? 'Download summary' : 'Muat turun ringkasan'">Download summary</a>
     </div>
 </div>

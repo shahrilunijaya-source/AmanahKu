@@ -27,6 +27,6 @@
     @endif
 </div>
 <div class="uj-dw-foot">
-    <a class="uj-dw-link" style="margin-left:auto" href="{{ route('app.screen', ['screen' => 'payroll-payment', 'tab' => 'payout']) }}"
+    <a class="uj-dw-link" style="margin-left:auto" href="{{ route('app.screen', array_filter(['screen' => 'payroll-payment', 'tab' => 'payout', 'year' => $run ? substr($run->period, 0, 4) : null])) }}"
        x-text="$store.ui.lang==='en' ? 'Open payroll' : 'Buka gaji'">Open payroll</a>
 </div>

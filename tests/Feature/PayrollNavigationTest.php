@@ -286,6 +286,20 @@ class PayrollNavigationTest extends TestCase
         $this->assertStringContainsString(route('payroll.ea-form.show', ['employee' => $this->emp->id, 'year' => 2026]), $html);
     }
 
+    public function test_payment_screen_opened_from_a_run_in_january_shows_that_runs_december(): void
+    {
+        $this->travelTo('2027-01-05 09:00:00');
+        $run = $this->finalizedPayslipFor($this->emp, '2026-12')->payrollRun;
+
+        $html = $this->acting($this->hr)->get('/app/payroll-payment?tab=payout&run='.$run->id)->assertOk()->getContent();
+        $this->assertStringContainsString('name="year" type="number" min="2020" max="2100" value="2026"', $html);
+        $this->assertStringContainsString(route('payroll.export.bank', $run), $html);
+
+        // An explicit year still wins over the run's own year.
+        $html = $this->acting($this->hr)->get('/app/payroll-payment?tab=payout&year=2027&run='.$run->id)->assertOk()->getContent();
+        $this->assertStringContainsString('name="year" type="number" min="2020" max="2100" value="2027"', $html);
+    }
+
     public function test_payment_screen_lists_the_years_runs_with_actions_and_files(): void
     {
         $slip = $this->finalizedPayslipFor($this->emp, '2026-02');

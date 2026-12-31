@@ -150,6 +150,8 @@ class ClaimPayrollCutoffTest extends TestCase
 
     public function test_a_claim_approved_after_its_month_was_run_rolls_into_the_next_run(): void
     {
+        // The expected month is never one already behind today: keep today at the approval.
+        $this->travelTo(Carbon::parse('2026-12-28 10:00:00', 'Asia/Kuala_Lumpur'));
         $claim = $this->claim('2026-12-10 09:00:00', 'verified');
         $december = $this->createRun('2026-12');
         $this->assertSame([], $this->claimIdsIn($december));

@@ -1,4 +1,4 @@
-@php $year = (int) request('year', now()->year); @endphp
+@php $year = (int) request('year', request()->filled('run') && ($activeRun ?? null) ? substr($activeRun->period, 0, 4) : now()->year); @endphp
 <div class="uj-card" style="max-width:520px;padding:22px;">
     <h3 class="uj-card-title" style="margin-bottom:12px;">LHDN CP8D</h3>
     <form method="get" action="{{ route('payroll.form-e.cp8d', ['year' => $year]) }}" x-data="{ y: {{ $year }} }" @submit.prevent="location.href = '{{ url('/app/payroll/form-e') }}/' + y + '/cp8d'">

@@ -789,7 +789,8 @@ trait BuildsWorkData
             'myEaYears' => $myEaYears,
             'selectedPayslip' => $selectedPayslip,
             'runs' => PayrollRun::withCount('payslips')->orderByDesc('period')->get(),
-            'payoutYear' => $payoutYear = (int) ($request->integer('year') ?: now()->year),
+            // A run opened by id (Process screen's Payment link) shows its own year; an explicit year wins.
+            'payoutYear' => $payoutYear = (int) ($request->integer('year') ?: ($request->filled('run') && $activeRun ? substr($activeRun->period, 0, 4) : now()->year)),
             'payoutRuns' => $payoutRuns = PayrollRun::withCount('payslips')->with('payslips.employee:id,name')
                 ->where('period', 'like', $payoutYear.'-%')->orderByDesc('period')->get(),
             // Confirmed days without clock in that would no longer be absent: a check per open run that has any, never per person.
