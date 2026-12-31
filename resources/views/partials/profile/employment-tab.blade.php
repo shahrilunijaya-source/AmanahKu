@@ -29,7 +29,7 @@
         <form x-data="changedOnly()" data-changed-only method="post" action="{{ route('employees.employment.update', $p) }}" class="uj-card" style="width:100%;max-width:720px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 80px);overflow-y:auto;">
             @csrf
             <div style="font-size:13px;font-weight:600;color:var(--ink);">{!! $L('Edit employment', 'Sunting pekerjaan') !!} · {{ $p->name }}</div>
-            @if ($errors->any())<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}</div>@endif
+            @if ($errors->any())<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}<span data-save-failed style="display:block;margin-top:3px;color:var(--ink);"><span x-text="$store.ui.lang==='en' ? 'Nothing was saved. Your changes are still here: fix the line above and save again.' : 'Tiada yang disimpan. Perubahan anda masih di sini: betulkan baris di atas dan simpan semula.'">Nothing was saved. Your changes are still here: fix the line above and save again.</span></span></div>@endif
             <div><label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;">{!! $L('Effective date', 'Tarikh berkuat kuasa') !!}</label><input type="date" name="effective_on" data-always value="{{ old('effective_on', now()->toDateString()) }}" required style="{{ $fs }}" /></div>
             @include('partials.profile.employment-form-fields', ['e' => $p, 'canSeeSalary' => $canSeeSalary ?? false])
             <div style="display:flex;gap:8px;justify-content:flex-end;">

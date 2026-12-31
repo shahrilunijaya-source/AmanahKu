@@ -202,4 +202,21 @@ class ProfileSaveSafetyTest extends TestCase
         $html = $this->get("/app/profile?emp={$e->id}")->assertOk()->getContent();
         $this->assertGreaterThanOrEqual(4, substr_count($html, 'x-data="changedOnly()"'));
     }
+
+    public function test_a_failed_save_says_nothing_was_saved_and_keeps_the_page(): void
+    {
+        $this->actor('hr');
+        $e = $this->subject();
+        $url = "/app/profile?emp={$e->id}&tab=employment";
+        $this->followingRedirects()->from($url)->post("/app/employees/{$e->id}/employment", ['division' => 'North'])
+            ->assertOk()->assertSee('data-save-failed', false);
+        $this->assertNotSame('North', $e->fresh()->division);
+    }
+
+    public function test_the_profile_has_a_loading_state_that_alpine_removes(): void
+    {
+        $this->actor('hr');
+        $e = $this->subject();
+        $this->get("/app/profile?emp={$e->id}")->assertOk()->assertSee('data-profile-loading', false);
+    }
 }

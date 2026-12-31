@@ -64,7 +64,7 @@
         <form x-data="changedOnly()" data-changed-only method="post" action="{{ route('employees.personal.update', $p) }}" class="uj-card" style="width:100%;max-width:760px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 80px);overflow-y:auto;">
             @csrf
             <div style="font-size:13px;font-weight:600;color:var(--ink);">{!! $L('Edit personal details', 'Sunting butiran peribadi') !!} · {{ $p->name }}</div>
-            @if ($errors->any() && session('form') === 'personal')<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}</div>@endif
+            @if ($errors->any() && session('form') === 'personal')<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}<span data-save-failed style="display:block;margin-top:3px;color:var(--ink);"><span x-text="$store.ui.lang==='en' ? 'Nothing was saved. Your changes are still here: fix the line above and save again.' : 'Tiada yang disimpan. Perubahan anda masih di sini: betulkan baris di atas dan simpan semula.'">Nothing was saved. Your changes are still here: fix the line above and save again.</span></span></div>@endif
 
             <div style="{{ $grid }}">
                 <div><label style="{{ $lbl }}">{!! $L('First Name', 'Nama Pertama') !!}</label><input name="first_name" value="{{ $old('first_name') }}" maxlength="120" style="{{ $fs }}" /></div>

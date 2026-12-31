@@ -98,6 +98,13 @@ export function registerProfileFind(Alpine) {
             return (this.map[this.group] || []).includes(k);
         },
         go(g) {
+            // A form with changed fields is open: ask before leaving it.
+            if (g !== this.group && document.querySelector('form[data-dirty="true"]')) {
+                const en = Alpine.store('ui').lang === 'en';
+                if (!window.confirm(en ? 'You have changed fields that are not saved. Leave and lose the changes?' : 'Anda ada medan yang diubah tetapi belum disimpan. Tinggalkan dan hilangkan perubahan?')) {
+                    return;
+                }
+            }
             this.group = g;
             this.section = null;
             const u = new URL(location.href);

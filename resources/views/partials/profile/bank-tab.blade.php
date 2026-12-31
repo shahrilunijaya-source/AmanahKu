@@ -104,7 +104,7 @@
             @csrf
             <input type="hidden" name="employee_id" value="{{ $p->id }}" />
             <div style="font-size:13px;font-weight:600;color:var(--ink);">{!! $L('Bank & statutory details', 'Butiran bank & statutori') !!} · {{ $p->name }}</div>
-            @if ($errors->any() && session('form') === 'bank')<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}</div>@endif
+            @if ($errors->any() && session('form') === 'bank')<div style="background:var(--red-tint);border:1px solid var(--red);color:var(--red);font-size:12px;border-radius:8px;padding:8px 11px;">{{ $errors->first() }}<span data-save-failed style="display:block;margin-top:3px;color:var(--ink);"><span x-text="$store.ui.lang==='en' ? 'Nothing was saved. Your changes are still here: fix the line above and save again.' : 'Tiada yang disimpan. Perubahan anda masih di sini: betulkan baris di atas dan simpan semula.'">Nothing was saved. Your changes are still here: fix the line above and save again.</span></span></div>@endif
             <div style="{{ $grid }}">
                 <div><label style="{{ $lbl }}">{!! $L('Effective from', 'Berkuat kuasa dari') !!}</label><input name="effective_from" type="date" value="{{ old('effective_from', $s?->effective_from?->toDateString() ?? now()->toDateString()) }}" style="{{ $fs }}" /></div>
             </div>

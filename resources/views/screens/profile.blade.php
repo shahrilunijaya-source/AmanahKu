@@ -254,6 +254,11 @@
             @media (max-width: 720px) { .uj-pg-bar { display: none !important; } .uj-pg-select { display: block; } .uj-pg-find { width: 100% !important; margin-left: 0 !important; padding: 0 10px 8px; } }
             .uj-pg-btn:focus-visible, .uj-pg-select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
         </style>
+        <div data-profile-loading aria-busy="true" x-data x-init="$el.remove()" style="display:flex;flex-direction:column;gap:10px;padding:16px;">
+            <div style="height:14px;width:40%;background:var(--hairline-soft);border-radius:6px;"></div>
+            <div style="height:14px;width:80%;background:var(--hairline-soft);border-radius:6px;"></div>
+            <div style="height:14px;width:65%;background:var(--hairline-soft);border-radius:6px;"></div>
+        </div>
         <div class="uj-card" data-profile-groups data-active-group="{{ $resolved['group'] }}" data-active-section="{{ $resolved['section'] }}" x-data="profileGroups({ group: @js($resolved['group']), section: @js($resolved['section']), map: @js($visibleGroups), names: @js(collect(\App\Support\ProfileGroups::GROUPS)->map(fn ($g) => [$g[0], $g[1]])->all()), sections: @js(\App\Support\ProfileGroups::SECTIONS) })">
             @if ($resolved['notice'])
                 <div role="status" data-tab-notice style="margin:10px 10px 0;padding:10px 14px;border:1px solid var(--amber-line);background:var(--amber-tint);color:var(--amber-ink);border-radius:8px;font-size:13px;" x-data="{ open: true }" x-show="open">
