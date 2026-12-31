@@ -50,7 +50,7 @@ class ProfilePersonalTabsTest extends TestCase
         $this->login('hr');
         $e = $this->emp('Adibah', ['nric' => '900101-10-1234', 'passport_no' => 'A9']);
         $this->get("/app/profile?emp={$e->id}")->assertOk()
-            ->assertSee('data-tab="personal"', false)->assertSee('data-tab="family"', false)
+            ->assertSee('data-section="personal"', false)->assertSee('data-section="family"', false)
             ->assertSee('900101-10-1234')->assertSee('name="passport_no"', false);
     }
 
@@ -58,7 +58,7 @@ class ProfilePersonalTabsTest extends TestCase
     {
         $this->login('employee', ['nric' => '900101-10-1234']);
         $html = $this->get('/app/profile')->assertOk()
-            ->assertSee('data-tab="personal"', false)->assertSee('data-tab="family"', false)
+            ->assertSee('data-section="personal"', false)->assertSee('data-section="family"', false)
             ->assertSee('name="city"', false)->assertDontSee('name="passport_no"', false)
             ->assertSee('900101-10-1234')->getContent();
         // The personal form (up to its Save button) carries no identity inputs; the family form's member NRIC is unrelated.
@@ -71,7 +71,7 @@ class ProfilePersonalTabsTest extends TestCase
         $m = $this->login('manager');
         $e = $this->emp('Adibah', ['reports_to_id' => $m->id]);
         $this->get("/app/profile?emp={$e->id}")->assertOk()
-            ->assertDontSee('data-tab="personal"', false)->assertDontSee('data-tab="family"', false);
+            ->assertDontSee('data-section="personal"', false)->assertDontSee('data-section="family"', false);
     }
 
     public function test_family_rows_render_in_their_sections(): void

@@ -4,6 +4,9 @@
         'section' => ['Section', 'Seksyen'], 'position_id' => ['Position', 'Jawatan'], 'reports_to_id' => ['Reporting To', 'Melapor Kepada'],
         'employment_type_id' => ['Employment Type', 'Jenis Pekerjaan'], 'payment_term' => ['Payment Term', 'Tempoh Bayaran'], 'payment_method' => ['Payment Method', 'Kaedah Bayaran'],
     ];
+    if (! ($canSeeSalary ?? false)) {
+        unset($fieldL['payment_term'], $fieldL['payment_method']);
+    }
     $lbl = 'display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;';
     $th = 'padding:6px 8px;';
 @endphp

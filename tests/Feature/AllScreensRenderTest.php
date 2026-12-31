@@ -208,14 +208,14 @@ class AllScreensRenderTest extends TestCase
         // Baseline: Performance ON → KPI widgets are present on the profile.
         $on = $this->withSession($session)->get('/app/profile')->assertOk();
         $on->assertSee('KPI · H1');
-        $on->assertSee('KPI History</button>', false);
+        $on->assertSee('data-section="kpi"', false); // the KPI History tab is now a card (headed "KPI History") in the Performance group
 
         // Turn Performance OFF → both KPI widgets disappear; sibling cards untouched.
         app(FeatureManager::class)->setTenant($this->tenant, 'module.performance', false);
 
         $off = $this->withSession($session)->get('/app/profile')->assertOk();
         $off->assertDontSee('KPI · H1');
-        $off->assertDontSee('KPI History</button>', false);
+        $off->assertDontSee('data-section="kpi"', false);
         $off->assertSee('Annual leave'); // sibling stat card (renamed from "Leave balance" — now Annual-only)
     }
 }
