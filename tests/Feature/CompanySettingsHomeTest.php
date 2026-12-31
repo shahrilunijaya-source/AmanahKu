@@ -845,6 +845,25 @@ class CompanySettingsHomeTest extends TestCase
         $this->assertStringContainsString('card claims', $lines[1]);
     }
 
+    public function test_a_medical_date_that_does_not_exist_shows_a_dash_and_the_page_still_opens(): void
+    {
+        $this->allModulesOn();
+        $this->finishSetup();
+        // Parses, but rolls over to 2 March: only the round-trip check refuses it.
+        app(FeatureManager::class)->setTenant($this->tenant, 'claims.medical_last_date', '2027-02-30');
+
+        $lines = $this->settingsLogLines(function () use (&$v, &$cards) {
+            $page = $this->as($this->member('hr'))->get('/app/setup')->assertOk();
+            $v = $page->viewData('settingsValues');
+            $cards = collect($page->viewData('settingsYearly'))->keyBy('key')->all();
+        });
+
+        $this->assertSame(['en' => '–', 'ms' => '–'], $v['medrec']);
+        $this->assertSame(['–', '–'], $cards['claims']['text']);
+        $this->assertCount(2, $lines);
+        $this->assertStringContainsString('claims.medical_last_date is not a Y-m-d date', $lines[0]);
+    }
+
     public function test_a_broken_count_shows_a_dash_only_where_it_is_used(): void
     {
         $this->allModulesOn();

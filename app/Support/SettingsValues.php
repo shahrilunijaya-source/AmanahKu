@@ -83,7 +83,7 @@ final class SettingsValues
      * Every count Settings shows, in one round trip. Each sub-select is built from the
      * model's own query, so the tenant scope applies exactly as on the screens.
      *
-     * @return array<string, mixed>
+     * @return \Closure(string): mixed
      */
     private function counts(Tenant $tenant, CarbonImmutable $today): \Closure
     {
@@ -440,7 +440,7 @@ final class SettingsValues
             return null;
         }
         $last = CarbonImmutable::createFromFormat('!Y-m-d', $raw);
-        if ($last === false || $last->format('Y-m-d') !== $raw) {
+        if ($last === null || $last->format('Y-m-d') !== $raw) {
             throw new \UnexpectedValueException('claims.medical_last_date is not a Y-m-d date');
         }
         $en = $last->format('j M Y');
