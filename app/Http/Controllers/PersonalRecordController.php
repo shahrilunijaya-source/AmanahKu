@@ -59,7 +59,7 @@ class PersonalRecordController extends Controller
         // The display name lives here now (one place to edit it), for whoever may update staff (the permission the old header form needed).
         $tenant = app(CurrentTenant::class)->get();
         if ($isHr && $tenant && $request->user()?->canInTenant($tenant, 'staff.update')) {
-            $rules['name'] = ['required', 'string', 'max:120'];
+            $rules['name'] = ['sometimes', 'required', 'string', 'max:120'];
         }
 
         $validator = validator($request->all(), $rules);
