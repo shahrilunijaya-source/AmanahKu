@@ -50,6 +50,7 @@ use App\Http\Controllers\KpiController;
 use App\Http\Controllers\LearningController;
 use App\Http\Controllers\LeaveController;
 use App\Http\Controllers\LeaverBackfillController;
+use App\Http\Controllers\LeaverPayslipController;
 use App\Http\Controllers\LeaveSetupController;
 use App\Http\Controllers\LoanController;
 use App\Http\Controllers\ManagementExceptionsController;
@@ -892,6 +893,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/app/payroll/forms/{form}/{year}/pdf', [PayrollStaffFormController::class, 'batchPdf'])
             ->whereIn('form', ['cp21', 'cp22', 'cp22a', 'pcb2'])->whereNumber('year')->name('payroll.staff-forms.pdf');
         Route::get('/app/payroll/forms/sip2/pdf', [PayrollStaffFormController::class, 'sip2Pdf'])->name('payroll.sip2.pdf');
+        // The one page a person who has left can open: their own issued payslips (EnsureNotArchived).
+        Route::get('/app/my-payslips', [LeaverPayslipController::class, 'index'])->name('leaver.payslips');
+        // Two-factor setup for a leaver whose workspace requires it, on the same plain page.
+        Route::get('/app/my-payslips/two-factor', [LeaverPayslipController::class, 'twoFactor'])->name('leaver.two-factor');
         // Payslip PDF — own payslip (finalized only) for anyone, any payslip for HR/management.
         Route::get('/app/payroll/payslips/{payslip}/pdf', [PayrollPdfController::class, 'show'])->name('payroll.payslips.pdf');
         Route::get('/app/payroll/payslips/{payslip}/preview', [PayrollPdfController::class, 'preview'])->name('payroll.payslips.preview');

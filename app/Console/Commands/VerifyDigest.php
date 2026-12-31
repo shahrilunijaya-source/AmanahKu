@@ -121,7 +121,14 @@ class VerifyDigest extends Command
         }
 
         foreach ($byUser as $userId => $lists) {
-            User::find($userId)?->notify(new VerifyDigestNotification($lists['verify'] ?? [], $lists['approve'] ?? []));
+            $user = User::find($userId);
+            // Someone who has left this company gets no digest, whatever verifiers() still returns.
+            if ($user === null || $user->employeeFor($tenant)?->hasLeft()) {
+                unset($byUser[$userId]);
+
+                continue;
+            }
+            $user->notify(new VerifyDigestNotification($lists['verify'] ?? [], $lists['approve'] ?? []));
         }
 
         return count($byUser);

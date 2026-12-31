@@ -175,6 +175,18 @@ class PayrollSubmissionTest extends TestCase
         Notification::assertSentToTimes($this->hr, PayrollDeadlineDigest::class, 1);
     }
 
+    public function test_the_digest_skips_a_pay_role_who_has_left(): void
+    {
+        Notification::fake();
+        $this->finalize();
+        Employee::create(['tenant_id' => $this->tenant->id, 'user_id' => $this->hr->id, 'name' => 'Boss', 'status' => 'active', 'workload' => 'green',
+            'resigned_at' => '2026-08-01', 'last_working_day' => '2026-08-31']);
+
+        $this->travelTo('2026-09-14 08:00');
+        $this->artisan('payroll:deadline-digest')->assertSuccessful();
+        Notification::assertNotSentTo($this->hr, PayrollDeadlineDigest::class);
+    }
+
     public function test_nothing_is_sent_when_every_filing_is_already_submitted(): void
     {
         Notification::fake();

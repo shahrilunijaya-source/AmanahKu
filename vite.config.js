@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import laravel from 'laravel-vite-plugin';
-import { bunny } from 'laravel-vite-plugin/fonts';
+import { fontsource } from 'laravel-vite-plugin/fonts';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
@@ -8,8 +8,14 @@ export default defineConfig({
         laravel({
             input: ['resources/css/app.css', 'resources/js/app.js'],
             refresh: true,
-            // Self-hosted: the files are fetched from Bunny at BUILD time and vendored
-            // into public/build, so nothing contacts a CDN at runtime. `Vite::fonts()`
+            // Self-hosted from resources/fonts/<family>: the files live served when this
+            // came off Bunny, one all-<weight>.css per weight with one @font-face per
+            // subset. The build reads only these, so it never calls a font service and
+            // gives the same files every time (Bunny changed JetBrains Mono on 30 Dec
+            // 2026 and broke the committed-CSS check). `fontsource()` is the provider
+            // that keeps unicode-range from local CSS; `package` is the folder, whose
+            // package.json only lets require.resolve find it. Licences: resources/fonts/
+            // OFL-*.txt. `Vite::fonts()`
             // in the Blade layouts is what links them; without that call the browser
             // never sees an @font-face and silently uses the system UI font.
             //
@@ -20,14 +26,18 @@ export default defineConfig({
             // just on demand via the inlined @font-face, trading a brief swap on those
             // few labels for roughly half the requests on every page load.
             fonts: [
-                bunny('Poppins', {
+                fontsource('Poppins', {
+                    package: './resources/fonts/poppins',
+                    subsets: ['all'],
                     weights: [400, 500, 600, 700],
                     preload: [{ weight: 400 }, { weight: 500 }, { weight: 600 }],
                 }),
                 // 600 is not optional: the type ramp sets mono counts, badges and the
                 // sidebar clock at 600, and without the real face the browser fakes
                 // it by smearing the 500 outlines.
-                bunny('JetBrains Mono', {
+                fontsource('JetBrains Mono', {
+                    package: './resources/fonts/jetbrains-mono',
+                    subsets: ['all'],
                     weights: [400, 500, 600],
                     preload: [{ weight: 600 }],
                 }),

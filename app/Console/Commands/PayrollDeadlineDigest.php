@@ -89,11 +89,18 @@ class PayrollDeadlineDigest extends Command
         return null;
     }
 
-    /** @return Collection<int, User> */
+    /**
+     * Pay-role users of this tenant, except anyone who has left this company (Employee::hasLeft):
+     * their role stays on the pivot after they go.
+     *
+     * @return Collection<int, User>
+     */
     private function recipientsFor(Tenant $tenant): Collection
     {
         return User::query()
             ->whereIn('id', $tenant->users()->wherePivotIn('role', self::RECIPIENT_ROLES)->pluck('users.id'))
-            ->get();
+            ->get()
+            ->reject(fn (User $user) => (bool) $user->employeeFor($tenant)?->hasLeft())
+            ->values();
     }
 }
