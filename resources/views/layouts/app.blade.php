@@ -251,7 +251,7 @@
                     </div>
                 @endunless
             </div>
-            <div class="uj-fade" style="width:100%;">
+            <div class="uj-fade" id="uj-screen" style="width:100%;">
                 @yield('screen')
             </div>
         </main>
@@ -675,22 +675,41 @@
     @if (session('dev_now'))<button type="submit" name="now" value="" style="font:inherit">real</button>@endif
 </form>
 @endif
-    {{-- Approvals pages on a partial load (resources/js/partial-nav.js): loading, and error with a retry. --}}
+    {{-- Approvals pages on a partial load (resources/js/partial-nav.js): loading, and error with a retry.
+         The page head and the Waiting/Decided tabs stay; only the body below them is replaced. --}}
+    @php
+        $apHeads = [];
+        foreach (['approvals-leave', 'approvals-claims', 'approvals-timesheet'] as $apId) {
+            $apPage = \App\Support\Amanahku::page($apId);
+            $apHeads[$apId] = ['en' => $apPage['title'], 'ms' => $apPage['title_ms'], 'sub' => $apPage['sub'], 'sub_ms' => $apPage['sub_ms']];
+        }
+    @endphp
+    <script type="application/json" id="uj-ap-heads">{!! json_encode($apHeads, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE) !!}</script>
     <template id="uj-ap-loading">
-        <div class="uj-fade" role="status" aria-live="polite" style="max-width:920px;margin:0 auto;padding:24px 0;">
-            <span class="uj-sr-only" x-text="$store.ui.lang==='en' ? 'Loading' : 'Memuatkan'">Loading</span>
-            <div style="height:28px;width:220px;border-radius:8px;background:var(--hairline);margin-bottom:18px;"></div>
-            @foreach (range(1, 4) as $i)
-                <div style="height:64px;border-radius:14px;background:var(--hairline-soft);border:1px solid var(--hairline);margin-bottom:10px;"></div>
-            @endforeach
+        <div role="status" aria-live="polite">
+            <div data-ap-head class="uj-pagehead"><div><h1></h1><p></p></div></div>
+            <div class="uj-lv-tabs" aria-hidden="true"><span class="uj-lv-tab" data-on x-text="$store.ui.lang==='en' ? 'Waiting' : 'Menunggu'">Waiting</span><span class="uj-lv-tab" x-text="$store.ui.lang==='en' ? 'Decided' : 'Sudah diputuskan'">Decided</span></div>
+            <div class="uj-card" style="padding:16px 20px;">
+                <b style="display:block;font-weight:500;margin-bottom:12px;" x-text="$store.ui.lang==='en' ? 'Loading the list…' : 'Memuatkan senarai…'">Loading the list…</b>
+                @foreach (range(1, 3) as $i)
+                    <div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--hairline-soft);">
+                        <span style="width:40px;height:40px;border-radius:50%;background:var(--shelf);flex-shrink:0;"></span>
+                        <span style="flex:1;"><span style="display:block;height:10px;width:45%;border-radius:6px;background:var(--shelf);margin-bottom:8px;"></span><span style="display:block;height:10px;width:85%;border-radius:6px;background:var(--shelf);"></span></span>
+                    </div>
+                @endforeach
+            </div>
         </div>
     </template>
     <template id="uj-ap-error">
-        <div class="uj-fade" role="alert" style="max-width:920px;margin:24px auto;text-align:center;background:var(--card);border:1px solid var(--hairline);border-radius:16px;padding:56px 24px;">
-            <div aria-hidden="true" style="width:48px;height:48px;border-radius:50%;background:var(--red-tint);color:var(--red);display:flex;align-items:center;justify-content:center;margin:0 auto 14px;font-weight:700;letter-spacing:2px;">&middot;&middot;&middot;</div>
-            <h1 style="font-size:var(--t-lg);font-weight:600;margin:0 0 6px;" x-text="$store.ui.lang==='en' ? 'This page did not load' : 'Halaman ini tidak dapat dimuatkan'">This page did not load</h1>
-            <p style="color:var(--muted);margin:0 0 16px;" x-text="$store.ui.lang==='en' ? 'Check your connection, then try again.' : 'Semak sambungan anda, kemudian cuba lagi.'">Check your connection, then try again.</p>
-            <button type="button" data-retry class="uj-btn uj-btn-primary" style="padding:10px 18px;" x-text="$store.ui.lang==='en' ? 'Try again' : 'Cuba lagi'">Try again</button>
+        <div role="alert">
+            <div data-ap-head class="uj-pagehead"><div><h1></h1><p></p></div></div>
+            <div class="uj-lv-tabs" aria-hidden="true"><span class="uj-lv-tab" data-on x-text="$store.ui.lang==='en' ? 'Waiting' : 'Menunggu'">Waiting</span><span class="uj-lv-tab" x-text="$store.ui.lang==='en' ? 'Decided' : 'Sudah diputuskan'">Decided</span></div>
+            <div class="uj-card" style="text-align:center;padding:48px 24px;">
+                <div aria-hidden="true" style="width:48px;height:48px;border-radius:50%;background:var(--red-tint);color:var(--red);display:flex;align-items:center;justify-content:center;margin:0 auto 14px;font-weight:900;font-size:22px;letter-spacing:1px;line-height:1;">&bull;&bull;&bull;</div>
+                <b style="display:block;font-size:var(--t-lg);font-weight:600;margin:0 0 6px;" x-text="$store.ui.lang==='en' ? 'We could not load this list' : 'Senarai ini tidak dapat dimuatkan'">We could not load this list</b>
+                <p style="color:var(--muted);margin:0 0 18px;" x-text="$store.ui.lang==='en' ? 'Nothing was changed. Try again in a moment.' : 'Tiada apa yang diubah. Cuba lagi sebentar nanti.'">Nothing was changed. Try again in a moment.</p>
+                <button type="button" data-retry class="uj-btn uj-btn-primary" style="height:40px;padding:0 22px;font-size:var(--t-base);white-space:nowrap;" x-text="$store.ui.lang==='en' ? 'Try again' : 'Cuba lagi'">Try again</button>
+            </div>
         </div>
     </template>
 </body>

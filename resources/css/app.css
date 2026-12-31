@@ -617,8 +617,13 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
 .uj-sb-ghost:active { transform: scale(.97); }
 .uj-sb-today-row { display: flex; align-items: center; gap: 12px; }
 .uj-sb-today-row .uj-sb-ghost { flex: 1; }
-.uj-sb-foot-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.uj-sb-foot-row > * { min-width: 0; justify-content: center; }
+.uj-sb-foot-row { display: flex; gap: 8px; }
+.uj-sb-foot-row > * { min-width: 0; justify-content: center; height: 34px; padding: 0 8px; gap: 5px; font-size: 12px; white-space: nowrap; flex: 0 0 auto; }
+.uj-sb-foot-row .uj-nav-lbl { flex: none; overflow: visible; text-overflow: clip; }
+.uj-sb-foot-row > .uj-feedback-btn svg { width: 14px; height: 14px; }
+.uj-sb-foot-row > :last-child { flex: 1 1 auto; }
+.uj-ico-rail { display: none; }
+.uj-sb-collapsed .uj-ico-rail { display: block; }
 .uj-tsbar { height: 3px; border-radius: 9999px; background: rgba(255, 255, 255, .10); overflow: hidden; }
 .uj-tsbar > span { display: block; height: 100%; border-radius: 9999px; background: var(--amber); }
 
@@ -644,7 +649,7 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
    Knowledge Bank reminder (BuildsNav::navAttention). An amber ring stands for a section or
    a rail icon that holds such a reminder. Text is also read aloud (sr-only in nav-badge). */
 .uj-nav-wait { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9999px; background: var(--red); color: #fff; font-family: var(--font-mono); font-size: 11px; font-weight: 600; line-height: 1; flex-shrink: 0; margin-left: auto; }
-.uj-nav-due { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9999px; border: 1px solid #ecd6a4; color: #b88a3a; font-size: 11px; font-weight: 600; line-height: 1; flex-shrink: 0; margin-left: auto; white-space: nowrap; }
+.uj-nav-due { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9999px; border: 1px solid #b88a3a; color: #ecd6a4; font-size: 11px; font-weight: 600; line-height: 1; flex-shrink: 0; margin-left: auto; white-space: nowrap; }
 .uj-nav-ring { display: block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #d9b25f; flex-shrink: 0; margin-left: auto; box-sizing: border-box; }
 .uj-nav-key { padding: 2px 10px 6px 32px; font-size: 11px; color: var(--sidebar-dim); }
 .uj-nav-chev { flex-shrink: 0; color: var(--sidebar-dim); transition: transform .16s cubic-bezier(.23, 1, .32, 1); }
@@ -724,7 +729,7 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
     .uj-rail-row:hover > .uj-rail-tip, .uj-rail-row:focus-visible > .uj-rail-tip { opacity: 1; }
     .uj-rail-row[aria-expanded="true"] > .uj-rail-tip { opacity: 0 !important; }
     .uj-sb-collapsed .uj-sb-foot { padding: 10px 8px; align-items: center; }
-    .uj-sb-collapsed .uj-sb-foot-row { grid-template-columns: 1fr; }
+    .uj-sb-collapsed .uj-sb-foot-row { flex-direction: column; }
     .uj-sb-collapsed .uj-sb-ws { justify-content: center; padding: 9px 0; gap: 0; }
     .uj-sb-collapsed .uj-feedback-btn { justify-content: center; padding: 9px 0 !important; gap: 0 !important; width: 44px; height: 44px; }
     .uj-sb-collapsed .uj-rail-only { display: flex; }
@@ -845,6 +850,9 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
     .uj-dockmore-lbl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .uj-dockmore-mark { position: absolute; top: -9px; right: 10px; display: flex; }
     .uj-dockmore-mark .uj-nav-wait, .uj-dockmore-mark .uj-nav-due { margin: 0; }
+    .uj-dockmore-mark .uj-nav-due { background: #fff; color: var(--amber-ink); border-color: #c9a14d; }
+    .uj-dockmore-mark { top: -7px; right: 8px; }
+    .uj-dockmore-sec .uj-nav-wait { font-family: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; height: 20px; padding: 0 8px; margin-left: 0; }
     .uj-dockmore-ico {
         flex-shrink: 0; width: 34px; height: 34px; border-radius: 10px;
         display: flex; align-items: center; justify-content: center;

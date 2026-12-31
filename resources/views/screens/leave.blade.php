@@ -503,7 +503,7 @@
              class="uj-lv-panel">
             @include('partials.approval-toolbar', [
                 'queue' => true,
-                'counts' => ['pending' => $pendingCount, 'approved' => $leaveApproved->count(), 'rejected' => $leaveRejected->count(), 'cancelled' => $leaveCancelled->count()],
+                'counts' => ['pending' => $reviewCount, 'approved' => $leaveApproved->count(), 'rejected' => $leaveRejected->count(), 'cancelled' => $leaveCancelled->count()],
                 'filters' => $approvalFilters,
                 'periodEn' => 'Apply period',
                 'periodMs' => 'Tempoh cuti',

@@ -46,9 +46,9 @@
                     @if ($qco)
                         <span x-text="$store.ui.lang==='en' ? 'Attendance' : 'Kehadiran'">Attendance</span>
                     @elseif ($qci)
-                        <span x-text="$store.ui.lang==='en' ? 'Clock out' : 'Clock-out'">Clock out</span>
+                        <span x-text="$store.ui.lang==='en' ? 'Clock out' : 'Daftar keluar'">Clock out</span>
                     @else
-                        <span x-text="$store.ui.lang==='en' ? 'Clock in' : 'Clock-in'">Clock in</span>
+                        <span x-text="$store.ui.lang==='en' ? 'Clock in' : 'Daftar masuk'">Clock in</span>
                     @endif
                 </a>
             </div>
@@ -299,7 +299,7 @@
         <a href="{{ route('app.screen', 'changelog') }}" class="uj-feedback-btn uj-sb-ghost" style="text-decoration:none;"
            :aria-label="$store.ui.lang==='en' ? 'Changelog' : 'Log Perubahan'"
            :title="$store.ui.lang==='en' ? 'Changelog' : 'Log Perubahan'">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;color:var(--sidebar-dim);" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"></path></svg>
+            <svg class="uj-ico-rail" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;color:var(--sidebar-dim);" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"></path></svg>
             <span class="uj-nav-lbl uj-sb-hide" x-text="$store.ui.lang==='en' ? 'Changelog' : 'Log Perubahan'">Changelog</span>
         </a>
         </div>

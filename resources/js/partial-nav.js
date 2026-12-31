@@ -176,13 +176,45 @@ export function isQueueUrl(url) {
     try { return /^\/app\/approvals-[a-z]+\/?$/.test(new URL(url, window.location.origin).pathname); } catch { return false; }
 }
 
-/** Fill <main> from a <template id>; the optional retry is wired to its [data-retry] button. */
-function showTemplate(main, id, retry = null) {
+/**
+ * Put an Approvals loading or error state in the page body. The page head and the lit menu row
+ * follow the page the person clicked; the error one carries a Try again button.
+ */
+function showTemplate(main, id, url, retry = null) {
     const tpl = document.getElementById(id);
     if (!tpl) { return false; }
-    main.replaceChildren(tpl.content.cloneNode(true));
-    if (retry) { main.querySelector('[data-retry]')?.addEventListener('click', retry); }
+    const screen = new URL(url, window.location.origin).pathname.split('/').pop();
+    let heads = {};
+    try { heads = JSON.parse(document.getElementById('uj-ap-heads')?.textContent || '{}'); } catch { heads = {}; }
+    const head = heads[screen];
+    const lang = window.Alpine?.store('ui')?.lang === 'ms' ? 'ms' : 'en';
+    const body = main.querySelector('#uj-screen') || main;
+    const frag = tpl.content.cloneNode(true);
+    const holder = main.querySelector('.uj-pagehead [x-data]');
+    if (holder && head && window.Alpine) {
+        const d = window.Alpine.$data(holder);
+        d.t = { en: head.en, ms: head.ms };
+        d.s = { en: head.sub, ms: head.sub_ms };
+        d.s0 = d.s;
+        frag.querySelector('[data-ap-head]')?.remove();
+    } else if (head) {
+        frag.querySelector('[data-ap-head] h1').textContent = head[lang];
+        frag.querySelector('[data-ap-head] p').textContent = lang === 'ms' ? head.sub_ms : head.sub;
+    } else {
+        frag.querySelector('[data-ap-head]')?.remove();
+    }
+    body.replaceChildren(frag);
+    main.removeAttribute('data-nav-busy');
+    if (retry) { body.querySelector('[data-retry]')?.addEventListener('click', retry); }
     return true;
+}
+
+/** Light the menu row of the page just clicked, before the page arrives. */
+function litNav(url) {
+    const path = new URL(url, window.location.origin).pathname;
+    document.querySelectorAll(NAV_LINKS).forEach((a) => {
+        try { a.toggleAttribute('data-on', new URL(a.getAttribute('href'), window.location.origin).pathname === path); } catch { /* ignore */ }
+    });
 }
 
 async function go(url, { push = true, morph = null } = {}) {
@@ -196,7 +228,7 @@ async function go(url, { push = true, morph = null } = {}) {
     // Approvals pages read their queues from the server and can take a moment: show the
     // skeleton in the page area while they load (a full page load has none).
     const queueScreen = isQueueUrl(url);
-    if (queueScreen) { showTemplate(main, 'uj-ap-loading'); }
+    if (queueScreen) { litNav(url); showTemplate(main, 'uj-ap-loading', url); }
 
     let doc;
     try {
@@ -224,7 +256,7 @@ async function go(url, { push = true, morph = null } = {}) {
         main.removeAttribute('data-nav-busy');
         // A queue page that fails says so, with a way to try again, instead of leaving the
         // page for a blank reload.
-        if (queueScreen && showTemplate(main, 'uj-ap-error', () => go(url, { push, morph }))) { return; }
+        if (queueScreen && showTemplate(main, 'uj-ap-error', url, () => go(url, { push, morph }))) { return; }
         window.location.assign(url);
         return;
     }

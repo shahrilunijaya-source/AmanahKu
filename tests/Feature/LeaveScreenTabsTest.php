@@ -312,7 +312,10 @@ class LeaveScreenTabsTest extends TestCase
             ->assertDontSee(route('leave.approve', $stuck), false)
             ->assertSee('Waiting for management')
             ->assertSee(route('leave.approve', $ready), false)
-            ->assertSee('Select all 1');
+            ->assertSee('Select all 1')
+            // The Waiting tab counts what waits for this person (verify + approve), the
+            // same number the menu carries, not the whole company's pending list.
+            ->assertSee('<span class="uj-lv-tab-n">2</span>', false);
 
         // A manager with nobody reporting to them has no leave queue at all.
         $this->queueAs($otherManager)->assertForbidden();

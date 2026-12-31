@@ -74,7 +74,7 @@
         <button type="button" class="uj-dock-tab" @click="more = ! more" :data-on="more ? '' : null"
                 :aria-expanded="more ? 'true' : 'false'">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-                <path x-show="! more" d="M4 7h16M4 12h16M4 17h16"></path>
+                <path x-show="! more" d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"></path>
                 <path x-show="more" x-cloak d="M6 6l12 12M18 6L6 18"></path>
             </svg>
             @if ($moreWait > 0)

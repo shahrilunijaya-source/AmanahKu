@@ -95,8 +95,10 @@ export function registerSidebarRail(Alpine) {
             // Partial navigation keeps this menu on screen while the page changes: when the
             // new page lives in a section, that section opens (resources/js/partial-nav.js).
             window.addEventListener('uj-nav-here', (e) => {
-                if (e.detail) {
-                    this.open = e.detail;
+                const slug = e.detail?.slug;
+                if (slug) {
+                    this.open = slug;
+                    remember(slug);
                 }
             });
         },

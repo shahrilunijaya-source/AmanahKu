@@ -241,7 +241,7 @@ class AppController extends Controller
         if (in_array($screen, self::APPROVAL_SCREENS, true)) {
             abort_unless(app(FeatureManager::class)->screenAllowed($tenant, $screen), 404);
             if (! $this->approvalAccess($request, $screen)) {
-                $denied = Amanahku::page($screen);
+                $denied = ['title' => 'You do not have access to this page', 'title_ms' => 'Anda tiada akses ke halaman ini', 'sub' => 'Approvals are for people who verify or approve requests.', 'sub_ms' => 'Kelulusan untuk orang yang mengesahkan atau meluluskan permohonan.', 'crumb' => ['Approvals']];
 
                 throw new HttpResponseException(response($this->wrapScreen($request, $screen, $role, $persona, $employee, $tenant, $denied, [], 'screens.approvals-denied'), 403));
             }
