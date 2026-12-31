@@ -73,13 +73,13 @@ class ReportsAuditAccessTest extends TestCase
         }
     }
 
-    public function test_manager_sidebar_shows_the_oversight_group(): void
+    public function test_manager_sidebar_lists_the_reports_pages(): void
     {
         $this->actAs($this->userWithRole('manager'), 'manager');
 
-        // The group sits under the Insights section and is labelled "Oversight";
-        // it used to be a top-level section of its own called "Reports & Audit".
-        $this->get('/app/dash')->assertOk()->assertSee('Oversight');
+        // The Reports section holds the pages the Oversight group and Insights used to
+        // (flat, no group); the oversight page itself still opens by its own address.
+        $this->get('/app/dash')->assertOk()->assertSee('Reports')->assertSee('/app/reports', false);
     }
 
     public function test_overseers_reach_the_all_staff_timesheet_report(): void

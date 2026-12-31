@@ -179,7 +179,7 @@ class LeaveApprovalRoutingTest extends TestCase
         $this->request($mine);
         $this->request($stranger);
 
-        $this->actingAsEmployee($manager)->get('/app/leave')->assertOk()
+        $this->actingAsEmployee($manager)->get('/app/approvals-leave')->assertOk()
             ->assertSee('Yours to verify')
             ->assertSee('Mine Reportee')
             ->assertDontSee('Stranger Person');
@@ -192,7 +192,7 @@ class LeaveApprovalRoutingTest extends TestCase
         $report = $this->member('employee', 'Reportee', $manager->id);
         $this->request($report, 'verified', $manager->id);
 
-        $this->actingAsEmployee($mgmt)->get('/app/leave')->assertOk()
+        $this->actingAsEmployee($mgmt)->get('/app/approvals-leave')->assertOk()
             ->assertSee('All pending leave')
             ->assertSee('Reportee');
     }
@@ -253,7 +253,7 @@ class LeaveApprovalRoutingTest extends TestCase
 
         $this->assertSame('Cover arranged with the team.', $req->fresh()->verify_note);
 
-        $this->actingAsEmployee($mgmt)->get('/app/leave')->assertOk()
+        $this->actingAsEmployee($mgmt)->get('/app/approvals-leave')->assertOk()
             ->assertSee('Cover arranged with the team.');
     }
 
@@ -264,14 +264,14 @@ class LeaveApprovalRoutingTest extends TestCase
         $this->settleKnowledge($manager);
 
         // Nothing pending yet: no dot anywhere in the nav.
-        $this->actingAsEmployee($manager)->get('/app/dash')->assertOk()->assertDontSee('uj-nav-dot');
+        $this->actingAsEmployee($manager)->get('/app/dash')->assertOk()->assertDontSee('uj-nav-wait');
 
         $this->request($report);
 
-        $this->actingAsEmployee($manager)->get('/app/dash')->assertOk()->assertSee('uj-nav-dot');
+        $this->actingAsEmployee($manager)->get('/app/dash')->assertOk()->assertSee('uj-nav-wait');
         // The person who filed it has nothing to act on, so their nav stays clean.
         $this->settleKnowledge($report);
-        $this->actingAsEmployee($report)->get('/app/dash')->assertOk()->assertDontSee('uj-nav-dot');
+        $this->actingAsEmployee($report)->get('/app/dash')->assertOk()->assertDontSee('uj-nav-wait');
     }
 
     public function test_the_sidebar_marks_overtime_too(): void
@@ -280,7 +280,7 @@ class LeaveApprovalRoutingTest extends TestCase
         $report = $this->member('employee', 'Reportee', $manager->id);
         $this->settleKnowledge($manager);
 
-        $this->actingAsEmployee($manager)->get('/app/dash')->assertOk()->assertDontSee('uj-nav-dot');
+        $this->actingAsEmployee($manager)->get('/app/dash')->assertOk()->assertDontSee('uj-nav-wait');
 
         OvertimeRequest::create([
             'tenant_id' => $this->tenant->id, 'employee_id' => $report->id,
@@ -288,7 +288,7 @@ class LeaveApprovalRoutingTest extends TestCase
             'reason' => 'Backlog', 'status' => 'submitted',
         ]);
 
-        $this->actingAsEmployee($manager)->get('/app/dash')->assertOk()->assertSee('uj-nav-dot');
+        $this->actingAsEmployee($manager)->get('/app/dash')->assertOk()->assertSee('uj-nav-wait');
     }
 
     /** Silence the standing Knowledge Bank dot so the nav assertions here isolate leave. */

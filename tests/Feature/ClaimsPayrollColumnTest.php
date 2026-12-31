@@ -69,7 +69,7 @@ class ClaimsPayrollColumnTest extends TestCase
 
     private function screen(): TestResponse
     {
-        return $this->asHr()->get('/app/claims')->assertOk();
+        return $this->asHr()->get('/app/approvals-claims')->assertOk();
     }
 
     /** The text of one claim's Payroll cell, tags and spacing stripped; null when the row has none. */

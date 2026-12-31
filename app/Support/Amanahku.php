@@ -52,8 +52,8 @@ class Amanahku
         // section order and the item order within each section.
         //
         // Sections are named for what a person is trying to do, not for which module
-        // owns the screen: "My Work" is your own week, "My Team" is the people you are
-        // responsible for. A section whose every item is hidden (module off, or role
+        // owns the screen: "My Work" is your own week, "Company" is the people and the shape of
+        // the company around you. A section whose every item is hidden (module off, or role
         // gate) simply does not render, so with the current six shipped modules a user
         // sees five sections rather than the eight this list defines. The extra
         // sections exist so a revived module has somewhere sensible to land.
@@ -71,8 +71,11 @@ class Amanahku
             $s('My Work', 'Kerja Saya', ['id' => 'attendance', 'label' => 'Attendance', 'label_ms' => 'Kehadiran', 'icon' => 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 7v5l3 2']),
             $s('My Work', 'Kerja Saya', ['id' => 'board', 'label' => 'T.A.A.', 'label_ms' => 'T.A.A.', 'icon' => 'M3 3h18v18H3zM9 3v18M15 3v18']),
             $s('My Work', 'Kerja Saya', ['id' => 'timesheets', 'label' => 'Timesheet', 'label_ms' => 'Lembaran Masa', 'icon' => 'M3 3v18h18M7 14h3v3H7zM13 9h3v8h-3z']),
-            $s('My Work', 'Kerja Saya', ['id' => 'leave', 'label' => 'Leave', 'label_ms' => 'Cuti', 'icon' => 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z']),
-            $s('My Work', 'Kerja Saya', ['id' => 'claims', 'label' => 'Claims', 'label_ms' => 'Tuntutan', 'icon' => 'M5 2v20l2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1z']),
+            $s('My Work', 'Kerja Saya', ['id' => 'leave', 'label' => 'My Leave', 'label_ms' => 'Cuti Saya', 'icon' => 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z']),
+            $s('My Work', 'Kerja Saya', ['id' => 'claims', 'label' => 'My Claims', 'label_ms' => 'Tuntutan Saya', 'icon' => 'M5 2v20l2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1z']),
+            // A personal page, so it sits with the other personal pages. The five pay-only
+            // pages are in Payroll & Claims; the `payroll` slug still redirects (AppController).
+            $s('My Work', 'Kerja Saya', ['id' => 'payroll-my', 'label' => 'My Payroll', 'label_ms' => 'Gaji Saya', 'icon' => 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8']),
             $s('My Work', 'Kerja Saya', ['id' => 'documents', 'label' => 'Documents', 'label_ms' => 'Dokumen', 'icon' => 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8']),
             $s('My Work', 'Kerja Saya', ['id' => 'memos', 'label' => 'Memos', 'label_ms' => 'Memo', 'icon' => 'M3 11v3a1 1 0 0 0 1 1h3l6 4V6L7 10H4a1 1 0 0 0-1 1zM17 9a4 4 0 0 1 0 7M20 6a8 8 0 0 1 0 13']),
             $s('My Work', 'Kerja Saya', ['id' => 'overtime', 'label' => 'Overtime', 'label_ms' => 'Kerja Lebih Masa', 'icon' => 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2M12 2v2M2 12h2']),
@@ -81,27 +84,35 @@ class Amanahku
             $s('My Work', 'Kerja Saya', ['id' => 'roster', 'label' => 'Roster', 'label_ms' => 'Jadual Syif', 'icon' => 'M8 2v3M16 2v3M3.5 9.5h17M5 5h14a1.5 1.5 0 0 1 1.5 1.5V19A1.5 1.5 0 0 1 19 20.5H5A1.5 1.5 0 0 1 3.5 19V6.5A1.5 1.5 0 0 1 5 5Z']),
             $s('My Work', 'Kerja Saya', ['id' => 'shiftswap', 'label' => 'Shift Swaps', 'label_ms' => 'Pertukaran Syif', 'icon' => 'M16 3h5v5M21 3l-7 7M8 21H3v-5M3 21l7-7']),
 
-            // ── My Team ───────────────────────────────────────────────────────
+            // ── Approvals ─────────────────────────────────────────────────────
+            // Other people's requests, never your own. Who sees each row is NOT a role list:
+            // `gate` names the same server test the page itself uses (BuildsNav::navGates),
+            // so a staff member with direct reports keeps the leave and timesheet queues.
+            $s('Approvals', 'Kelulusan', ['id' => 'approvals-leave', 'gate' => 'review-leave', 'label' => 'Leave', 'label_ms' => 'Cuti', 'icon' => 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4']),
+            $s('Approvals', 'Kelulusan', ['id' => 'approvals-claims', 'gate' => 'review-claims', 'label' => 'Claims', 'label_ms' => 'Tuntutan', 'icon' => 'M5 2v20l2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1z']),
+            $s('Approvals', 'Kelulusan', ['id' => 'approvals-timesheet', 'gate' => 'review-timesheet', 'label' => 'Timesheet', 'label_ms' => 'Lembaran Masa', 'icon' => 'M3 3v18h18M7 14h3v3H7zM13 9h3v8h-3z']),
+
+            // ── Company ───────────────────────────────────────────────────────
             // The people you are responsible for, and the queues they create. Hidden
             // wholesale from a plain employee by BuildsNav::navModel; the screens stay
             // server-gated regardless of what the nav shows.
-            $s('My Team', 'Pasukan Saya', ['id' => 'directory', 'label' => 'Employees', 'label_ms' => 'Pekerja', 'icon' => 'M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.87M16.5 3.13a4 4 0 0 1 0 7.75']),
-            $s('My Team', 'Pasukan Saya', ['id' => 'orgchart', 'label' => 'Organisation Chart', 'label_ms' => 'Carta Organisasi', 'icon' => 'M9 3h6v3H9zM3 18h4v3H3zM17 18h4v3h-4zM12 6v4M5 18v-3a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3']),
-            $s('My Team', 'Pasukan Saya', ['id' => 'progression', 'label' => 'Progression', 'label_ms' => 'Kemajuan Kerjaya', 'icon' => 'M12 20V10M18 20V4M6 20v-4', 'roles' => ['management', 'hr']]),
-            $s('My Team', 'Pasukan Saya', ['id' => 'calendar', 'label' => 'Company Calendar', 'label_ms' => 'Kalendar Syarikat', 'icon' => 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4']),
+            $s('Company', 'Syarikat', ['id' => 'directory', 'label' => 'Employees', 'label_ms' => 'Pekerja', 'icon' => 'M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.87M16.5 3.13a4 4 0 0 1 0 7.75']),
+            $s('Company', 'Syarikat', ['id' => 'orgchart', 'label' => 'Organisation Chart', 'label_ms' => 'Carta Organisasi', 'icon' => 'M9 3h6v3H9zM3 18h4v3H3zM17 18h4v3h-4zM12 6v4M5 18v-3a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3']),
+            $s('Company', 'Syarikat', ['id' => 'calendar', 'label' => 'Company Calendar', 'label_ms' => 'Kalendar Syarikat', 'icon' => 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4']),
+            $s('Company', 'Syarikat', ['id' => 'progression', 'label' => 'Progression', 'label_ms' => 'Kemajuan Kerjaya', 'icon' => 'M12 20V10M18 20V4M6 20v-4', 'roles' => ['management', 'hr']]),
             // Verify/approve queues + the company ledger now live as role-aware tabs on the
             // Claims screen itself (My Work), so there is no separate My Team entry. The
             // `claim-approvals` slug still resolves to that screen for old deep links.
-            $s('My Team', 'Pasukan Saya', ['id' => 'probation', 'label' => 'Probation', 'label_ms' => 'Percubaan', 'icon' => 'M12 8v4l3 3M3.05 11a9 9 0 1 1 .5 4M3 4v4h4']),
-            $s('My Team', 'Pasukan Saya', ['id' => 'cases', 'label' => 'Cases', 'label_ms' => 'Kes', 'icon' => 'M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4zM9 12l2 2 4-4']),
-            $s('My Team', 'Pasukan Saya', ['id' => 'perf', 'label' => 'Performance', 'label_ms' => 'Prestasi', 'icon' => 'M23 6l-9.5 9.5-5-5L1 18M17 6h6v6', 'children' => [
+            $s('Company', 'Syarikat', ['id' => 'probation', 'label' => 'Probation', 'label_ms' => 'Percubaan', 'icon' => 'M12 8v4l3 3M3.05 11a9 9 0 1 1 .5 4M3 4v4h4']),
+            $s('Company', 'Syarikat', ['id' => 'cases', 'label' => 'Cases', 'label_ms' => 'Kes', 'icon' => 'M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4zM9 12l2 2 4-4']),
+            $s('Company', 'Syarikat', ['id' => 'perf', 'label' => 'Performance', 'label_ms' => 'Prestasi', 'icon' => 'M23 6l-9.5 9.5-5-5L1 18M17 6h6v6', 'children' => [
                 ['id' => 'kpi', 'label' => 'KPI', 'label_ms' => 'KPI'],
                 ['id' => 'achievements', 'label' => 'Achievements', 'label_ms' => 'Pencapaian'],
                 ['id' => 'reviews', 'label' => 'Reviews', 'label_ms' => 'Semakan'],
                 ['id' => 'goals', 'label' => 'Goals & OKRs', 'label_ms' => 'Matlamat & OKR'],
                 ['id' => 'skills', 'label' => 'Skills Matrix', 'label_ms' => 'Matriks Kemahiran'],
             ]]),
-            $s('My Team', 'Pasukan Saya', ['id' => 'workload', 'label' => 'AI Workforce Intel', 'label_ms' => 'Risikan Tenaga Kerja AI', 'icon' => 'M12 3l1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9zM19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z']),
+            $s('Company', 'Syarikat', ['id' => 'workload', 'label' => 'AI Workforce Intel', 'label_ms' => 'Risikan Tenaga Kerja AI', 'icon' => 'M12 3l1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9zM19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z']),
 
             // ── The Playground ────────────────────────────────────────────────
             // Renamed from "Learning" and given Events (CR-16). Same label in BM, on
@@ -133,10 +144,11 @@ class Amanahku
             $s('Workplace', 'Tempat Kerja', ['id' => 'vehicles', 'label' => 'Vehicle Booking', 'label_ms' => 'Tempahan Kenderaan', 'icon' => 'M5 17h14M5 17a2 2 0 1 0 4 0M5 17a2 2 0 1 1 4 0m6 0a2 2 0 1 0 4 0m-4 0a2 2 0 1 1 4 0M3 17V9l2-4h10l3 4h1a2 2 0 0 1 2 2v6M3 9h15']),
             $s('Workplace', 'Tempat Kerja', ['id' => 'assets', 'label' => 'Assets', 'label_ms' => 'Aset', 'icon' => 'M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z']),
             $s('Workplace', 'Tempat Kerja', ['id' => 'shared-resources', 'label' => 'Shared Resources', 'label_ms' => 'Sumber Bersama', 'icon' => 'M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4']),
+
             // The project register — readable by everyone (no `roles` key), written by
-            // manager/management/HR (gated in ProjectController). Lives in Workplace
-            // because it is a shared company reference list, not personal work.
-            $s('Workplace', 'Tempat Kerja', ['id' => 'projects', 'label' => 'Projects', 'label_ms' => 'Projek', 'icon' => 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z']),
+            // manager/management/HR (gated in ProjectController). Its own row:
+            // a shared company reference list, not personal work.
+            $s('Projects', 'Projek', ['id' => 'projects', 'label' => 'Projects', 'label_ms' => 'Projek', 'icon' => 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z']),
 
             // ── Office Requests (CR-21) ──────────────────────────────────────
             // A new top-level section, per the spec's own words ("new top-level left-panel
@@ -145,23 +157,20 @@ class Amanahku
             // core surfaces.
             $s('Office Requests', 'Permintaan Pejabat', ['id' => 'office-requests', 'label' => 'Office Requests', 'label_ms' => 'Permintaan Pejabat', 'icon' => 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z']),
 
-            // ── Pay & Benefits ────────────────────────────────────────────────
-            $s('Pay & Benefits', 'Gaji & Faedah', ['id' => 'payroll', 'label' => 'Payroll', 'label_ms' => 'Gaji', 'landing' => true, 'icon' => 'M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M6 8v8M18 8v8', 'children' => [
-                ['id' => 'payroll-my', 'label' => 'My Payroll', 'label_ms' => 'Gaji Saya', 'icon' => 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8'],
-                ['id' => 'payroll-transaction', 'label' => 'Transaction', 'label_ms' => 'Transaksi', 'icon' => 'M8 3L4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4', 'pay' => true],
-                ['id' => 'payroll-process', 'label' => 'Process', 'label_ms' => 'Proses', 'icon' => 'M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15', 'pay' => true],
-                ['id' => 'payroll-review', 'label' => 'Payroll Review', 'label_ms' => 'Semakan Gaji', 'icon' => 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', 'pay' => true],
-                ['id' => 'payroll-payment', 'label' => 'Payment', 'label_ms' => 'Pembayaran', 'icon' => 'M3 5h18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM1 10h22', 'pay' => true],
-                ['id' => 'payroll-form', 'label' => 'Form', 'label_ms' => 'Borang', 'icon' => 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 2h6v4H9z', 'pay' => true],
-            ]]),
-            // Claims setup and oversight for management and HR (staff and managers apply and
-            // approve from My Work > Claims). Approvals and All Claims reuse the claims screen,
-            // each opening on its own tab.
-            $s('Pay & Benefits', 'Gaji & Faedah', ['id' => 'claims-hub', 'label' => 'Claims', 'label_ms' => 'Tuntutan', 'icon' => 'M5 2v20l2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1z', 'children' => [
-                ['id' => 'claims-settings', 'label' => 'Claims Settings', 'label_ms' => 'Tetapan Tuntutan', 'icon' => 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 7 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.6 15a1.65 1.65 0 0 0-1.6-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6V4a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.6.84 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z', 'roles' => ['management', 'hr']],
-                ['id' => 'claims-approvals', 'label' => 'Approvals', 'label_ms' => 'Kelulusan', 'icon' => 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', 'roles' => ['management', 'hr']],
-                ['id' => 'claims-all', 'label' => 'All Claims', 'label_ms' => 'Semua Tuntutan', 'icon' => 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', 'roles' => ['management', 'hr']],
-            ]]),
+            // Own row, as staff already had it; a ticket tool is not a report.
+            $s('Helpdesk', 'Helpdesk', ['id' => 'helpdesk', 'label' => 'Helpdesk', 'label_ms' => 'Helpdesk', 'icon' => 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M14.83 9.17l4.24-4.24']),
+
+            // ── Payroll & Claims ──────────────────────────────────────────────
+            // The five pay pages (HR, director) and the company claims ledger and settings
+            // (HR, director, management), flat. A person's own payslips are in My Work.
+            $s('Payroll & Claims', 'Gaji & Tuntutan', ['id' => 'payroll-transaction', 'label' => 'Transaction', 'label_ms' => 'Transaksi', 'icon' => 'M8 3L4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4', 'pay' => true]),
+            $s('Payroll & Claims', 'Gaji & Tuntutan', ['id' => 'payroll-process', 'label' => 'Process', 'label_ms' => 'Proses', 'icon' => 'M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15', 'pay' => true]),
+            $s('Payroll & Claims', 'Gaji & Tuntutan', ['id' => 'payroll-review', 'label' => 'Payroll Review', 'label_ms' => 'Semakan Gaji', 'icon' => 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', 'pay' => true]),
+            $s('Payroll & Claims', 'Gaji & Tuntutan', ['id' => 'payroll-payment', 'label' => 'Payment', 'label_ms' => 'Pembayaran', 'icon' => 'M3 5h18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM1 10h22', 'pay' => true]),
+            $s('Payroll & Claims', 'Gaji & Tuntutan', ['id' => 'payroll-form', 'label' => 'Form', 'label_ms' => 'Borang', 'icon' => 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 2h6v4H9z', 'pay' => true]),
+            $s('Payroll & Claims', 'Gaji & Tuntutan', ['id' => 'claims-all', 'label' => 'All Claims', 'label_ms' => 'Semua Tuntutan', 'icon' => 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', 'roles' => ['management', 'hr']]),
+            $s('Payroll & Claims', 'Gaji & Tuntutan', ['id' => 'claims-settings', 'label' => 'Claims Settings', 'label_ms' => 'Tetapan Tuntutan', 'icon' => 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 7 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.6 15a1.65 1.65 0 0 0-1.6-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6V4a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.6.84 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z', 'roles' => ['management', 'hr']]),
+
             $s('Pay & Benefits', 'Gaji & Faedah', ['id' => 'loans', 'label' => 'Loans & Advances', 'label_ms' => 'Pinjaman & Pendahuluan', 'icon' => 'M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6']),
             $s('Pay & Benefits', 'Gaji & Faedah', ['id' => 'pettycash', 'label' => 'Petty Cash', 'label_ms' => 'Wang Runcit', 'icon' => 'M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM12 12h.01M6 9v6M18 9v6']),
             $s('Pay & Benefits', 'Gaji & Faedah', ['id' => 'benefits', 'label' => 'Benefits', 'label_ms' => 'Faedah', 'icon' => 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9.5 11l1.7 1.7L14.5 9']),
@@ -180,34 +189,19 @@ class Amanahku
             // ── Compliance & Docs ─────────────────────────────────────────────
             $s('Compliance & Docs', 'Pematuhan & Dokumen', ['id' => 'compliance', 'label' => 'Compliance & Licenses', 'label_ms' => 'Pematuhan & Lesen', 'icon' => 'M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4zM12 8v4M12 16h.01']),
 
-            // ── Insights & Support ────────────────────────────────────────────
-            $s('Insights', 'Analitik', ['id' => 'surveys', 'label' => 'Surveys', 'label_ms' => 'Tinjauan', 'icon' => 'M3 3v18h18M8 17V9M13 17V5M18 17v-6']),
-            $s('Insights', 'Analitik', ['id' => 'ideas', 'label' => 'Suggestion Box', 'label_ms' => 'Peti Cadangan', 'icon' => 'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z']),
-            $s('Insights', 'Analitik', ['id' => 'helpdesk', 'label' => 'Helpdesk', 'label_ms' => 'Helpdesk', 'icon' => 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M14.83 9.17l4.24-4.24']),
+            // ── Reports (and the two company-voice pages) ───────────────────────────────────────────
+            $s('Reports', 'Laporan', ['id' => 'surveys', 'label' => 'Surveys', 'label_ms' => 'Tinjauan', 'icon' => 'M3 3v18h18M8 17V9M13 17V5M18 17v-6']),
+            $s('Reports', 'Laporan', ['id' => 'ideas', 'label' => 'Suggestion Box', 'label_ms' => 'Peti Cadangan', 'icon' => 'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z']),
 
-            // Oversight surface for anyone who manages staff (manager / management /
-            // hr). Sits beside Surveys/Helpdesk rather than in a section of its own: six
-            // report screens did not justify their own heading. Nav-gated in
-            // BuildsNav::navModel (hidden from employees); screens server-gated in
-            // AppController::screen via canSeeAll.
-            // 'landing' => true gives the group heading its own page (screens/oversight.blade.php)
-            // instead of being a pure accordion toggle — see sidebar.blade.php's landing branch.
-            $s('Insights', 'Analitik', ['id' => 'oversight', 'label' => 'Oversight', 'label_ms' => 'Pengawasan', 'landing' => true, 'icon' => 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'children' => [
-                // Company-wide analytics (headcount, department capacity, workload split) —
-                // used to be its own top-level Insights item; folded in here since it shares
-                // the same manager/management/hr gate as every other card in this group.
-                ['id' => 'reports', 'label' => 'Workforce Reports', 'label_ms' => 'Laporan Tenaga Kerja', 'icon' => 'M21.21 15.89A10 10 0 1 1 8 2.83M22 12A10 10 0 0 0 12 2v10z'],
-                ['id' => 'attendance-report', 'label' => 'Attendance Reports', 'label_ms' => 'Laporan Kehadiran', 'icon' => 'M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M8.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M17 11l2 2 4-4'],
-                ['id' => 'leave-report', 'label' => 'Leave Reports', 'label_ms' => 'Laporan Cuti', 'icon' => 'M19 4H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM16 2v4M8 2v4M3 10h18M10 14l4 4M14 14l-4 4'],
-                // Same gate as its siblings since CR-02; the RM cost inside is hidden from
-                // managers by TimesheetController::MONEY_ROLES, not by the nav.
-                ['id' => 'timesheet-reports', 'label' => 'Timesheet Reports', 'label_ms' => 'Laporan Lembaran Masa', 'icon' => 'M12 22a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 10v4l2 2M10 2h4M12 2v4'],
-                // Pay roles only (Permissions::PAY_ROLES, see BuildsNav): rows carry pay figures.
-                ['id' => 'audit', 'label' => 'Audit Logs', 'label_ms' => 'Log Audit', 'icon' => 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', 'pay' => true],
-                // Read-only view of everyone's profile-test answers. Rows are scoped in
-                // ProfileTestController::resultsData — a manager sees only their own staff.
-                ['id' => 'profile-test-results', 'label' => 'Profile Test Results', 'label_ms' => 'Keputusan Ujian Profil', 'icon' => 'M12 15a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM8.21 13.89L7 23l5-3 5 3-1.21-9.12'],
-            ]]),
+            // The report pages, flat. Hidden from plain employees in BuildsNav::navModel and
+            // server-gated in AppController::screen via canSeeAll (Audit Logs: pay roles). The
+            // /app/oversight landing page of cards stays, with no row of its own.
+            $s('Reports', 'Laporan', ['id' => 'reports', 'label' => 'Workforce Reports', 'label_ms' => 'Laporan Tenaga Kerja', 'icon' => 'M21.21 15.89A10 10 0 1 1 8 2.83M22 12A10 10 0 0 0 12 2v10z']),
+            $s('Reports', 'Laporan', ['id' => 'attendance-report', 'label' => 'Attendance Reports', 'label_ms' => 'Laporan Kehadiran', 'icon' => 'M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M8.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M17 11l2 2 4-4']),
+            $s('Reports', 'Laporan', ['id' => 'leave-report', 'label' => 'Leave Reports', 'label_ms' => 'Laporan Cuti', 'icon' => 'M19 4H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM16 2v4M8 2v4M3 10h18M10 14l4 4M14 14l-4 4']),
+            $s('Reports', 'Laporan', ['id' => 'timesheet-reports', 'label' => 'Timesheet Reports', 'label_ms' => 'Laporan Lembaran Masa', 'icon' => 'M12 22a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 10v4l2 2M10 2h4M12 2v4']),
+            $s('Reports', 'Laporan', ['id' => 'profile-test-results', 'label' => 'Profile Test Results', 'label_ms' => 'Keputusan Ujian Profil', 'icon' => 'M12 15a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM8.21 13.89L7 23l5-3 5 3-1.21-9.12']),
+            $s('Reports', 'Laporan', ['id' => 'audit', 'label' => 'Audit Logs', 'label_ms' => 'Log Audit', 'icon' => 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', 'pay' => true]),
 
             // ── Administration ────────────────────────────────────────────────
             // Flat, NOT a wrapping "Administration" group: the section header is already
@@ -248,10 +242,14 @@ class Amanahku
         return [
             'Overview' => 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
             'My Work' => 'M20 7h-3V5a2 2 0 0 0-2-2H9a2 2 0 0 0-2 2v2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2M9 5h6v2H9z',
-            'My Team' => 'M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.87M16.5 3.13a4 4 0 0 1 0 7.75',
-            'Insights' => 'M3 3v18h18M7 15l4-4 3 3 5-6',
+            'Company' => 'M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M14 9h5a1 1 0 0 1 1 1v11M3 21h18M8 8h2M8 12h2M8 16h2',
+            'Approvals' => 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12l3 3 5-6',
+            'Projects' => 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+            'Helpdesk' => 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5.6 5.6l3.9 3.9M14.5 14.5l3.9 3.9M18.4 5.6l-3.9 3.9M9.5 14.5l-3.9 3.9',
+            'Payroll & Claims' => 'M5 6h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM3 10h18M16 14.5h2',
+            'Reports' => 'M4 20V10M10 20V4M16 20v-7M22 20H2',
             'Workplace' => 'M3 21h18M5 21V7l8-4v18M19 21V11l-6-4M9 9h.01M9 12h.01M9 15h.01M9 18h.01',
-            'Office Requests' => 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z',
+            'Office Requests' => 'M8 4h8a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 4h6v3H9zM9 12h6M9 16h4',
             'Pay & Benefits' => 'M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M6 8v8M18 8v8',
             'Talent & Growth' => 'M12 3l9 5-9 5-9-5zM5 11v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5',
             'The Playground' => 'M12 3l1.9 4.6 4.6 1.9-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9zM19 15l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7zM5 17l.6 1.4 1.4.6-1.4.6L5 21l-.6-1.4L3 19l1.4-.6z',
@@ -341,8 +339,8 @@ class Amanahku
             // persona (see AppController::screen). This entry survives for the crumb.
             'dash' => ['title' => 'Dashboard', 'title_ms' => 'Papan Pemuka', 'sub' => '', 'sub_ms' => '', 'crumb' => ['Dashboard']],
             'changelog' => ['title' => 'Changelog', 'title_ms' => 'Log Perubahan', 'sub' => "What's new in Amanahku.", 'sub_ms' => 'Apa yang baharu dalam Amanahku.', 'crumb' => ['Changelog']],
-            'directory' => ['title' => 'Employee Directory', 'title_ms' => 'Direktori Pekerja', 'sub' => 'Everyone in the company, across all branches and departments.', 'sub_ms' => 'Semua orang dalam syarikat, merangkumi semua cawangan dan jabatan.', 'crumb' => ['People', 'Employees']],
-            'profile' => ['title' => 'Nurul Iman binti Hassan', 'title_ms' => 'Nurul Iman binti Hassan', 'sub' => 'Senior HR Executive · People & Culture · Petaling Jaya HQ', 'sub_ms' => 'Eksekutif Kanan HR · People & Culture · Ibu Pejabat Petaling Jaya', 'crumb' => ['People', 'Employees', 'Nurul Iman']],
+            'directory' => ['title' => 'Employee Directory', 'title_ms' => 'Direktori Pekerja', 'sub' => 'Everyone in the company, across all branches and departments.', 'sub_ms' => 'Semua orang dalam syarikat, merangkumi semua cawangan dan jabatan.', 'crumb' => ['Company', 'Employees']],
+            'profile' => ['title' => 'Nurul Iman binti Hassan', 'title_ms' => 'Nurul Iman binti Hassan', 'sub' => 'Senior HR Executive · People & Culture · Petaling Jaya HQ', 'sub_ms' => 'Eksekutif Kanan HR · People & Culture · Ibu Pejabat Petaling Jaya', 'crumb' => ['Company', 'Employees', 'Nurul Iman']],
             'board' => ['title' => 'Tasks, Assignments & Adhoc', 'title_ms' => 'Tugasan, Penugasan & Adhoc', 'sub' => 'Plan, assign and review work across your team.', 'sub_ms' => 'Rancang, agih dan semak kerja seluruh pasukan anda.', 'crumb' => ['My Work', 'Board']],
             'team-board' => ['title' => 'Team Board — All Tasks', 'title_ms' => 'Papan Pasukan — Semua Tugasan', 'sub' => 'Every staff member\'s tasks, assignments and adhoc work — company-wide.', 'sub_ms' => 'Tugasan, penugasan dan kerja adhoc setiap staf — seluruh syarikat.', 'crumb' => ['My Work', 'Team Board']],
             'timesheets' => ['title' => 'Timesheets', 'title_ms' => 'Lembaran Masa', 'sub' => 'Allocate your week by % across projects, then submit it.', 'sub_ms' => 'Peruntukkan minggu anda mengikut % merentas projek, kemudian hantar.', 'crumb' => ['My Work', 'Timesheets']],
@@ -352,8 +350,8 @@ class Amanahku
             'workload' => ['title' => 'AI Workforce Intelligence', 'title_ms' => 'AI Workforce Intelligence', 'sub' => 'Capacity, risk and recommended actions across the workforce.', 'sub_ms' => 'Kapasiti, risiko dan tindakan disyorkan merentas tenaga kerja.', 'crumb' => ['AI Workforce Intelligence']],
             'attendance' => ['title' => 'Attendance', 'title_ms' => 'Kehadiran', 'sub' => 'Clock in to start your day. Location captured at check-in only.', 'sub_ms' => 'Daftar masuk untuk mulakan hari anda. Lokasi direkod ketika daftar masuk sahaja.', 'crumb' => ['Attendance']],
             'attendance-admin' => ['title' => 'Attendance Setup', 'title_ms' => 'Tetapan Kehadiran', 'sub' => 'Geofences, client sites and work arrangements that drive attendance rules.', 'sub_ms' => 'Geofence, lokasi klien dan susunan kerja yang memacu peraturan kehadiran.', 'crumb' => ['Administration', 'Attendance Setup']],
-            'attendance-report' => ['title' => 'Attendance Reports', 'title_ms' => 'Laporan Kehadiran', 'sub' => 'One row per person per working day, clocked in or not.', 'sub_ms' => 'Satu baris bagi setiap pekerja setiap hari bekerja, clock in atau tidak.', 'crumb' => ['Reports & Audit', 'Attendance Reports']],
-            'leave-report' => ['title' => 'Leave Reports', 'title_ms' => 'Laporan Cuti', 'sub' => 'Leave taken by type and by person, with unplanned (emergency) leave flagged.', 'sub_ms' => 'Cuti diambil mengikut jenis dan individu, dengan cuti kecemasan (tidak dirancang) ditandakan.', 'crumb' => ['Reports & Audit', 'Leave Reports']],
+            'attendance-report' => ['title' => 'Attendance Reports', 'title_ms' => 'Laporan Kehadiran', 'sub' => 'One row per person per working day, clocked in or not.', 'sub_ms' => 'Satu baris bagi setiap pekerja setiap hari bekerja, clock in atau tidak.', 'crumb' => ['Reports', 'Attendance Reports']],
+            'leave-report' => ['title' => 'Leave Reports', 'title_ms' => 'Laporan Cuti', 'sub' => 'Leave taken by type and by person, with unplanned (emergency) leave flagged.', 'sub_ms' => 'Cuti diambil mengikut jenis dan individu, dengan cuti kecemasan (tidak dirancang) ditandakan.', 'crumb' => ['Reports', 'Leave Reports']],
             'recurring' => ['title' => 'Recurring Tasks', 'title_ms' => 'Tugasan Berulang', 'sub' => 'Standing responsibilities that put a card on someone\'s board every period, owner and due date included.', 'sub_ms' => 'Tanggungjawab tetap yang meletakkan kad di papan seseorang setiap tempoh, lengkap dengan pemilik dan tarikh akhir.', 'crumb' => ['Administration', 'Recurring Tasks']],
             'management-meeting' => ['title' => 'Management Meeting', 'title_ms' => 'Mesyuarat Pengurusan', 'sub' => 'When the Friday meeting is, who gets the "update Track" task and reminder, and pausing both for company-wide leave.', 'sub_ms' => 'Bila mesyuarat Jumaat diadakan, siapa menerima tugasan dan peringatan "kemas kini Track", dan menjeda kedua-duanya untuk cuti seluruh syarikat.', 'crumb' => ['Administration', 'Management Meeting']],
             'leave-setup' => ['title' => 'Leave Setup', 'title_ms' => 'Tetapan Cuti', 'sub' => 'Set the rules for each leave type: how many days a year, what happens to unused days, and how staff apply.', 'sub_ms' => 'Tetapkan peraturan setiap jenis cuti: berapa hari setahun, apa jadi pada baki yang tidak habis, dan cara staf memohon.', 'crumb' => ['Administration', 'Leave Setup']],
@@ -365,7 +363,10 @@ class Amanahku
             'ideas' => ['title' => 'Suggestion Box', 'title_ms' => 'Peti Cadangan', 'sub' => 'Share ideas and upvote the best — HR triages each through to done.', 'sub_ms' => 'Kongsi idea dan undi yang terbaik — HR menyaring setiap satu hingga selesai.', 'crumb' => ['Suggestion Box']],
             // The balance is printed live in the screen's own shelf, so the subtitle no
             // longer carries a hardcoded "12.5 days" that was true for nobody.
-            'leave' => ['title' => 'Leave', 'title_ms' => 'Cuti', 'sub' => 'Apply for leave, follow your own requests, and review anything waiting on you.', 'sub_ms' => 'Mohon cuti, ikuti permohonan anda sendiri, dan semak apa-apa yang menunggu anda.', 'crumb' => ['Leave', 'New Application']],
+            'leave' => ['title' => 'My Leave', 'title_ms' => 'Cuti Saya', 'sub' => 'Apply for leave and follow your own requests. Other people\'s requests are under Approvals.', 'sub_ms' => 'Mohon cuti dan ikuti permohonan anda sendiri. Permohonan orang lain di bawah Kelulusan.', 'crumb' => ['My Work', 'My Leave']],
+            'approvals-leave' => ['title' => 'Leave approvals', 'title_ms' => 'Kelulusan cuti', 'sub' => 'Leave requests from the people you verify or approve for.', 'sub_ms' => 'Permohonan cuti daripada orang yang anda sahkan atau luluskan.', 'crumb' => ['Approvals', 'Leave']],
+            'approvals-claims' => ['title' => 'Claim approvals', 'title_ms' => 'Kelulusan tuntutan', 'sub' => 'Claims from the people you verify or approve for.', 'sub_ms' => 'Tuntutan daripada orang yang anda sahkan atau luluskan.', 'crumb' => ['Approvals', 'Claims']],
+            'approvals-timesheet' => ['title' => 'Timesheet approvals', 'title_ms' => 'Kelulusan lembaran masa', 'sub' => 'Timesheet days from the people who report to you.', 'sub_ms' => 'Hari lembaran masa daripada orang yang melapor kepada anda.', 'crumb' => ['Approvals', 'Timesheet']],
             'calendar' => ['title' => 'Company Calendar', 'title_ms' => 'Kalendar Syarikat', 'sub' => 'Company-wide leave, holidays and events — who is out and when.', 'sub_ms' => 'Cuti, cuti umum dan acara seluruh syarikat — siapa tiada dan bila.', 'crumb' => ['Company Calendar']],
             'overtime' => ['title' => 'Overtime Requests', 'title_ms' => 'Permohonan Overtime', 'sub' => 'Log overtime hours and track approvals.', 'sub_ms' => 'Rekod jam overtime dan jejak kelulusan.', 'crumb' => ['Overtime']],
             'resignation' => ['title' => 'Resignation & Exit', 'title_ms' => 'Perletakan Jawatan & Exit', 'sub' => 'Submit a resignation, track notice and exit interviews.', 'sub_ms' => 'Hantar perletakan jawatan, jejak notis dan temu duga exit.', 'crumb' => ['Resignation']],
@@ -384,7 +385,7 @@ class Amanahku
             'tot' => ['title' => 'TOT Sessions', 'title_ms' => 'Sesi TOT', 'sub' => 'Transfer of Technology, first Saturday of every month. One person, one topic.', 'sub_ms' => 'Transfer of Technology, Sabtu pertama setiap bulan. Satu orang, satu topik.', 'crumb' => ['TOT Sessions']],
             'tot-roster' => ['title' => 'TOT Roster', 'title_ms' => 'Jadual TOT', 'sub' => 'Assign a presenter to each month. Click a person and the cursor moves on.', 'sub_ms' => 'Tetapkan pembentang untuk setiap bulan. Klik seseorang dan kursor bergerak ke bulan seterusnya.', 'crumb' => ['TOT Sessions', 'Roster']],
             'messages' => ['title' => 'Messages', 'title_ms' => 'Mesej', 'sub' => 'Direct one-to-one messages with your colleagues.', 'sub_ms' => 'Mesej terus satu-dengan-satu bersama rakan sekerja.', 'crumb' => ['Messages']],
-            'claims' => ['title' => 'Claims', 'title_ms' => 'Tuntutan', 'sub' => 'Claim back what you spent for work.', 'sub_ms' => 'Tuntut balik wang yang anda belanja untuk kerja.', 'crumb' => ['Claims']],
+            'claims' => ['title' => 'My Claims', 'title_ms' => 'Tuntutan Saya', 'sub' => 'Claim back what you spent for work. Other people\'s claims are under Approvals.', 'sub_ms' => 'Tuntut balik wang yang anda belanja untuk kerja. Tuntutan orang lain di bawah Kelulusan.', 'crumb' => ['My Work', 'My Claims']],
             'claims-approvals' => ['title' => 'Claim approvals', 'title_ms' => 'Kelulusan Tuntutan', 'sub' => 'Decide first, review the ledger second.', 'sub_ms' => 'Buat keputusan dahulu, semak lejar kemudian.', 'crumb' => ['Claims', 'Approvals']],
             'claims-all' => ['title' => 'All Claims', 'title_ms' => 'Semua Tuntutan', 'sub' => 'Every claim in the company, by payroll month.', 'sub_ms' => 'Semua tuntutan syarikat, mengikut bulan gaji.', 'crumb' => ['Claims', 'All Claims']],
             'claims-settings' => ['title' => 'Claims Settings', 'title_ms' => 'Tetapan Tuntutan', 'sub' => 'Cut-off day, medical cap and mileage rates.', 'sub_ms' => 'Hari tutup, had perubatan dan kadar mileage.', 'crumb' => ['Claims', 'Claims Settings']],
@@ -409,17 +410,17 @@ class Amanahku
             'assets' => ['title' => 'Asset Register', 'title_ms' => 'Daftar Aset', 'sub' => 'Company assets and who they are assigned to.', 'sub_ms' => 'Aset syarikat dan kepada siapa ia diberikan.', 'crumb' => ['Assets']],
             'shared-resources' => ['title' => 'Shared Resources', 'title_ms' => 'Sumber Bersama', 'sub' => 'Company accounts and tools everyone shares — links and logins in one place.', 'sub_ms' => 'Akaun dan alat syarikat yang dikongsi semua — pautan dan log masuk dalam satu tempat.', 'crumb' => ['Shared Resources']],
             'training' => ['title' => 'Training & Certifications', 'title_ms' => 'Latihan & Pensijilan', 'sub' => 'Assigned courses, mandatory training and completion status.', 'sub_ms' => 'Kursus ditugaskan, latihan wajib dan status penyiapan.', 'crumb' => ['Training']],
-            'progression' => ['title' => 'Progression', 'title_ms' => 'Kemajuan Kerjaya', 'sub' => 'Confirm, update, resign or rehire a staff member. Every change lands on their timeline.', 'sub_ms' => 'Sahkan, kemas kini, berhenti atau ambil semula pekerja. Setiap perubahan direkod pada garis masa mereka.', 'crumb' => ['People', 'Progression']],
-            'orgchart' => ['title' => 'Organisation Chart', 'title_ms' => 'Carta Organisasi', 'sub' => 'Reporting lines across the company.', 'sub_ms' => 'Garis pelaporan merentas syarikat.', 'crumb' => ['People', 'Organisation Chart']],
-            'profile-test' => ['title' => 'My Profile Test', 'title_ms' => 'Ujian Profil Saya', 'sub' => 'A short working-style check — no right or wrong answers. Your result shows on your profile.', 'sub_ms' => 'Semakan gaya kerja ringkas — tiada jawapan betul atau salah. Keputusan anda dipaparkan pada profil anda.', 'crumb' => ['People', 'My Profile Test']],
-            'profile-test-results' => ['title' => 'Profile Test Results', 'title_ms' => 'Keputusan Ujian Profil', 'sub' => 'Everyone\'s answers, read-only. Managers see their own staff.', 'sub_ms' => 'Jawapan semua orang, baca sahaja. Pengurus melihat staf sendiri.', 'crumb' => ['Insights', 'Profile Test Results']],
+            'progression' => ['title' => 'Progression', 'title_ms' => 'Kemajuan Kerjaya', 'sub' => 'Confirm, update, resign or rehire a staff member. Every change lands on their timeline.', 'sub_ms' => 'Sahkan, kemas kini, berhenti atau ambil semula pekerja. Setiap perubahan direkod pada garis masa mereka.', 'crumb' => ['Company', 'Progression']],
+            'orgchart' => ['title' => 'Organisation Chart', 'title_ms' => 'Carta Organisasi', 'sub' => 'Reporting lines across the company.', 'sub_ms' => 'Garis pelaporan merentas syarikat.', 'crumb' => ['Company', 'Organisation Chart']],
+            'profile-test' => ['title' => 'My Profile Test', 'title_ms' => 'Ujian Profil Saya', 'sub' => 'A short working-style check — no right or wrong answers. Your result shows on your profile.', 'sub_ms' => 'Semakan gaya kerja ringkas — tiada jawapan betul atau salah. Keputusan anda dipaparkan pada profil anda.', 'crumb' => ['Company', 'My Profile Test']],
+            'profile-test-results' => ['title' => 'Profile Test Results', 'title_ms' => 'Keputusan Ujian Profil', 'sub' => 'Everyone\'s answers, read-only. Managers see their own staff.', 'sub_ms' => 'Jawapan semua orang, baca sahaja. Pengurus melihat staf sendiri.', 'crumb' => ['Reports', 'Profile Test Results']],
             'profile-test-admin' => ['title' => 'Profile Test Editor', 'title_ms' => 'Editor Ujian Profil', 'sub' => 'Manage the working-style and colour questions everyone answers.', 'sub_ms' => 'Urus soalan gaya kerja dan colour yang dijawab oleh semua orang.', 'crumb' => ['Administration', 'Profile Test Editor']],
             'timesheet-setup' => ['title' => 'Timesheet Setup', 'title_ms' => 'Tetapan Lembaran Masa', 'sub' => 'The categories staff pick when allocating their week.', 'sub_ms' => 'Kategori yang dipilih staf semasa memperuntukkan minggu mereka.', 'crumb' => ['Administration', 'Timesheet Setup']],
-            'projects' => ['title' => 'Projects', 'title_ms' => 'Projek', 'sub' => 'Every project in Unijaya, and the sub-pillars they all share.', 'sub_ms' => 'Setiap projek di Unijaya, dan sub-tiang yang dikongsi semuanya.', 'crumb' => ['Workplace', 'Projects']],
+            'projects' => ['title' => 'Projects', 'title_ms' => 'Projek', 'sub' => 'Every project in Unijaya, and the sub-pillars they all share.', 'sub_ms' => 'Setiap projek di Unijaya, dan sub-tiang yang dikongsi semuanya.', 'crumb' => ['Projects']],
             // Retired slug, same destination — see AppController::screen.
-            'project-quick-create' => ['title' => 'Projects', 'title_ms' => 'Projek', 'sub' => 'Every project in Unijaya, and the sub-pillars they all share.', 'sub_ms' => 'Setiap projek di Unijaya, dan sub-tiang yang dikongsi semuanya.', 'crumb' => ['Workplace', 'Projects']],
-            'timesheet-reports' => ['title' => 'Timesheet Reports', 'title_ms' => 'Laporan Lembaran Masa', 'sub' => 'Staff time allocation by project and by person over a period.', 'sub_ms' => 'Peruntukan masa staf mengikut projek dan mengikut individu untuk satu tempoh.', 'crumb' => ['Reports & Audit', 'Timesheet Reports']],
-            'reports' => ['title' => 'Workforce Reports', 'title_ms' => 'Laporan Tenaga Kerja', 'sub' => 'Workforce, capacity and leave summaries.', 'sub_ms' => 'Ringkasan tenaga kerja, kapasiti dan cuti.', 'crumb' => ['Insights', 'Workforce Reports']],
+            'project-quick-create' => ['title' => 'Projects', 'title_ms' => 'Projek', 'sub' => 'Every project in Unijaya, and the sub-pillars they all share.', 'sub_ms' => 'Setiap projek di Unijaya, dan sub-tiang yang dikongsi semuanya.', 'crumb' => ['Projects']],
+            'timesheet-reports' => ['title' => 'Timesheet Reports', 'title_ms' => 'Laporan Lembaran Masa', 'sub' => 'Staff time allocation by project and by person over a period.', 'sub_ms' => 'Peruntukan masa staf mengikut projek dan mengikut individu untuk satu tempoh.', 'crumb' => ['Reports', 'Timesheet Reports']],
+            'reports' => ['title' => 'Workforce Reports', 'title_ms' => 'Laporan Tenaga Kerja', 'sub' => 'Workforce, capacity and leave summaries.', 'sub_ms' => 'Ringkasan tenaga kerja, kapasiti dan cuti.', 'crumb' => ['Reports', 'Workforce Reports']],
             'handbook' => ['title' => 'Employee Handbook', 'title_ms' => 'Buku Panduan Pekerja', 'sub' => 'Company policies, SOPs and required acknowledgements.', 'sub_ms' => 'Polisi syarikat, SOP dan pengakuan yang diperlukan.', 'crumb' => ['Handbook']],
             'awards' => ['title' => 'Awards', 'title_ms' => 'Anugerah', 'sub' => "This month's winners, nominations and past winners.", 'sub_ms' => 'Pemenang bulan ini, pencalonan dan pemenang terdahulu.', 'crumb' => ['Awards']],
             'wins' => ['title' => 'Wins', 'title_ms' => 'Kejayaan', 'sub' => 'Every Big Deal Alert ever raised, newest first.', 'sub_ms' => 'Setiap Big Deal Alert yang pernah diajukan, terkini dahulu.', 'crumb' => ['Wins']],
@@ -430,9 +431,9 @@ class Amanahku
             'staff-load' => ['title' => 'Add & Import Staff', 'title_ms' => 'Tambah & Import Staf', 'sub' => 'Add employees one at a time, bulk-import from a CSV, and provision their logins.', 'sub_ms' => 'Tambah pekerja seorang demi seorang, import pukal daripada CSV, dan sediakan login mereka.', 'crumb' => ['Administration', 'Add & Import Staff']],
             'settings' => ['title' => 'Company Settings', 'title_ms' => 'Tetapan Syarikat', 'sub' => 'Workspace profile, statutory numbers, branches and departments.', 'sub_ms' => 'Profil ruang kerja, nombor berkanun, cawangan dan jabatan.', 'crumb' => ['Administration', 'Company Settings']],
             'roles' => ['title' => 'Roles & Permissions', 'title_ms' => 'Peranan & Kebenaran', 'sub' => 'Assign access roles to workspace members.', 'sub_ms' => 'Tetapkan peranan akses kepada ahli ruang kerja.', 'crumb' => ['Administration', 'Roles & Permissions']],
-            'audit' => ['title' => 'Audit Logs', 'title_ms' => 'Log Audit', 'sub' => 'Recent administrative and approval activity.', 'sub_ms' => 'Aktiviti pentadbiran dan kelulusan terkini.', 'crumb' => ['Reports & Audit', 'Audit Logs']],
-            'oversight' => ['title' => 'Oversight', 'title_ms' => 'Pengawasan', 'sub' => 'Workforce, attendance, leave, timesheet and audit reports, in one place.', 'sub_ms' => 'Laporan tenaga kerja, kehadiran, cuti, lembaran masa dan audit, di satu tempat.', 'crumb' => ['Insights', 'Oversight']],
-            'security' => ['title' => 'Settings', 'title_ms' => 'Tetapan', 'sub' => 'Your account, sign-in security, background and AI access. Only you see these.', 'sub_ms' => 'Akaun, keselamatan log masuk, latar belakang dan akses AI anda. Hanya anda yang melihatnya.', 'crumb' => ['Account', 'Settings']],
+            'audit' => ['title' => 'Audit Logs', 'title_ms' => 'Log Audit', 'sub' => 'Recent administrative and approval activity.', 'sub_ms' => 'Aktiviti pentadbiran dan kelulusan terkini.', 'crumb' => ['Reports', 'Audit Logs']],
+            'oversight' => ['title' => 'Oversight', 'title_ms' => 'Pengawasan', 'sub' => 'Workforce, attendance, leave, timesheet and audit reports, in one place.', 'sub_ms' => 'Laporan tenaga kerja, kehadiran, cuti, lembaran masa dan audit, di satu tempat.', 'crumb' => ['Reports', 'Oversight']],
+            'security' => ['title' => 'My settings', 'title_ms' => 'Tetapan saya', 'sub' => 'Your account, sign-in security, background and AI access. Only you see these.', 'sub_ms' => 'Akaun, keselamatan log masuk, latar belakang dan akses AI anda. Hanya anda yang melihatnya.', 'crumb' => ['Account', 'My settings']],
             'soon' => ['title' => 'Module', 'title_ms' => 'Modul', 'sub' => 'This module is part of the AmanahKu platform.', 'sub_ms' => 'Modul ini sebahagian daripada platform AmanahKu.', 'crumb' => ['Module']],
         ];
 
@@ -507,6 +508,11 @@ class Amanahku
             'Shared Resources' => 'Sumber Bersama',
             'Training' => 'Latihan',
             'Reports' => 'Laporan',
+            'Approvals' => 'Kelulusan',
+            'Company' => 'Syarikat',
+            'My Leave' => 'Cuti Saya',
+            'My Claims' => 'Tuntutan Saya',
+            'My settings' => 'Tetapan saya',
             'Handbook' => 'Buku Panduan',
             'Administration' => 'Pentadbiran',
             'Company Settings' => 'Tetapan Syarikat',

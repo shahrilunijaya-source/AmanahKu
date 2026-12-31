@@ -1,23 +1,20 @@
 @extends('layouts.app')
 
 {{--
-    Leave — three tabs, ported from public/_leave-revamp.html.
+    Leave — one view, two pages.
 
-    This screen used to stack eleven blocks in one scroll and mixed audiences doing
-    it: the superior's "To verify" and management's "To approve" queues sat between
-    a staff member's balance cards and their application form. Now:
+    My Leave (screen `leave`) holds a person's OWN things only, two tabs:
 
       Apply      staff — one application, asked as three questions
       My leave   staff — balances, own requests, who else is away
-      Approvals  superior/management — the two review queues
 
-    Approvals is rendered only when a queue actually has rows, which is the same
-    condition that used to decide whether each queue appeared at all. No dead tab
-    for the people who never approve anything.
+    Approvals > Leave (screen `approvals-leave`) holds other people's requests: the two
+    review queues, as Waiting and Decided. AppController::screen sends the old
+    `/app/leave?tab=approvals` address (and every notification that still carries it) here
+    for anyone who can review, so those links open the queue as before.
 
     Tabs are client-side: partial-nav only intercepts sidebar links, so a real href
-    here would full-reload the screen. `?tab=` still seeds the opening tab so a
-    notification can deep-link straight into Approvals.
+    here would full-reload the screen.
 --}}
 
 @php
@@ -90,16 +87,43 @@
     $tabWordEn = $givesFinalApproval ? 'Approvals' : 'To verify';
     $tabWordMs = $givesFinalApproval ? 'Kelulusan' : 'Untuk disahkan';
 
-    $showApprovals = ($leaveCanReview ?? false) || $reviewCount > 0;
+    // The queue page shows the queues and nothing else; My Leave never shows them.
+    $queueMode = ($screen ?? 'leave') === 'approvals-leave';
+    $showApprovals = $queueMode;
 
-    $tabs = $showApprovals ? ['apply', 'mine', 'approvals'] : ['apply', 'mine'];
-    $initialTab = in_array(request()->query('tab'), $tabs, true) ? request()->query('tab') : 'apply';
+    $tabs = $queueMode ? ['approvals'] : ['apply', 'mine'];
+    $initialTab = $queueMode ? 'approvals' : (in_array(request()->query('tab'), $tabs, true) ? request()->query('tab') : 'apply');
     // A failed submit must land back on the form holding the rejected input, not on
     // whichever tab the URL still says.
     $initialTab = $errors->any() ? 'apply' : $initialTab;
 @endphp
 
 @section('screen')
+@if ($queueMode)
+@include('partials.guide', [
+    'key' => 'approvals-leave',
+    'en'  => [
+        'title' => 'Approvals: leave requests',
+        'body'  => 'Other people\'s leave requests wait here for you. Waiting is what needs your decision; Decided is what you already did. The red number beside this page in the menu counts what is waiting.',
+        'who'   => 'Managers verify · Directors approve',
+        'steps' => [
+            'Open Waiting and pick a request.',
+            'Verify it, or give the final approval if that is your role. Say why when you send one back.',
+            'Use Decided to look back at what you already did.',
+        ],
+    ],
+    'ms'  => [
+        'title' => 'Kelulusan: permohonan cuti',
+        'body'  => 'Permohonan cuti orang lain menunggu anda di sini. Menunggu ialah yang perlukan keputusan anda; Diputuskan ialah yang sudah anda buat. Nombor merah di sebelah halaman ini dalam menu mengira yang sedang menunggu.',
+        'who'   => 'Pengurus sahkan · Pengarah luluskan',
+        'steps' => [
+            'Buka Menunggu dan pilih satu permohonan.',
+            'Sahkan, atau beri kelulusan akhir jika itu peranan anda. Nyatakan sebab jika anda menghantarnya semula.',
+            'Guna Diputuskan untuk melihat semula apa yang sudah anda putuskan.',
+        ],
+    ],
+])
+@else
 @include('partials.guide', [
     'key' => 'leave',
     'en'  => [
@@ -126,6 +150,8 @@
     ],
 ])
 
+@endif
+
 <div class="uj-lv" x-data="{
         tab: @js($initialTab),
         go(t) {
@@ -138,6 +164,7 @@
         },
     }">
 
+    @unless ($queueMode)
     <div class="uj-lv-tabs" role="tablist">
         <button type="button" class="uj-lv-tab" role="tab" :data-on="tab === 'apply' ? '' : null"
                 :aria-selected="tab === 'apply'" @click="go('apply')"
@@ -145,14 +172,6 @@
         <button type="button" class="uj-lv-tab" role="tab" :data-on="tab === 'mine' ? '' : null"
                 :aria-selected="tab === 'mine'" @click="go('mine')"
                 x-text="$store.ui.lang==='en' ? 'My leave' : 'Cuti saya'">My leave</button>
-        @if ($showApprovals)
-            <button type="button" class="uj-lv-tab" role="tab" :data-on="tab === 'approvals' ? '' : null"
-                    :aria-selected="tab === 'approvals'" @click="go('approvals')">
-                {{-- A manager recommends, they don't approve — so the tab says what they do. --}}
-                <span x-text="$store.ui.lang==='en' ? {{ Js::from($tabWordEn) }} : {{ Js::from($tabWordMs) }}">{{ $tabWordEn }}</span>
-                @if ($reviewCount > 0)<span class="uj-lv-tab-n">{{ $reviewCount }}</span>@endif
-            </button>
-        @endif
     </div>
 
     {{-- ── Apply ── --}}
@@ -468,6 +487,8 @@
         </div>
     </div>
 
+    @endunless
+
     {{-- ── Approvals ── --}}
     @if ($showApprovals)
         {{-- `st` is the status pill. Opens
@@ -475,13 +496,14 @@
              waits, else Approved, so an idle approver lands on something. --}}
         @php
             $stInitial = in_array(request()->query('st'), ['pending', 'approved', 'rejected', 'cancelled'], true)
-                ? request()->query('st') : ($pendingCount > 0 ? 'pending' : 'approved');
+                ? request()->query('st') : 'pending';
         @endphp
         <div role="tabpanel" x-show="tab === 'approvals'" x-cloak
              x-data="{ st: @js($stInitial) }"
              class="uj-lv-panel">
             @include('partials.approval-toolbar', [
-                'counts' => ['pending' => $pendingCount, 'approved' => $leaveApproved->count(), 'rejected' => $leaveRejected->count(), 'cancelled' => $leaveCancelled->count()],
+                'queue' => true,
+                'counts' => ['pending' => $reviewCount, 'approved' => $leaveApproved->count(), 'rejected' => $leaveRejected->count(), 'cancelled' => $leaveCancelled->count()],
                 'filters' => $approvalFilters,
                 'periodEn' => 'Apply period',
                 'periodMs' => 'Tempoh cuti',
@@ -496,9 +518,7 @@
                 @endif
 
                 @if ($pendingCount === 0)
-                    <div class="uj-card uj-lv-empty">
-                        <span x-text="$store.ui.lang==='en' ? 'Nothing is waiting on you.' : 'Tiada apa-apa menunggu anda.'">Nothing is waiting on you.</span>
-                    </div>
+                    @include('partials.approval-empty', ['kind' => 'leave'])
                 @endif
             </div>
 

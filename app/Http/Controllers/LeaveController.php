@@ -255,7 +255,7 @@ class LeaveController extends Controller
                 $leave->tenant_id,
                 'Leave awaiting final approval',
                 $body,
-                route('app.screen', 'leave'),
+                route('app.screen', 'approvals-leave'),
             );
         } else {
             // Step 1 of the gate: the request goes to the immediate superior (org chart) to
@@ -264,7 +264,7 @@ class LeaveController extends Controller
                 $employee,
                 'Leave awaiting your verification',
                 $body,
-                route('app.screen', 'leave'),
+                route('app.screen', 'approvals-leave'),
             );
         }
 
@@ -582,7 +582,7 @@ class LeaveController extends Controller
             $leaveRequest->tenant_id,
             'Leave awaiting approval',
             $leaveRequest->employee->name.' · '.$leaveRequest->days.' day(s) — verified',
-            route('app.screen', 'leave'),
+            route('app.screen', 'approvals-leave'),
         );
         AppNotification::send(
             $leaveRequest->employee->user_id,

@@ -20,6 +20,8 @@ use App\Models\WorkItem;
 use App\Services\FeatureManager;
 use App\Support\Amanahku;
 use App\Support\Permissions;
+use App\Timesheet\ApprovalQueue;
+use Illuminate\Http\Request;
 
 /**
  * Sidebar navigation model for AppController::screen(). Split out of
@@ -29,7 +31,7 @@ use App\Support\Permissions;
 trait BuildsNav
 {
     /**
-     * The two "My Team" screens a plain employee keeps: who reports to whom, and
+     * The two "Company" screens a plain employee keeps: who reports to whom, and
      * who is out this month. Knowing the shape of the company and when a colleague
      * is away is everyone's business, not a manager's privilege — and both screens
      * are read-only for them anyway (OrgController hands $canEdit to management and
@@ -38,6 +40,47 @@ trait BuildsNav
      * @var list<string>
      */
     private const EMPLOYEE_TEAM_SCREENS = ['orgchart', 'calendar'];
+
+    /**
+     * The report pages (flat in the Reports section). Hidden wholesale from a plain
+     * employee, as the old Oversight group was; Surveys and Suggestion Box sit in the same
+     * section and stay for everyone.
+     *
+     * @var list<string>
+     */
+    private const REPORT_SCREENS = ['reports', 'attendance-report', 'leave-report', 'timesheet-reports', 'profile-test-results', 'audit'];
+
+    /**
+     * Who may open an Approvals page, and so who sees its menu row. NOT a role list: each
+     * answer is the test the page itself used before the pages were split out of My Work.
+     *
+     *   approvals-leave      canReviewAnything: an approver role, or anyone with direct reports
+     *   approvals-claims     the claims queue's own role test: manager, management, HR
+     *   approvals-timesheet  Permissions::canSeeAll, the gate of the timesheet-reports page
+     *                        that held the "To approve" tab
+     *
+     * Asked once per request (the menu and the screen gate both ask).
+     */
+    private function approvalAccess(Request $request, string $screen): bool
+    {
+        $memo = 'approvalAccess.'.$screen;
+        if ($request->attributes->has($memo)) {
+            return (bool) $request->attributes->get($memo);
+        }
+
+        $allowed = match ($screen) {
+            'approvals-leave' => $this->canReviewAnything($request),
+            'approvals-claims' => $this->hasTenantRole($request, ['manager', 'management', 'hr']),
+            'approvals-timesheet' => Permissions::canSeeAll(
+                $request->attributes->get('employee'),
+                Permissions::effectiveRole($request->attributes->get('tenantRole', 'employee')),
+            ),
+            default => false,
+        };
+        $request->attributes->set($memo, $allowed);
+
+        return $allowed;
+    }
 
     /** Build the sidebar nav with active/expanded flags for the current screen. */
     private function navModel(string $screen, string $role, ?Tenant $tenant): array
@@ -62,8 +105,8 @@ trait BuildsNav
         if ($role === 'employee') {
             $items = array_values(array_filter(
                 $items,
-                fn ($i) => (in_array($i['id'], self::EMPLOYEE_TEAM_SCREENS, true) || $i['section'] !== 'My Team')
-                    && $i['id'] !== 'oversight',
+                fn ($i) => (in_array($i['id'], self::EMPLOYEE_TEAM_SCREENS, true) || $i['section'] !== 'Company')
+                    && ! in_array($i['id'], self::REPORT_SCREENS, true),
             ));
         }
 
@@ -78,8 +121,10 @@ trait BuildsNav
         // 'pay' => true marks a pay entry (payroll working screens, Audit Logs): shown only to
         // the pay roles, matched on the raw role like every pay gate (Controller::canSeePay).
         $seesPay = $this->canSeePay(request());
+        $request = request();
         $roleOk = fn (array $node) => (! isset($node['roles']) || in_array($role, $node['roles'], true))
-            && (empty($node['pay']) || $seesPay);
+            && (empty($node['pay']) || $seesPay)
+            && (empty($node['gate']) || $this->approvalAccess($request, $node['id']));
         $items = array_values(array_filter(array_map(function (array $item) use ($allowed, $roleOk) {
             if (! empty($item['children'])) {
                 $item['children'] = array_values(array_filter($item['children'], fn ($c) => $allowed($c['id']) && $roleOk($c)));
@@ -102,7 +147,7 @@ trait BuildsNav
         $matches = fn (array $c) => $c['id'] === $screen
             && (! isset($c['query']['type']) || $c['query']['type'] === $currentType);
 
-        $attention = $this->navAttention($tenant);
+        $attention = $this->navAttention($tenant, $items);
 
         return array_map(function (array $item) use ($screen, $matches, $attention) {
             $children = $item['children'] ?? [];
@@ -110,9 +155,13 @@ trait BuildsNav
             $item['active'] = $item['id'] === $screen;
             $item['hasChildren'] = ! empty($children);
             $item['expanded'] = $childActive || $item['active'];
-            $item['attention'] = $attention[$item['id']] ?? 0;
+            // Knowledge Bank's monthly reminder is a different thing from a queue waiting on
+            // you: it is carried as `due`, not as a number.
+            $item['due'] = $item['id'] === 'knowledge-bank' && ($attention['knowledge-bank'] ?? 0) > 0;
+            $item['attention'] = $item['due'] ? 0 : ($attention[$item['id']] ?? 0);
             $item['children'] = array_map(function (array $c) use ($matches, $attention) {
                 $c['active'] = $matches($c);
+                $c['due'] = false;
                 $c['attention'] = $attention[$c['id']] ?? 0;
 
                 return $c;
@@ -123,40 +172,64 @@ trait BuildsNav
     }
 
     /**
-     * How many things on each screen are waiting for THIS person to act — the dot the
-     * sidebar puts on a nav row. Only requests they may actually decide on: the same
-     * verify/approve scopes the screens themselves use, so the dot can never point at a
-     * queue that turns out to be empty when they open it.
+     * How many things on each screen are waiting for THIS person to act: the number the
+     * sidebar puts on a nav row. Only requests they may actually decide on, through the same
+     * verify/approve scopes the screens use, so a number can never point at a queue that
+     * turns out to be empty when they open it.
      *
+     * Only rows the person can see are counted: a module that is off, or a row hidden by
+     * role, costs no query. The Approvals rows are the leave, claims and timesheet queues
+     * (the numbers the old dots on My Work > Leave and Claims carried, plus the timesheet
+     * days the old "To approve" tab carried).
+     *
+     * @param  list<array<string, mixed>>  $items  the nav this person can see
      * @return array<string, int>
      */
-    private function navAttention(?Tenant $tenant): array
+    private function navAttention(?Tenant $tenant, array $items): array
     {
         $request = request();
-        $features = app(FeatureManager::class);
+        $visible = [];
+        foreach ($items as $item) {
+            $visible[$item['id']] = true;
+            foreach ($item['children'] ?? [] as $child) {
+                $visible[$child['id']] = true;
+            }
+        }
+
+        $employee = $request->attributes->get('employee');
+        $finalApprover = $this->hasTenantRole($request, $this->approvalManagerRoles());
 
         $sources = [
-            'leave' => LeaveRequest::class,
-            'claims' => Claim::class,
+            'approvals-leave' => LeaveRequest::class,
+            'approvals-claims' => Claim::class,
             'overtime' => OvertimeRequest::class,
         ];
 
         $counts = [];
         foreach ($sources as $screen => $model) {
-            if (! $features->screenAllowed($tenant, $screen)) {
+            if (! isset($visible[$screen])) {
                 continue;
             }
 
+            // Only the final approvers have an approve queue; scopeToApprove() is empty for
+            // everyone else, so asking would be a query that cannot answer anything.
             $n = $this->scopeToVerify($model::query(), $request)->count()
-                + $this->scopeToApprove($model::query(), $request)->count();
+                + ($finalApprover ? $this->scopeToApprove($model::query(), $request)->count() : 0);
 
             if ($n > 0) {
                 $counts[$screen] = $n;
             }
         }
 
-        foreach ($this->navPersonalAttention($request->attributes->get('employee')) as $screen => $n) {
-            if ($n > 0 && $features->screenAllowed($tenant, $screen)) {
+        if ($employee && isset($visible['approvals-timesheet'])) {
+            $days = app(ApprovalQueue::class)->summary($employee)['days'];
+            if ($days > 0) {
+                $counts['approvals-timesheet'] = $days;
+            }
+        }
+
+        foreach ($this->navPersonalAttention($employee, $visible) as $screen => $n) {
+            if ($n > 0) {
                 $counts[$screen] = $n;
             }
         }
@@ -165,53 +238,66 @@ trait BuildsNav
     }
 
     /**
-     * The other half of the dot: things addressed to this person by name rather than
+     * The other half of the number: things addressed to this person by name rather than
      * queues they are the decider for. Each one has to be able to CLEAR by itself, or
-     * the dot becomes wallpaper — so every count below narrows to the state where the
+     * the number becomes wallpaper, so every count below narrows to the state where the
      * person still has to do something, not merely to everything that mentions them.
      *
+     * @param  array<string, bool>  $visible  screen ids on this person's menu
      * @return array<string, int>
      */
-    private function navPersonalAttention(?Employee $employee): array
+    private function navPersonalAttention(?Employee $employee, array $visible): array
     {
         if (! $employee) {
             return [];
         }
 
-        // T.A.A. — a card somebody else put on your board that you have not picked up.
-        // Clears the moment you drag it out of To Do. Self-assigned cards never dot.
-        $board = WorkItem::where('employee_id', $employee->id)
-            ->whereNotNull('assigned_by_id')
-            ->where('assigned_by_id', '!=', $employee->id)
-            ->where('status', 'todo')
-            ->whereNull('archived_at')
-            ->count();
+        $counts = [];
 
-        // Helpdesk — a ticket parked on you that nobody has started. 'in_progress' is
+        // T.A.A.: a card somebody else put on your board that you have not picked up.
+        // Clears the moment you drag it out of To Do. Self-assigned cards never count.
+        if (isset($visible['board'])) {
+            $counts['board'] = WorkItem::where('employee_id', $employee->id)
+                ->whereNotNull('assigned_by_id')
+                ->where('assigned_by_id', '!=', $employee->id)
+                ->where('status', 'todo')
+                ->whereNull('archived_at')
+                ->count();
+        }
+
+        // Helpdesk: a ticket parked on you that nobody has started. 'in_progress' is
         // deliberately excluded: you already know about a ticket you are working on.
-        $helpdesk = Ticket::where('assignee_employee_id', $employee->id)
-            ->where('status', 'open')
-            ->count();
+        if (isset($visible['helpdesk'])) {
+            $counts['helpdesk'] = Ticket::where('assignee_employee_id', $employee->id)
+                ->where('status', 'open')
+                ->count();
+        }
 
-        // Knowledge Bank — the monthly contribution you still owe, but only once the month
-        // is nearly out. The debt itself starts on the 1st; dotting from then would put a
-        // red mark on every person's sidebar for three weeks running, which teaches people
-        // to ignore dots. The last seven days is when it is actually a nudge.
-        $daysLeft = now()->daysInMonth - now()->day;
-        $knowledge = $daysLeft < 7 && ! KnowledgeContribution::where('employee_id', $employee->id)
-            ->where('year', (int) now()->year)
-            ->where('month', (int) now()->month)
-            ->where('submitted', true)
-            ->exists() ? 1 : 0;
+        // Knowledge Bank: the monthly contribution you still owe, but only once the month
+        // is nearly out. The debt itself starts on the 1st; marking it from then would put
+        // a mark on every person's sidebar for three weeks running, which teaches people
+        // to ignore marks. The last seven days is when it is actually a nudge. Shown as the
+        // amber "Due" reminder, not as a number (see navModel).
+        if (isset($visible['knowledge-bank'])) {
+            $daysLeft = now()->daysInMonth - now()->day;
+            $counts['knowledge-bank'] = $daysLeft < 7 && ! KnowledgeContribution::where('employee_id', $employee->id)
+                ->where('year', (int) now()->year)
+                ->where('month', (int) now()->month)
+                ->where('submitted', true)
+                ->exists() ? 1 : 0;
+        }
 
-        return [
-            'board' => $board,
-            'helpdesk' => $helpdesk,
-            'knowledge-bank' => $knowledge,
-            'memos' => Memo::waitingFor($employee)->count(),
-            'events' => $this->unansweredEventInvites($employee),
-            'tot' => $this->upcomingTotSlot($employee),
-        ];
+        if (isset($visible['memos'])) {
+            $counts['memos'] = Memo::waitingFor($employee)->count();
+        }
+        if (isset($visible['events'])) {
+            $counts['events'] = $this->unansweredEventInvites($employee);
+        }
+        if (isset($visible['tot'])) {
+            $counts['tot'] = $this->upcomingTotSlot($employee);
+        }
+
+        return $counts;
     }
 
     /**

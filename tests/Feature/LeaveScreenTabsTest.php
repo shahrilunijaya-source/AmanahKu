@@ -65,6 +65,14 @@ class LeaveScreenTabsTest extends TestCase
             ->get('/app/leave'.$query);
     }
 
+    /** The Approvals page (leave queue), as a person who may open it. */
+    private function queueAs(Employee $e, string $query = '')
+    {
+        return $this->actingAs($e->user)
+            ->withSession(['current_tenant' => $this->tenant->id])
+            ->get('/app/approvals-leave'.$query);
+    }
+
     private function submittedRequestFor(Employee $e): LeaveRequest
     {
         return $e->leaveRequests()->create([
@@ -118,7 +126,7 @@ class LeaveScreenTabsTest extends TestCase
             'status' => 'verified', 'verified_by_id' => $manager->id, 'verified_at' => now(),
         ]);
 
-        $this->screenAs($management)->assertOk()
+        $this->queueAs($management)->assertOk()
             ->assertViewHas('leaveApproved', fn ($c) => $c->count() === 1)
             ->assertViewHas('leaveRejected', fn ($c) => $c->count() === 1)
             ->assertViewHas('leaveCancelled', fn ($c) => $c->count() === 1)
@@ -140,9 +148,9 @@ class LeaveScreenTabsTest extends TestCase
             'status' => 'approved', 'approved_by_id' => $management->id, 'approved_at' => now(),
         ]);
 
-        $this->screenAs($management)->assertOk()
+        $this->queueAs($management)->assertOk()
             ->assertViewHas('leaveApproved', fn ($c) => $c->count() === 1)
-            ->assertSee('Nothing is waiting on you.');
+            ->assertSee('Nothing waiting for you');
     }
 
     public function test_the_tab_is_named_for_what_the_viewer_can_actually_do(): void
@@ -153,16 +161,16 @@ class LeaveScreenTabsTest extends TestCase
         $staff = $this->member('employee', 'Staff', $manager->id);
         $this->submittedRequestFor($staff);
 
-        $this->screenAs($manager)->assertOk()
+        $this->queueAs($manager)->assertOk()
             ->assertViewHas('givesFinalApproval', false)
-            ->assertSee('To verify');
+            ->assertSee('You verify.');
 
         // A director signs off, so theirs keeps the stronger word.
         $management = $this->member('management', 'Director');
 
-        $this->screenAs($management)->assertOk()
+        $this->queueAs($management)->assertOk()
             ->assertViewHas('givesFinalApproval', true)
-            ->assertSee('Approvals');
+            ->assertSee('You give the final approval.');
     }
 
     /**
@@ -183,11 +191,11 @@ class LeaveScreenTabsTest extends TestCase
             ]);
         }
 
-        $this->screenAs($manager)->assertOk()
+        $this->queueAs($manager)->assertOk()
             ->assertViewHas('leaveApproved', fn ($c) => $c->pluck('employee_id')->all() === [$staff->id]);
 
         // The director reaches the whole tenant.
-        $this->screenAs($management)->assertOk()
+        $this->queueAs($management)->assertOk()
             ->assertViewHas('leaveApproved', fn ($c) => $c->count() === 3);
     }
 
@@ -232,7 +240,7 @@ class LeaveScreenTabsTest extends TestCase
         $this->submittedRequestFor($repeat)->update(['status' => 'approved']);
         $this->submittedRequestFor($once)->update(['status' => 'approved']);
 
-        $html = $this->screenAs($management)->assertOk()->getContent();
+        $html = $this->queueAs($management)->assertOk()->getContent();
 
         $this->assertSame(1, substr_count($html, 'class="uj-ap-band"'));
         $this->assertStringContainsString("6 <span x-text=\"\$store.ui.lang==='en' ? 'days' : 'hari'\">days</span>", $html);
@@ -245,7 +253,7 @@ class LeaveScreenTabsTest extends TestCase
         $staff = $this->member('employee', 'Staff', $manager->id);
         $this->submittedRequestFor($staff);
 
-        $res = $this->screenAs($manager);
+        $res = $this->queueAs($manager);
 
         $res->assertOk()
             ->assertSee('Yours to verify')
@@ -262,7 +270,7 @@ class LeaveScreenTabsTest extends TestCase
         $leave = $this->submittedRequestFor($staff);
         $leave->update(['status' => 'verified', 'verified_by_id' => $manager->id, 'verified_at' => now()]);
 
-        $res = $this->screenAs($management);
+        $res = $this->queueAs($management);
 
         $res->assertOk()
             ->assertSee('All pending leave')
@@ -292,7 +300,7 @@ class LeaveScreenTabsTest extends TestCase
         $this->submittedRequestFor($management);
         $mine = $this->submittedRequestFor($manager);
 
-        $this->screenAs($management)->assertOk()
+        $this->queueAs($management)->assertOk()
             ->assertSee('All pending leave')
             ->assertDontSee('Yours to verify')
             // Each pending row names who it waits for (SPEC-20261230-leave-hr-view).
@@ -304,8 +312,13 @@ class LeaveScreenTabsTest extends TestCase
             ->assertDontSee(route('leave.approve', $stuck), false)
             ->assertSee('Waiting for management')
             ->assertSee(route('leave.approve', $ready), false)
-            ->assertSee('Select all 1');
+            ->assertSee('Select all 1')
+            // The Waiting tab counts what waits for this person (verify + approve), the
+            // same number the menu carries, not the whole company's pending list.
+            ->assertSee('<span class="uj-lv-tab-n">2</span>', false);
 
+        // A manager with nobody reporting to them has no leave queue at all.
+        $this->queueAs($otherManager)->assertForbidden();
         $this->screenAs($otherManager)->assertOk()
             ->assertDontSee('Waiting for Manager')
             ->assertDontSee('Staffer');
@@ -322,7 +335,7 @@ class LeaveScreenTabsTest extends TestCase
         $this->submittedRequestFor($staff);
 
         // 16 entitlement, 3 days requested.
-        $this->screenAs($manager)->assertOk()->assertSee('Leaves them')->assertSee('>13<', false);
+        $this->queueAs($manager)->assertOk()->assertSee('Leaves them')->assertSee('>13<', false);
     }
 
     public function test_the_tab_query_only_accepts_a_tab_that_exists_for_this_person(): void
@@ -332,7 +345,7 @@ class LeaveScreenTabsTest extends TestCase
         $this->submittedRequestFor($staff);
 
         // The manager can be deep-linked into Approvals by a notification.
-        $this->screenAs($manager, '?tab=approvals')->assertOk()->assertSee("tab: 'approvals'", false);
+        $this->screenAs($manager, '?tab=approvals')->assertOk()->assertViewHas('screen', 'approvals-leave');
 
         // The applicant has no such tab, so the same link must not open a dead panel.
         $this->screenAs($staff, '?tab=approvals')->assertOk()->assertSee("tab: 'apply'", false);
