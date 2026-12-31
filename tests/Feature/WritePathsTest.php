@@ -31,6 +31,9 @@ class WritePathsTest extends TestCase
     {
         parent::setUp();
 
+        // The leave below is dated 2026 and balances open for the current year: keep the clock in 2026.
+        $this->travelTo('2026-12-15 10:00:00');
+
         $this->user = User::create(['name' => 'Demo', 'email' => 'demo@example.com', 'password' => Hash::make('password')]);
         $this->tenant = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC']);
         $this->user->tenants()->attach($this->tenant->id, ['role' => 'employee']);

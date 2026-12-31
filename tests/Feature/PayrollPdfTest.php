@@ -457,6 +457,8 @@ class PayrollPdfTest extends TestCase
     /** Annual and Medical are the headline balances, whatever order the rows were created in. */
     public function test_leave_table_shows_annual_and_medical_first(): void
     {
+        // Balances written without a year are this year's; the payslip is June 2026.
+        $this->travelTo('2026-12-15 10:00:00');
         foreach (['Emergency' => 5, 'Marriage' => 2, 'Medical' => 14, 'Annual' => 12] as $name => $balance) {
             $type = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => $name, 'entitlement' => $balance]);
             $this->emp->leaveBalances()->create(['leave_type_id' => $type->id, 'balance' => $balance]);
@@ -476,6 +478,8 @@ class PayrollPdfTest extends TestCase
      */
     public function test_leave_table_finds_annual_and_medical_by_their_longer_names(): void
     {
+        // Balances written without a year are this year's; the payslip is June 2026.
+        $this->travelTo('2026-12-15 10:00:00');
         $annual = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Annual Leave', 'entitlement' => 16]);
         $emergency = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Emergency', 'entitlement' => 0, 'deducts_from_leave_type_id' => $annual->id]);
         foreach (['Compassionate' => 2, 'Marriage' => 2, 'Medical Leave' => 14] as $name => $days) {

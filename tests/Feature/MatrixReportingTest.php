@@ -39,6 +39,9 @@ class MatrixReportingTest extends TestCase
     {
         parent::setUp();
 
+        // The leave below is dated 2026 and balances open for the current year: keep the clock in 2026.
+        $this->travelTo('2026-12-15 10:00:00');
+
         $this->tenant = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC']);
         $this->type = LeaveType::create(['tenant_id' => $this->tenant->id, 'name' => 'Annual', 'entitlement' => 18]);
     }
