@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\AppNotification;
 use App\Models\Employee;
 use App\Models\LeaveBalance;
 use App\Models\LeaveType;
@@ -38,6 +39,7 @@ class CarryForwardLeave extends Command
 
         foreach (Tenant::query()->orderBy('id')->get() as $tenant) {
             $context->set($tenant);
+            [$openedBefore, $expiredBefore, $failedBefore] = [$opened, $expiredTotal, $failed];
 
             try {
                 $types = LeaveType::query()
@@ -82,6 +84,8 @@ class CarryForwardLeave extends Command
                     $expiredTotal += max(0.0, (float) $previous->balance - $carried);
                     $opened++;
                 }
+
+                $this->tellHr($tenant, $year, $opened - $openedBefore, $expiredTotal - $expiredBefore, $failed - $failedBefore);
             } catch (\Throwable $e) {
                 // Isolate per-tenant failures so one tenant's error can't abort the
                 // year-boundary run for the rest.
@@ -96,5 +100,30 @@ class CarryForwardLeave extends Command
             .($failed > 0 ? " {$failed} failed: run it again, it only opens what is still missing." : ''));
 
         return $failed > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * One bell per HR user with this company's result, so HR knows the year opened without
+     * a server log. A rerun that opens nothing sends nothing; a different result is a new bell.
+     */
+    private function tellHr(Tenant $tenant, int $year, int $opened, float $expired, int $failed): void
+    {
+        if ($opened === 0 && $failed === 0) {
+            return;
+        }
+
+        $days = rtrim(rtrim(number_format($expired, 2), '0'), '.');
+        $body = "{$opened} balances opened, {$days} days expired. · {$opened} baki dibuka, {$days} hari luput.";
+        if ($failed > 0) {
+            $body .= " {$failed} failed: ask IT to run it again. · {$failed} gagal: minta IT jalankan semula.";
+        }
+
+        AppNotification::sendMany(
+            $tenant->users()->wherePivot('role', 'hr')->pluck('users.id'),
+            $failed > 0 ? "Leave carry-forward {$year} needs a rerun · Bawa ke hadapan cuti {$year} perlu diulang" : "Leave carried into {$year} · Cuti dibawa ke {$year}",
+            $body,
+            route('app.screen', ['screen' => 'leave-setup', 'tab' => 'balances']),
+            "leave-carry-forward-{$tenant->id}-{$year}-{$opened}-{$failed}",
+        );
     }
 }

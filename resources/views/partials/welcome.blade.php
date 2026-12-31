@@ -1,16 +1,22 @@
 {{--
-    First-run welcome — shown once to orient a brand-new (often inexperienced)
-    HR user. Explains that the system guides them, and how to switch language.
-    Dismissed forever via localStorage `amanahku-welcomed`; re-openable from the
-    header help button (sets the same flag back off). Bilingual via $store.ui.lang.
+    First-run welcome — shown once per device. HR gets the HR wording, everyone else
+    the staff wording. Any way of closing it (button, Escape, a tap outside) sets
+    localStorage `amanahku-welcomed`, so it never comes back on the next page;
+    re-openable from the header help button. Bilingual via $store.ui.lang.
 --}}
-<div x-data="{ show: ! localStorage.getItem('amanahku-welcomed') }"
+@php
+    $welcomeHr = request()->attributes->get('tenantRole') === 'hr';
+@endphp
+<div x-data="{
+        show: ! localStorage.getItem('amanahku-welcomed'),
+        close() { try { localStorage.setItem('amanahku-welcomed', '1'); } catch (e) {} this.show = false; },
+     }"
      @welcome-open.window="show = true"
-     @keydown.escape.window="show = false">
+     @keydown.escape.window="show && close()">
 <template x-teleport="body">
 <div x-show="show" x-cloak class="uj-modal-scrim">
 
-    <div @click.outside="show = false"
+    <div @click.outside="show && close()"
          style="width:100%;max-width:460px;margin:auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 24px 70px rgba(31,30,26,.30);">
 
         {{-- Header band --}}
@@ -21,7 +27,7 @@
             <h2 style="font-size:19px;font-weight:600;margin:0;letter-spacing:-0.3px;"
                 x-text="$store.ui.lang==='en' ? 'Welcome to Amanahku' : 'Selamat datang ke Amanahku'"></h2>
             <p style="font-size:13px;margin:6px 0 0;opacity:.92;line-height:1.5;"
-               x-text="$store.ui.lang==='en' ? 'New to HR? No problem — this system guides you at every step.' : 'Baru dalam HR? Tidak mengapa — sistem ini membimbing anda setiap langkah.'"></p>
+               x-text="$store.ui.lang==='en' ? @js($welcomeHr ? 'New to HR? No problem — this system guides you at every step.' : 'Clock in, apply for leave and make claims here. Each screen tells you what to do.') : @js($welcomeHr ? 'Baru dalam HR? Tidak mengapa — sistem ini membimbing anda setiap langkah.' : 'Rekod kehadiran, mohon cuti dan buat tuntutan di sini. Setiap skrin terangkan apa perlu dibuat.')"></p>
         </div>
 
         {{-- Points --}}
@@ -40,10 +46,15 @@
                      'Read it in your language', 'Baca dalam bahasa anda',
                      'Switch between English and Bahasa Malaysia anytime — the EN | BM toggle, top-right.',
                      'Tukar antara English dan Bahasa Malaysia bila-bila masa — butang EN | BM, penjuru kanan atas.'],
-                    ['M5 12h14M13 6l6 6-6 6',
-                     'Not sure where to start?', 'Tidak pasti nak mula di mana?',
-                     'Begin at the Dashboard, then explore each section in the left menu.',
-                     'Mula di Dashboard, kemudian terokai setiap bahagian dalam menu kiri.'],
+                    $welcomeHr
+                        ? ['M5 12h14M13 6l6 6-6 6',
+                            'Not sure where to start?', 'Tidak pasti nak mula di mana?',
+                            'Begin at the Dashboard, then explore each section in the left menu.',
+                            'Mula di Dashboard, kemudian terokai setiap bahagian dalam menu kiri.']
+                        : ['M5 12h14M13 6l6 6-6 6',
+                            'Not sure where to start?', 'Tidak pasti nak mula di mana?',
+                            'Start at the Dashboard. Attendance, Leave and Claims are in the menu.',
+                            'Mula di Dashboard. Kehadiran, Cuti dan Tuntutan ada dalam menu.'],
                 ];
             @endphp
             @foreach ($points as $p)
@@ -65,7 +76,7 @@
                 <button @click="$store.ui.setLang('en')" :data-on="$store.ui.lang==='en'">EN</button>
                 <button @click="$store.ui.setLang('ms')" :data-on="$store.ui.lang==='ms'">BM</button>
             </div>
-            <button @click="localStorage.setItem('amanahku-welcomed','1'); show = false"
+            <button @click="close()"
                     class="uj-btn-primary" style="height:42px;padding:0 22px;font-size:13.5px;"
                     x-text="$store.ui.lang==='en' ? 'Get started' : 'Mula sekarang'"></button>
         </div>

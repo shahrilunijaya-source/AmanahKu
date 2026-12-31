@@ -15,6 +15,7 @@ use App\Notifications\MemberInvited;
 use App\Services\CompanyProvisioner;
 use App\Services\FeatureManager;
 use App\Support\Permissions;
+use App\Support\ScheduleHealth;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -47,6 +48,7 @@ class CompanyController extends Controller
             'companies' => $companies,
             'failedJobs' => $this->failedJobSummary(),
             'stuckJobs' => $this->stuckJobCount(),
+            'scheduleHealth' => ScheduleHealth::report(),
             'invites' => CompanyInvite::with(['category', 'usedByTenant'])->latest()->get(),
             // Stage 2 first: it is the spec default for self-serve companies.
             'categories' => CompanyCategory::orderByDesc('level')->get(),

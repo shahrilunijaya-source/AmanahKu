@@ -6,7 +6,10 @@
     - Progress and the step list are Launch Center's. Nothing here writes state.
     - "Skip for now" only advances the dock (localStorage amanahku-guide-skip). It
       never ticks a step, the launch lock still holds staff out.
-    - Collapse to a pill: localStorage amanahku-guide-collapsed.
+    - Collapse to a pill: localStorage amanahku-guide-collapsed. With no choice saved yet,
+      narrow screens (phones) start as the pill so the card never covers the page.
+    - The count is steps done of all steps (server figures), the same on every page;
+      the bar and the pill show the same number.
     - "Done, next: …": the key that was current on the previous page load is kept
       in amanahku-guide-last; if that key is done on this load, flash it for a few
       seconds before showing the next step.
@@ -17,7 +20,7 @@
 <div class="uj-guide"
      data-guide-dock
      x-data="{
-        collapsed: localStorage.getItem('amanahku-guide-collapsed') === '1',
+        collapsed: (() => { const saved = localStorage.getItem('amanahku-guide-collapsed'); return saved === null ? window.matchMedia('(max-width: 640px)').matches : saved === '1'; })(),
         flash: false,
         flashStep: null,
         get g() { return $store.guide; },
@@ -69,7 +72,7 @@
          :aria-label="en ? 'Setup guide' : 'Panduan persediaan'">
         <div class="uj-guide-dock-head">
             <span class="uj-guide-eyebrow"
-                  x-text="s ? ((en ? 'Setting up · step ' : 'Persediaan · langkah ') + g.index + (en ? ' of ' : ' daripada ') + g.total) : (en ? 'Setting up' : 'Persediaan')">Setting up</span>
+                  x-text="(en ? 'Setting up · ' : 'Persediaan · ') + g.doneCount + (en ? ' of ' : ' daripada ') + g.total + (en ? ' done' : ' selesai')">Setting up</span>
             <button type="button" class="uj-guide-x" @click="toggle()" :title="en ? 'Collapse' : 'Kecilkan'" :aria-label="en ? 'Collapse setup guide' : 'Kecilkan panduan persediaan'">&ndash;</button>
         </div>
         <div class="uj-guide-bar" aria-hidden="true"><div class="uj-guide-fill" :style="'width:' + Math.round(g.doneCount / Math.max(g.total, 1) * 100) + '%'"></div></div>
