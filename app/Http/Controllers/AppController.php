@@ -244,11 +244,14 @@ class AppController extends Controller
         }
         // Profile header reflects the actual employee being viewed.
         if ($screen === 'profile' && ! empty($data['profile'])) {
-            $p = $data['profile'];
+            // A person looking at their own page, with no right to edit staff, sees "My profile"; HR and management keep "Staff profile".
+            $ownSimple = $employee?->id === $data['profile']->id && ! ($data['canEdit'] ?? false);
             $page = [
-                'title' => $p->name,
-                'sub' => trim("{$p->positionBand?->title} · {$p->department?->name} · {$p->branch?->name}", ' ·'),
-                'crumb' => ['People', 'Employees', $p->name],
+                'title' => $ownSimple ? 'My profile' : 'Staff profile',
+                'title_ms' => $ownSimple ? 'Profil saya' : 'Profil staf',
+                'sub' => $ownSimple ? 'Your details, leave and pay in a few groups.' : 'Everything about this person, in a few groups.',
+                'sub_ms' => $ownSimple ? 'Butiran, cuti dan gaji anda dalam beberapa kumpulan.' : 'Semua tentang staf ini dalam beberapa kumpulan.',
+                'crumb' => ['People', 'Employees', $data['profile']->name],
             ];
         }
 

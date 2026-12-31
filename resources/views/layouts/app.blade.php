@@ -226,7 +226,7 @@
                      global toast queue on boot (see the toast seed in the Alpine block below). --}}
                 {{-- Dashboard and the user's own profile only. It nudges you about YOUR record, so
                      it has no business on the admin screens where you are working on someone else's. --}}
-                @if (($profileCompletion ?? null) && ! $profileCompletion['complete'] && in_array($screen, ['dash', 'profile'], true))
+                @if (($profileCompletion ?? null) && ! $profileCompletion['complete'] && ($screen === 'dash' || ($screen === 'profile' && isset($profile, $employee) && $profile?->id === $employee->id)))
                     <div x-data="{ show: (() => { const t = localStorage.getItem('profileBannerDismissedUntil'); return !t || Date.now() > +t; })() }" x-show="show" x-cloak class="uj-banner-row" style="background:#fff;border:1px solid var(--hairline);border-radius:10px;padding:11px 16px;">
                         <span class="uj-stamp" data-tone="red" x-text="$store.ui.lang==='en' ? 'Incomplete' : 'Belum lengkap'">Incomplete</span>
                         <div class="uj-banner-text" style="flex:1;">
@@ -251,6 +251,12 @@
                                  you are. --}}
                             @unless ($screen === 'dash' || ($bareHead ?? false))
                                 @include('partials.settings-back')
+                                @if ($screen === 'profile' && ! (isset($profile, $employee) && $profile->id === $employee->id && ! ($canEdit ?? false)) && ! request()->query(\App\Support\SettingsHome::FROM))
+                                    <a href="{{ route('app.screen', 'directory') }}" class="uj-set-back" data-profile-back style="display:inline-flex;align-items:center;gap:6px;margin-bottom:4px;font-size:12.5px;color:var(--muted);text-decoration:none;">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round"><path d="M15 6l-6 6 6 6"/></svg>
+                                        <span x-text="$store.ui.lang==='en' ? 'Directory' : 'Direktori'">Directory</span>
+                                    </a>
+                                @endif
                                 <div x-data="{ t: { en: @js($pageTitle), ms: @js($pageTitleMs) }, s: { en: @js($pageSub), ms: @js($pageSubMs) }, s0: { en: @js($pageSub), ms: @js($pageSubMs) } }"
                                      {{-- A screen may swap the intro line for one of its tabs (the claims screen's All claims). --}}
                                      @uj-page-sub.window="s = $event.detail || s0">

@@ -26,7 +26,7 @@
         @forelse ($rows as $m)
             <div class="uj-card" x-data="{ open: {{ ($familyErr && old('_member') == $m->id) ? 'true' : 'false' }} }" style="padding:12px 14px;">
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                    <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--surface-2,#f1f1f4);color:var(--muted);">{!! $L(...$relL[$m->relation]) !!}</span>
+                    <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--surface-2,#f1f1f4);color:var(--muted);">{!! $L(...($relL[$m->relation] ?? [ucfirst((string) $m->relation), ucfirst((string) $m->relation)])) !!}</span>
                     <span style="font-size:13px;font-weight:600;color:var(--ink);">{{ $m->name }}</span>
                     @if ($m->deceased)<span style="font-size:11px;color:var(--muted);">({!! $L('deceased', 'meninggal dunia') !!})</span>@endif
                     <span style="font-size:12px;color:var(--muted);">{{ $m->date_of_birth?->format('d/m/Y') }}{{ $m->phone ? ' · '.$m->phone : '' }}{{ $m->occupation ? ' · '.ucfirst($m->occupation) : '' }}{{ $m->education ? ' · '.$m->education : '' }}{{ $m->employer_name ? ' · '.$m->employer_name : '' }}</span>

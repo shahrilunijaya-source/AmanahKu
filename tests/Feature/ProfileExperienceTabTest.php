@@ -54,7 +54,7 @@ class ProfileExperienceTabTest extends TestCase
         $e->certificates()->create(['tenant_id' => $this->tenant->id, 'name' => 'AWS SAA']);
         PayrollOpeningFigure::create(['tenant_id' => $this->tenant->id, 'employee_id' => $e->id, 'year' => 2025, 'kind' => PayrollOpeningFigure::TP3, 'gross' => 12000]);
         $this->get("/app/profile?emp={$e->id}")->assertOk()
-            ->assertSee('data-tab="bank"', false)->assertSee('data-tab="experience"', false)
+            ->assertSee('data-section="bank"', false)->assertSee('data-section="experience"', false)
             ->assertSee('112233445566')->assertSee('name="bank_holder_name"', false)
             ->assertSee('AWS SAA')->assertSee('12,000.00')->assertSee('name="pcb_paid"', false);
     }
@@ -64,7 +64,7 @@ class ProfileExperienceTabTest extends TestCase
         $me = $this->login('employee');
         $me->salaryStructure()->create(['tenant_id' => $this->tenant->id, 'basic_salary' => 3000, 'bank_name' => 'Maybank', 'bank_account_no' => '112233445566']);
         $this->get('/app/profile')->assertOk()
-            ->assertSee('data-tab="bank"', false)->assertSee('data-tab="experience"', false)
+            ->assertSee('data-section="bank"', false)->assertSee('data-section="experience"', false)
             ->assertSee('•••• 5566')->assertDontSee('112233445566')->assertDontSee('name="bank_holder_name"', false)
             ->assertDontSee('name="pcb_paid"', false)->assertSee("/app/employees/{$me->id}/experience/language", false);
     }
@@ -74,7 +74,7 @@ class ProfileExperienceTabTest extends TestCase
         $m = $this->login('manager');
         $e = $this->emp('Adibah', ['reports_to_id' => $m->id]);
         $this->get("/app/profile?emp={$e->id}")->assertOk()
-            ->assertDontSee('data-tab="bank"', false)->assertDontSee('data-tab="experience"', false);
+            ->assertDontSee('data-section="bank"', false)->assertDontSee('data-section="experience"', false);
     }
 
     public function test_training_moved_out_of_assets_tab_into_experience(): void
@@ -82,9 +82,9 @@ class ProfileExperienceTabTest extends TestCase
         $this->login('hr');
         $e = $this->emp('Adibah');
         $html = $this->get("/app/profile?emp={$e->id}")->assertOk()->getContent();
-        $this->assertStringNotContainsString("x-show=\"tab === 'assets'\"", $html);
-        $start = strpos($html, "x-show=\"tab === 'experience'\"");
-        $experience = substr($html, $start, strpos($html, "x-show=\"tab === 'work'\"") - $start);
+        $this->assertStringNotContainsString('id="sec-assets"', $html);
+        $start = strpos($html, 'id="sec-experience"');
+        $experience = substr($html, $start, strpos($html, 'id="sec-workinfo"') - $start);
         $this->assertStringContainsString('No training records', $experience);
     }
 }

@@ -97,7 +97,7 @@ class PayVisibilityTest extends TestCase
         $this->loginAs($role);
 
         $this->get('/app/directory')->assertOk()->assertSee('RM 7,354');
-        $this->get('/app/profile?emp='.$this->subject->id)->assertOk()->assertSee('MYR 7,354.00');
+        $this->get('/app/profile?emp='.$this->subject->id)->assertOk()->assertSee('RM 7,354.00');
     }
 
     #[DataProvider('otherRoles')]

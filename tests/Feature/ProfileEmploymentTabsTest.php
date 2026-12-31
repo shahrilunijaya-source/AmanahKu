@@ -54,8 +54,8 @@ class ProfileEmploymentTabsTest extends TestCase
         $e = $this->emp('Adibah');
         app(EmploymentRecordService::class)->hire($e);
         $this->get("/app/profile?emp={$e->id}")->assertOk()
-            ->assertSee('data-tab="employment"', false)
-            ->assertSee('data-tab="timeline"', false);
+            ->assertSee('data-section="employment"', false)
+            ->assertSee('data-section="timeline"', false);
     }
 
     public function test_manager_sees_neither_tab(): void
@@ -63,8 +63,8 @@ class ProfileEmploymentTabsTest extends TestCase
         $m = $this->login('manager');
         $e = $this->emp('Adibah', ['reports_to_id' => $m->id]);
         $this->get("/app/profile?emp={$e->id}")->assertOk()
-            ->assertDontSee('data-tab="employment"', false)
-            ->assertDontSee('data-tab="timeline"', false);
+            ->assertDontSee('data-section="employment"', false)
+            ->assertDontSee('data-section="timeline"', false);
     }
 
     public function test_employee_sees_own_tabs_without_salary(): void
@@ -72,8 +72,8 @@ class ProfileEmploymentTabsTest extends TestCase
         $me = $this->login('employee', ['salary' => 4321, 'status' => 'active']);
         app(EmploymentRecordService::class)->hire($me);
         $this->get('/app/profile')->assertOk()
-            ->assertSee('data-tab="employment"', false)
-            ->assertSee('data-tab="timeline"', false)
+            ->assertSee('data-section="employment"', false)
+            ->assertSee('data-section="timeline"', false)
             ->assertDontSee('4,321');
     }
 
