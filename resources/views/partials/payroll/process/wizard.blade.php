@@ -100,6 +100,13 @@
     .pw-lv-name { font-size:13px;font-weight:500;color:var(--ink);overflow-wrap:anywhere; }
     .pw-lv-sub { font-size:11.5px;color:var(--muted);overflow-wrap:anywhere; }
     .pw-lv-reason { font-size:11.5px;color:var(--error);overflow-wrap:anywhere; }
+    .pw-lv-reason[data-tone=monthly_draft] { color:var(--amber-ink); }
+    .pw-lv-reason[data-tone=monthly_final] { color:var(--body); }
+    .pw-lv-reason[data-tone=monthly_paid] { color:var(--success); }
+    .pw-lv-act { display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:3px; }
+    .pw-lv-hint { font-size:11.5px;color:var(--muted); }
+    .pw-lv-group { border-top:1px solid var(--hairline); }
+    .pw-lv-group > button { width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;background:none;border:0;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--body);text-align:left; }
     .pw-lv-when { flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:12px;color:var(--body);white-space:nowrap; }
     .pw-lv-month { font-size:11px;font-weight:600;padding:1px 8px;border-radius:9999px;background:var(--canvas);color:var(--muted); }
     .pw-lv-month[data-earlier] { background:color-mix(in srgb, var(--amber) 14%, #fff);color:var(--amber-ink); }
@@ -337,9 +344,11 @@ function payrollWizard(seed) {
         // ── Final Pay tick list (SPEC-20261230 part B) ──
         leaverPicked(id) { return this.leaverIds.includes(id); },
         pickedLeavers() { return this.leavers.filter(l => this.leaverIds.includes(l.id)); },
-        leaverRows() {
+        /** Leavers already in their last month's monthly payroll sit in their own closed group (leaverRows(true)). */
+        inMonthly(l) { return !! (l.flag && l.flag.state.startsWith('monthly')); },
+        leaverRows(monthly = false) {
             const q = this.leaverQ.toLowerCase();
-            return this.leavers.filter(l => ! q || [l.name, l.staff_id, l.department].join(' ').toLowerCase().includes(q));
+            return this.leavers.filter(l => this.inMonthly(l) === monthly && (! q || [l.name, l.staff_id, l.department].join(' ').toLowerCase().includes(q)));
         },
         /** "Select all" takes only the chosen month's leavers who can be picked; earlier months are ticked by hand. */
         monthLeavers() { return this.leavers.filter(l => ! l.reason && l.month === this.period); },

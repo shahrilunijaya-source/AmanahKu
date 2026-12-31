@@ -76,8 +76,7 @@
                             <span class="pw-lv-who">
                                 <span class="pw-lv-name" :title="l.name" x-text="l.name"></span>
                                 <span class="pw-lv-sub" x-text="[l.staff_id, l.department].filter(Boolean).join(' · ')"></span>
-                                <span x-show="l.reason" class="pw-lv-reason" x-text="l.reason && t(l.reason[0], l.reason[1])"></span>
-                                <span x-show="! l.reason && l.blocking.length" class="pw-lv-reason" x-text="t('Missing: ', 'Tiada: ') + l.blocking.join(', ')"></span>
+                                @include('partials.payroll.process.leaver-flag', ['v' => 'l'])
                             </span>
                             <span class="pw-lv-when">
                                 <span x-text="t('Last day ', 'Hari akhir ') + dayName(l.last_working_day)"></span>
@@ -86,8 +85,33 @@
                         </label>
                     </li>
                 </template>
-                <li x-show="! leaverRows().length" class="pw-lv-empty" x-text="leavers.length ? t('No leaver matches.', 'Tiada pekerja berhenti yang sepadan.') : t('No leavers with a last working day and no final pay yet.', 'Tiada pekerja berhenti yang ada hari kerja terakhir dan belum menerima gaji akhir.')"></li>
+                <li x-show="! leaverRows().length" class="pw-lv-empty" x-text="leavers.length ? (leaverQ || ! leaverRows(true).length ? t('No leaver matches.', 'Tiada pekerja berhenti yang sepadan.') : t('Everyone left is already in monthly payroll (below).', 'Semua yang berhenti sudah dalam gaji bulanan (di bawah).')) : t('No leavers with a last working day and no final pay yet.', 'Tiada pekerja berhenti yang ada hari kerja terakhir dan belum menerima gaji akhir.')"></li>
             </ul>
+            {{-- Paid, or being paid, in the monthly run of their last month: not a fault and never a final pay
+                 (the same days twice). Closed by default; a search that matches someone here opens it. --}}
+            <div x-show="leavers.some(l => inMonthly(l))" x-data="{ openMonthly: false }" class="pw-lv-group" data-monthly-group>
+                <button type="button" @click="openMonthly = ! openMonthly" :aria-expanded="(openMonthly || (!! leaverQ && leaverRows(true).length > 0)).toString()" aria-controls="pw-lv-monthly">
+                    <span x-text="t('Already in monthly payroll', 'Sudah dalam gaji bulanan') + ' (' + leaverRows(true).length + ')'"></span>
+                    <span aria-hidden="true" x-text="openMonthly || (leaverQ && leaverRows(true).length) ? '▴' : '▾'"></span>
+                </button>
+                <ul id="pw-lv-monthly" class="pw-lv-list" x-show="openMonthly || (leaverQ && leaverRows(true).length)" x-cloak style="border-top:1px solid var(--hairline);">
+                    <template x-for="l in leaverRows(true)" :key="'lm' + l.id">
+                        <li data-reason>
+                            <div class="pw-lv-row" style="cursor:default;">
+                                <span class="pw-lv-who">
+                                    <span class="pw-lv-name" :title="l.name" x-text="l.name"></span>
+                                    <span class="pw-lv-sub" x-text="[l.staff_id, l.department].filter(Boolean).join(' · ')"></span>
+                                    @include('partials.payroll.process.leaver-flag', ['v' => 'l'])
+                                </span>
+                                <span class="pw-lv-when">
+                                    <span x-text="t('Last day ', 'Hari akhir ') + dayName(l.last_working_day)"></span>
+                                    <span class="pw-lv-month" x-text="monthName(l.month)"></span>
+                                </span>
+                            </div>
+                        </li>
+                    </template>
+                </ul>
+            </div>
         </div>
         {{-- Earlier months are ticked by hand and need a clear yes: that month may already be paid. --}}
         <div x-show="earlierPicked().length" x-cloak class="pw-lv-earlier" role="alert" data-earlier>

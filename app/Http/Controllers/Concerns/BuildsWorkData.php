@@ -565,7 +565,8 @@ trait BuildsWorkData
 
         // HR corrects or cancels approved claims (ClaimCorrectionController). The dialog says
         // when a draft payslip's claims figure HR typed will be cleared: claim id => that figure.
-        $data['hrCorrects'] = $this->hasTenantRole($request, ['hr']) && ! EnsurePayrollFullScope::limited($request);
+        $data['hrRole'] = $this->hasTenantRole($request, ['hr']);
+        $data['hrCorrects'] = $data['hrRole'] && ! EnsurePayrollFullScope::limited($request);
         $data['claimOverrides'] = [];
         if ($data['hrCorrects']) {
             Payslip::whereNotNull('claim_ids')->whereNotNull('claims_reimbursement_override')
@@ -989,19 +990,54 @@ trait BuildsWorkData
         $draftFinal = Payslip::whereIn('employee_id', $ids)->whereHas('payrollRun', fn (Builder $q) => $q->where('kind', 'final'))
             ->with('payrollRun:id,label')->get()->keyBy('employee_id');
         $monthly = Payslip::whereIn('employee_id', $ids)->whereHas('payrollRun', fn (Builder $q) => $q->where('kind', 'monthly'))
-            ->with('payrollRun:id,period')->get()->groupBy('employee_id');
+            ->with('payrollRun:id,period,status,paid_at')->get()->groupBy('employee_id');
+        $slipUrl = fn (Payslip $p): string => route('app.screen', ['screen' => 'payroll-review', 'tab' => 'individual', 'run' => $p->payroll_run_id, 'payslip' => $p->id]);
 
-        return $candidates->concat($noStructure)->sortBy('name')->map(function (Employee $e) use ($person, $readiness, $draftFinal, $monthly): array {
+        return $candidates->concat($noStructure)->sortBy('name')->map(function (Employee $e) use ($person, $readiness, $draftFinal, $monthly, $slipUrl): array {
             $month = $e->last_working_day->format('Y-m');
+            $gaps = $readiness->gapsFor($e);
+            $inMonthly = collect($monthly[$e->id] ?? [])->first(fn (Payslip $p) => $p->payrollRun?->period === $month);
+            $words = fn (bool $ms): string => $e->last_working_day->copy()->locale($ms ? 'ms' : 'en')->translatedFormat('F Y');
+            $open = ['Open payslip', 'Buka slip gaji'];
+            // What the flag says and where its one button goes. Red only for what HR must fix; a monthly payslip is not a fault.
+            $flag = match (true) {
+                $e->salaryStructure === null => ['state' => 'fix', 'link' => $this->payFixUrl($e, $gaps['blocking']), 'label' => ['Fix', 'Betulkan']],
+                isset($draftFinal[$e->id]) => ['state' => 'draft_final', 'link' => $slipUrl($draftFinal[$e->id]), 'label' => ['Open draft', 'Buka draf']],
+                $inMonthly?->payrollRun?->status === 'draft' => ['state' => 'monthly_draft', 'link' => $slipUrl($inMonthly), 'label' => $open,
+                    'text' => ['In the '.$words(false).' payroll draft.', 'Dalam draf gaji '.$words(true).'.'],
+                    'hint' => ['Finish it there, or delete that draft to use Final Pay.', 'Selesaikan di sana, atau padam draf itu untuk guna Gaji Akhir.']],
+                $inMonthly !== null && $inMonthly->payrollRun?->paid_at !== null => ['state' => 'monthly_paid', 'link' => $slipUrl($inMonthly), 'label' => $open,
+                    'text' => ['Paid in the '.$words(false).' payroll.', 'Dibayar dalam gaji '.$words(true).'.']],
+                $inMonthly !== null => ['state' => 'monthly_final', 'link' => $slipUrl($inMonthly), 'label' => $open,
+                    'text' => ['Already in the '.$words(false).' payroll.', 'Sudah dalam gaji '.$words(true).'.']],
+                $gaps['blocking'] !== [] => ['state' => 'fix', 'link' => $this->payFixUrl($e, $gaps['blocking']), 'label' => ['Fix', 'Betulkan']],
+                default => null,
+            };
             $reason = match (true) {
                 $e->salaryStructure === null => ['No salary structure. Set up their pay first.', 'Tiada struktur gaji. Tetapkan gaji mereka dahulu.'],
                 isset($draftFinal[$e->id]) => ['Already has a draft final pay run ('.$draftFinal[$e->id]->payrollRun?->label.'). Review or delete it first.', 'Sudah ada draf gaji akhir ('.$draftFinal[$e->id]->payrollRun?->label.'). Semak atau padamkannya dahulu.'],
-                collect($monthly[$e->id] ?? [])->contains(fn (Payslip $p) => $p->payrollRun?->period === $month) => ['Already has a payslip in the '.$month.' monthly run.', 'Sudah ada slip gaji dalam run bulanan '.$month.'.'],
+                $inMonthly !== null => $flag['text'],
                 default => null,
             };
 
-            return $person($e, $readiness->gapsFor($e)) + ['last_working_day' => $e->last_working_day->toDateString(), 'month' => $month, 'reason' => $reason];
+            return $person($e, $gaps) + ['last_working_day' => $e->last_working_day->toDateString(), 'month' => $month, 'reason' => $reason, 'flag' => $flag];
         })->values()->all();
+    }
+
+    /**
+     * The profile tab where $blocking's first gap is filled in (the same links the "outside" notice uses).
+     *
+     * @param  list<string>  $blocking
+     */
+    private function payFixUrl(Employee $e, array $blocking): string
+    {
+        $tab = match ($blocking[0] ?? null) {
+            'NRIC', 'Date of birth' => 'tab=personal',
+            'Basic pay', 'Joined date' => 'tab=employment',
+            default => 'tab=bank&edit=bank',
+        };
+
+        return route('app.screen', 'profile').'?emp='.$e->id.'&'.$tab;
     }
 
     /**
