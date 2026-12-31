@@ -134,7 +134,7 @@ class ProfileSaveSafetyTest extends TestCase
             $this->actor($role);
             $html = $this->get("/app/profile?emp={$e->id}")->assertOk()->getContent();
             $this->assertStringContainsString('name="payment_term"', $html, $role);
-            $this->assertStringContainsString('Bi-Weekly', $html, $role);
+            $this->assertStringContainsString('Every two weeks', $html, $role);
         }
         $this->actor('management');
         $html = $this->get("/app/profile?emp={$e->id}")->assertOk()->getContent();
