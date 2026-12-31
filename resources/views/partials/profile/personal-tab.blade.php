@@ -58,7 +58,7 @@
         @endforeach
     </div>
     @if ($canEditPersonal ?? false)
-        <form x-show="editPersonal" x-cloak x-data="changedOnly()" data-restored="{{ $errors->any() ? 'true' : 'false' }}" data-changed-only method="post" action="{{ route('employees.personal.update', $p) }}">
+        <form x-show="editPersonal" x-cloak x-data="changedOnly()" data-restored="{{ $errors->any() ? 'true' : 'false' }}" data-errors="{{ $errors->any() ? json_encode(collect($errors->getMessages())->map(fn ($m) => $m[0])->all()) : '' }}" data-changed-only method="post" action="{{ route('employees.personal.update', $p) }}">
             @csrf
             <div class="pf-note edit"><svg class="pf-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg><div><b>{!! $L('You are editing Identity and contact only.', 'Anda menyunting Identiti dan perhubungan sahaja.') !!}</b> {!! $L('Only the fields you change are saved. Job and pay details are not changed from this form.', 'Hanya medan yang anda ubah disimpan. Butiran kerja dan gaji tidak diubah dari borang ini.') !!}</div></div>
             @if ($errors->any() && session('form') === 'personal')<div class="pf-note" style="border-color:var(--red);color:var(--red);">{{ $errors->first() }}<span data-save-failed style="display:block;margin-top:3px;color:var(--ink);">{!! $L('Nothing was saved. Your changes are still here: fix the line above and save again.', 'Tiada yang disimpan. Perubahan anda masih di sini: betulkan baris di atas dan simpan semula.') !!}</span></div>@endif

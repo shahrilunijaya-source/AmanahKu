@@ -19,7 +19,7 @@
         @include('partials.profile.employment-rows', ['p' => $p, 'canSeeSalary' => $canSeeSalary ?? false, 'design' => true])
     </div>
     @if ($canEditEmployment ?? false)
-        <form x-show="editEmployment" x-cloak x-data="changedOnly()" data-restored="{{ $errors->any() ? 'true' : 'false' }}" data-changed-only method="post" action="{{ route('employees.employment.update', $p) }}" data-card-form="employment">
+        <form x-show="editEmployment" x-cloak x-data="changedOnly()" data-restored="{{ $errors->any() ? 'true' : 'false' }}" data-errors="{{ $errors->any() ? json_encode(collect($errors->getMessages())->map(fn ($m) => $m[0])->all()) : '' }}" data-changed-only method="post" action="{{ route('employees.employment.update', $p) }}" data-card-form="employment">
             @csrf
             <div class="pf-note edit"><svg class="pf-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>
                 <div><b>{!! T::l('You are editing the Job record only.', 'Anda menyunting Rekod kerja sahaja.') !!}</b> {!! T::l('Only the fields you change are saved, with one new row in Job history on the effective date. Pay, bank and personal details are not changed from this form. Moving to another group with unsaved changes asks first.', 'Hanya medan yang anda ubah disimpan, dengan satu baris baharu dalam Sejarah kerja pada tarikh berkuat kuasa. Gaji, bank dan butiran peribadi tidak diubah dari borang ini. Berpindah ke kumpulan lain dengan perubahan belum disimpan akan bertanya dahulu.') !!}</div></div>

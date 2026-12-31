@@ -17,6 +17,7 @@
     $latest = ($employmentGate ?? false) ? $progressions->first() : null;
     $upcoming = collect($leaveHistory ?? [])->filter(fn ($lr) => in_array($lr->status, ['approved', 'verified', 'submitted'], true) && $lr->wholeDateTo()->isFuture())->sortBy('date_from')->take(2);
     $payslip = ($payrollGate ?? false) && $isOwn ? collect($payslips ?? [])->first() : null;
+    $quickLinks = $isOwn && ! ($canEdit ?? false) && ($payslip || count($leaveHistory ?? []));
     $groupLink = fn (string $g) => route('app.screen', 'profile').($isOwn ? '' : '?emp='.$p->id).($isOwn ? '?' : '&').'tab='.$g;
     $chev = '<svg class="pf-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 @endphp
@@ -53,7 +54,7 @@
                 </div>
             </section>
         @endif
-        @if ($latest)
+        @if ($latest && ! $quickLinks)
             <section class="uj-card pf-card" data-card="job-record">
                 <div class="pf-sh"><h3>{!! T::l('Job record', 'Rekod kerja') !!}</h3></div>
                 @php [$stEn2, $stMs2] = T::status($p->status, $p->confirmed_at !== null); @endphp
@@ -62,11 +63,11 @@
                         <span class="t2" style="display:block;">{!! T::l('Latest change', 'Perubahan terakhir') !!}: {!! T::date($latest->effective_on) !!}</span></span>{!! $chev !!}
                 </a>
             </section>
-        @elseif ($isOwn && ($payslip || count($upcoming)))
+        @elseif ($quickLinks)
             <section class="uj-card pf-card" data-card="quick-links">
                 <div class="pf-sh"><h3>{!! T::l('Quick links', 'Pautan pantas') !!}</h3></div>
                 @if ($payslip)<a class="pf-li" href="{{ route('app.screen', ['screen' => 'payroll-my', 'payslip' => $payslip->id]) }}"><span class="t"><span class="t1">{!! T::l('Latest payslip', 'Slip gaji terkini') !!}</span><span class="t2" style="display:block;">{!! T::date($payslip->created_at, false) !!}</span></span>{!! $chev !!}</a>@endif
-                <a class="pf-li" href="{{ $groupLink('leave') }}" @click.prevent="go('leave')"><span class="t"><span class="t1">{!! T::l('Leave history', 'Sejarah cuti') !!}</span></span>{!! $chev !!}</a>
+                <a class="pf-li" href="{{ $groupLink('leave') }}" @click.prevent="go('leave')"><span class="t"><span class="t1">{!! T::l('Leave history', 'Sejarah cuti') !!}</span>@if (count($leaveHistory ?? []))<span class="t2" style="display:block;">{!! T::l(count($leaveHistory).(count($leaveHistory) === 1 ? ' request' : ' requests'), count($leaveHistory).' permohonan') !!}</span>@endif</span>{!! $chev !!}</a>
             </section>
         @elseif (! ($employmentGate ?? false) && $upcoming->isNotEmpty())
             <section class="uj-card pf-card" data-card="upcoming-leave">

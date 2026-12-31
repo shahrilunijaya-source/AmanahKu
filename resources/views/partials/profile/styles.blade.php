@@ -61,6 +61,8 @@ a.pf-li:hover{background:#fbfbf9}
 .pf-f.chg input,.pf-f.chg select,.pf-f.chg textarea{border-color:var(--ink);box-shadow:inset 3px 0 0 var(--ink)}
 .pf-f .was{font-size:12px;color:var(--muted);margin-top:4px}
 .pf-f .chgtag{display:inline-flex;margin-left:6px;height:20px;align-items:center;padding:0 6px;border-radius:5px;background:var(--ink);color:#fff;font-size:12px;font-weight:700}
+.pf-f.bad input,.pf-f.bad select,.pf-f.bad textarea{border-color:var(--error,#b3261e)!important;box-shadow:0 0 0 1px var(--error,#b3261e)}
+.pf-f .err{font-size:12px;color:var(--error,#b3261e);margin-top:4px;line-height:1.4}
 .pf-f.warn select{border-color:var(--amber-line);background:var(--amber-tint)}
 .pf-f .hint{display:flex;gap:6px;align-items:flex-start;font-size:12px;color:var(--amber-ink);margin-top:4px;line-height:1.4}
 .pf-f.full{grid-column:1 / -1}

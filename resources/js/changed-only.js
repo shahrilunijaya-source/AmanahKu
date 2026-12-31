@@ -68,6 +68,7 @@ export function registerChangedOnly(Alpine) {
                 this.was[name] = this.shown(controls);
             });
             this.restore(form);
+            this.showErrors(form);
             form.addEventListener('input', () => this.refresh());
             form.addEventListener('change', () => this.refresh());
             form.addEventListener('submit', () => this.prune());
@@ -97,6 +98,42 @@ export function registerChangedOnly(Alpine) {
                     sessionStorage.removeItem(key);
                 }
             } catch (e) {}
+        },
+        /** A refused save: each wrong field gets a red border, its message under it and aria-invalid; focus goes to the first one. */
+        showErrors(form) {
+            let errors = {};
+            try {
+                errors = JSON.parse(form.dataset.errors || '{}');
+            } catch (e) {}
+            let first = null;
+            for (const [name, message] of Object.entries(errors)) {
+                const control = [...form.elements].find((c) => c.name === name && c.type !== 'hidden');
+                if (!control) {
+                    continue;
+                }
+                const box = control.closest('.pf-f') || control.parentElement;
+                box.classList.add('bad');
+                control.setAttribute('aria-invalid', 'true');
+                const note = document.createElement('div');
+                note.className = 'err';
+                note.setAttribute('role', 'alert');
+                note.id = 'err-' + name;
+                note.textContent = message;
+                box.appendChild(note);
+                control.setAttribute('aria-describedby', note.id);
+                // Typing in the field clears its own mark.
+                control.addEventListener('input', () => {
+                    box.classList.remove('bad');
+                    control.removeAttribute('aria-invalid');
+                    note.remove();
+                }, { once: true });
+                first ??= control;
+            }
+            // The card is opened by Alpine a moment after this runs.
+            setTimeout(() => {
+                first?.focus();
+                first?.scrollIntoView?.({ block: 'center' });
+            }, 150);
         },
         keep(form) {
             try {
