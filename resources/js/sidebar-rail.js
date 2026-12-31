@@ -41,6 +41,26 @@ export function clockNow(zone, date = new Date()) {
     }
 }
 
+/**
+ * The flyout is mounted fresh each time it opens, from markup rendered when the page first
+ * loaded. After partial navigation that markup is stale: light the links of the page the
+ * menu is on now (set kept by partial-nav's syncNavState), and move aria-current with them.
+ */
+export function markCurrent(root, on = window.ujNavOn) {
+    if (!root || !on) {
+        return;
+    }
+    root.querySelectorAll('a[href]').forEach((a) => {
+        const here = on.has(a.getAttribute('href'));
+        a.toggleAttribute('data-on', here);
+        if (here) {
+            a.setAttribute('aria-current', 'page');
+        } else {
+            a.removeAttribute('aria-current');
+        }
+    });
+}
+
 export function registerSidebarRail(Alpine) {
     // The sidebar clock when nobody has clocked in yet: the time now, refreshed each minute.
     Alpine.data('ujNowClock', (zone) => ({
@@ -57,6 +77,18 @@ export function registerSidebarRail(Alpine) {
     Alpine.data('sbSec', () => ({
         fly: false,
 
+        init() {
+            // A page opened from the flyout (or any partial navigation) closes it.
+            window.addEventListener('uj-nav-here', () => this.close());
+        },
+
+        /** A click on a page link inside the flyout closes it; the page change itself is the link's. */
+        pick(event) {
+            if (event.target.closest?.('a[href]')) {
+                this.close();
+            }
+        },
+
         deskOn() {
             return window.matchMedia('(min-width: 901px)').matches;
         },
@@ -71,6 +103,7 @@ export function registerSidebarRail(Alpine) {
             }
             this.fly = true;
             this.place(event.currentTarget.getBoundingClientRect());
+            this.$nextTick(() => markCurrent(this.$refs.fly));
         },
 
         // Anchored off the sidebar's outer edge (rows are inset by the nav padding) so the same

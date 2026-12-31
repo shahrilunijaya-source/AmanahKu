@@ -61,11 +61,11 @@
         </div>
     </div>
 
-    <nav class="uj-dock" style="backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);"
+    <nav class="uj-dock" :class="more ? 'uj-dock-more-open' : ''" style="backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);"
          :aria-label="$store.ui.lang==='en' ? 'Main' : 'Utama'">
         @foreach ($tabs as $item)
             <a href="{{ $href($item) }}" class="uj-dock-tab"
-               @if ($item['active'] ?? false) data-on aria-current="page" :data-on="more ? null : ''" @endif>
+               @if ($item['active'] ?? false) data-on aria-current="page" @endif>
                 {!! $svg($item['icon'], 21) !!}
                 <span x-text="$store.ui.lang==='en' ? @js($item['tab_en']) : @js($item['tab_ms'])">{{ $item['tab_en'] }}</span>
             </a>

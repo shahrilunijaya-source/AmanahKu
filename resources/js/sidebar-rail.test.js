@@ -47,3 +47,37 @@ test('clockNow gives HH:MM in the requested timezone', async () => {
     expect(clockNow('UTC', d)).toBe('01:02');
     expect(clockNow('Not/AZone', d)).toMatch(/^\d\d:\d\d$/);
 });
+
+function fakeLink(href, on = false) {
+    const attrs = new Map(on ? [['data-on', ''], ['aria-current', 'page']] : []);
+    return {
+        getAttribute: (n) => (n === 'href' ? href : attrs.get(n)),
+        toggleAttribute: (n, f) => { if (f) { attrs.set(n, ''); } else { attrs.delete(n); } },
+        setAttribute: (n, v) => attrs.set(n, v),
+        removeAttribute: (n) => attrs.delete(n),
+        has: (n) => attrs.has(n),
+    };
+}
+
+test('the flyout lights the page the menu is on now and moves aria-current with it', async () => {
+    const { markCurrent } = await import('./sidebar-rail');
+    const dash = fakeLink('/app/dash', true);
+    const claims = fakeLink('/app/approvals-claims');
+    markCurrent({ querySelectorAll: () => [dash, claims] }, new Set(['/app/approvals-claims']));
+    expect(dash.has('data-on')).toBe(false);
+    expect(dash.has('aria-current')).toBe(false);
+    expect(claims.has('data-on')).toBe(true);
+    expect(claims.getAttribute('aria-current')).toBe('page');
+});
+
+test('a click on a page link in the flyout closes it, a click on the heading does not', () => {
+    let factory;
+    registerSidebarRail({ data: (name, fn) => { if (name === 'sbSec') { factory = fn; } } });
+    const s = factory();
+    s.$refs = {};
+    s.fly = true;
+    s.pick({ target: { closest: () => null } });
+    expect(s.fly).toBe(true);
+    s.pick({ target: { closest: () => ({}) } });
+    expect(s.fly).toBe(false);
+});

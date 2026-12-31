@@ -825,6 +825,9 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
     .uj-dock-tab:active { background: var(--shelf); }
     .uj-dock-tab[data-on] { color: var(--red); font-weight: 600; }
     .uj-dock-tab[data-on] > svg { color: var(--red); }
+    .uj-dock-more-open .uj-dock-tab[data-on]:not(button) { color: var(--muted); font-weight: inherit; }
+    .uj-dock-more-open .uj-dock-tab[data-on]:not(button) > svg { color: var(--muted-soft); }
+    .uj-dock-more-open .uj-dock-tab[data-on]:not(button)::before { display: none; }
     .uj-dock-tab[data-on]::before { content: ""; position: absolute; top: 0; left: 22%; right: 22%; height: 3px; border-radius: 0 0 3px 3px; background: var(--red); }
     .uj-dock-count { position: absolute; top: 6px; left: calc(50% + 6px); min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; margin: 0; }
 

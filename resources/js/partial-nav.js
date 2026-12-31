@@ -85,10 +85,14 @@ function syncNavState(doc) {
     const fresh = new Map();
     doc.querySelectorAll(NAV_LINKS).forEach((a) => fresh.set(a.getAttribute('href'), a.hasAttribute('data-on')));
 
+    // The rail flyout is mounted only while open, so it is built from stale markup: it reads this.
+    window.ujNavOn = new Set([...fresh].filter(([, on]) => on).map(([href]) => href));
+
     document.querySelectorAll(NAV_LINKS).forEach((a) => {
         const on = fresh.get(a.getAttribute('href'));
         if (on === undefined) { return; }
         a.toggleAttribute('data-on', on);
+        if (on) { a.setAttribute('aria-current', 'page'); } else { a.removeAttribute('aria-current'); }
     });
 
     // The section that holds the page: lit, and (via the event) opened by the tree.
@@ -213,7 +217,11 @@ function showTemplate(main, id, url, retry = null) {
 function litNav(url) {
     const path = new URL(url, window.location.origin).pathname;
     document.querySelectorAll(NAV_LINKS).forEach((a) => {
-        try { a.toggleAttribute('data-on', new URL(a.getAttribute('href'), window.location.origin).pathname === path); } catch { /* ignore */ }
+        try {
+            const on = new URL(a.getAttribute('href'), window.location.origin).pathname === path;
+            a.toggleAttribute('data-on', on);
+            if (on) { a.setAttribute('aria-current', 'page'); } else { a.removeAttribute('aria-current'); }
+        } catch { /* ignore */ }
     });
 }
 

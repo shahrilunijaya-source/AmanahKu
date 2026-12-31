@@ -256,7 +256,7 @@
 
                         {{-- position:fixed because the nav scrolls; mounted only while open. --}}
                         <template x-if="fly">
-                            <div class="uj-fly uj-fly-grid" x-ref="fly" data-open role="group"
+                            <div class="uj-fly uj-fly-grid" x-ref="fly" data-open role="group" @click="pick($event)"
                                  :aria-label="$store.ui.lang==='en' ? @js($sec['name']) : @js($sec['ms'])">
                                 <div class="uj-fly-h" x-text="$store.ui.lang==='en' ? @js($sec['name']) : @js($sec['ms'])">{{ $sec['name'] }}</div>
                                 <div class="uj-fly-cols">
