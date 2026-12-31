@@ -157,6 +157,20 @@ class WeeklyHrDigestTest extends TestCase
         Notification::assertNotSentTo($this->employeeUser, WeeklyHrDigest::class);
     }
 
+    public function test_hr_or_management_who_have_left_get_no_digest(): void
+    {
+        Employee::create(['tenant_id' => $this->tenant->id, 'user_id' => $this->hrUser->id, 'name' => 'Hr', 'status' => 'resigned', 'workload' => 'green']);
+        Employee::create(['tenant_id' => $this->tenant->id, 'user_id' => $this->managementUser->id, 'name' => 'Mgmt', 'status' => 'active', 'workload' => 'green', 'archived_at' => now()]);
+        $stayingHr = $this->userWithRole('hr', 'hr2@acme.test');
+        Notification::fake();
+
+        $this->artisan('digest:weekly')->assertSuccessful();
+
+        Notification::assertNotSentTo($this->hrUser, WeeklyHrDigest::class);
+        Notification::assertNotSentTo($this->managementUser, WeeklyHrDigest::class);
+        Notification::assertSentTo($stayingHr, WeeklyHrDigest::class);
+    }
+
     public function test_digest_carries_correct_tenant_scoped_counts(): void
     {
         Notification::fake();

@@ -114,6 +114,26 @@ class VerifyDigestTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    public function test_a_manager_who_has_left_gets_no_digest_and_the_others_still_do(): void
+    {
+        // verifiers() is unchanged; only the mail stops (leaver payslip-only rule, item 1354).
+        Employee::withoutGlobalScopes()->where('user_id', $this->managerUser->id)->update(['status' => 'resigned']);
+        Employee::withoutGlobalScopes()->where('user_id', $this->dottedUser->id)->update(['resigned_at' => '2026-11-01', 'last_working_day' => now()->subDay()->toDateString()]);
+        app(CurrentTenant::class)->set($this->tenant);
+        [$hrUser, $hr] = $this->person('Hr', role: 'hr');
+        [$hrLeftUser, $hrLeft] = $this->person('Hr Left', role: 'hr');
+        $hrLeft->update(['archived_at' => now(), 'status' => 'resigned']);
+        app(CurrentTenant::class)->set(null);
+        Notification::fake();
+
+        $this->artisan('approvals:verify-digest')->assertSuccessful();
+
+        Notification::assertNotSentTo($this->managerUser, VerifyDigest::class);
+        Notification::assertNotSentTo($this->dottedUser, VerifyDigest::class);
+        Notification::assertNotSentTo($hrLeftUser, VerifyDigest::class);
+        Notification::assertSentTo($hrUser, VerifyDigest::class);
+    }
+
     public function test_other_tenant_items_do_not_leak_in(): void
     {
         $other = $this->makeTenant('beta');
