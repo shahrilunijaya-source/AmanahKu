@@ -379,9 +379,9 @@
                                     </div>
                                 @endif
                                 <div style="font-size:11.5px;color:var(--muted);">
-                                    <span x-text="$store.ui.lang==='en' ? 'Applied' : 'Dimohon'">Applied</span> {!! T::date($lr->created_at) !!}
+                                    <span x-text="$store.ui.lang==='en' ? 'Applied' : 'Dimohon'">Applied</span> {{ $lr->created_at?->format('d/m/Y') }}
                                     @if ($lrDecision)
-                                        · <span x-text="$store.ui.lang==='en' ? @js($lrDecision['en']) : @js($lrDecision['ms'])">{{ $lrDecision['en'] }}</span> {!! T::date($lrDecision['at']) !!}@if ($lrDecision['by']) <span x-text="$store.ui.lang==='en' ? 'by' : 'oleh'">by</span> {{ $lrDecision['by'] }}@endif
+                                        · <span x-text="$store.ui.lang==='en' ? @js($lrDecision['en']) : @js($lrDecision['ms'])">{{ $lrDecision['en'] }}</span> {{ $lrDecision['at']?->format('d/m/Y') }}@if ($lrDecision['by']) <span x-text="$store.ui.lang==='en' ? 'by' : 'oleh'">by</span> {{ $lrDecision['by'] }}@endif
                                     @endif
                                 </div>
                             </div>
@@ -419,7 +419,7 @@
 
             {{-- KPI History · objectives with progress (hidden when Performance module is off) --}}
             @if ($kpiGate ?? false)
-            <div id="sec-kpi" data-section="kpi" x-show="has('kpi')" x-cloak class="pf-stack"><section class="uj-card pf-card" data-card="kpi" style="padding-bottom:8px;"><div class="pf-sh"><h3>KPI</h3></div>
+            <div id="sec-kpi" data-section="kpi" x-show="has('kpi')" x-cloak class="pf-stack"><section class="uj-card pf-card" data-card="kpi" style="padding-bottom:8px;"><div class="pf-sh"><h3>{!! T::l('KPI History', 'Sejarah KPI') !!}</h3></div>
                 @forelse ($p->kpiItems as $k)
                     <div style="padding:13px 20px;border-bottom:1px solid var(--hairline-soft);">
                         <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:7px;">
