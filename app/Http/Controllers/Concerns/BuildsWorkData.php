@@ -610,8 +610,8 @@ trait BuildsWorkData
         $givesFinalApproval = $this->hasTenantRole($request, Permissions::FINAL_APPROVAL_ROLES);
         // Pending rows name the superior(s) they wait for (Employee::verifiers()).
         $superiors = ['employee.reportsTo', 'employee.additionalManagers'];
-        $leaveToVerify = ! $queues ? collect() : $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
-        $leaveToApprove = ! $queues ? collect() : $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
+        $leaveToVerify = ! $queues ? new EloquentCollection : $filter($this->scopeToVerify(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
+        $leaveToApprove = ! $queues ? new EloquentCollection : $filter($this->scopeToApprove(LeaveRequest::with(['employee.leaveBalances.leaveType', 'parts', ...$superiors, ...$actors]), $request))->latest()->get();
         $leaveAwaitingVerification = $queues && $givesFinalApproval
             ? $filter($this->scopeReviewable(LeaveRequest::with(['employee', 'parts', ...$superiors, ...$actors]), $request))
                 ->where('status', 'submitted')

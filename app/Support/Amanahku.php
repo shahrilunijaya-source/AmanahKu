@@ -509,7 +509,6 @@ class Amanahku
             'Training' => 'Latihan',
             'Reports' => 'Laporan',
             'Approvals' => 'Kelulusan',
-            'My Work' => 'Kerja Saya',
             'Company' => 'Syarikat',
             'My Leave' => 'Cuti Saya',
             'My Claims' => 'Tuntutan Saya',
