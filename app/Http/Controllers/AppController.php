@@ -31,6 +31,7 @@ use App\Timesheet\DayCapacity;
 use App\Timesheet\DayRules;
 use App\Timesheet\LockedDays;
 use App\Timesheet\TimesheetCompliance;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -165,6 +166,13 @@ class AppController extends Controller
             session(['persona' => $role]);
         }
 
+        // Settings (/app/setup) is for HR and management, as always. Anyone else still gets a
+        // 403, now inside the app with words and a way out instead of a bare error page.
+        if ($screen === 'setup' && ! $this->hasTenantRole($request, ['management', 'hr'])) {
+            $denied = ['title' => 'Settings', 'title_ms' => 'Tetapan', 'sub' => 'Company settings', 'sub_ms' => 'Tetapan syarikat'];
+
+            throw new HttpResponseException(response($this->wrapScreen($request, $screen, $role, $persona, $employee, $tenant, $denied, [], 'screens.settings-denied'), 403));
+        }
         // Administration screens are restricted to privileged roles.
         if (in_array($screen, ['setup', 'settings', 'roles', 'cases', 'profile-test-admin', 'attendance-admin', 'position', 'timesheet-setup', 'leave-setup', 'staff-load', 'recurring', 'management-meeting', 'progression'], true)) {
             $this->authorizeTenantRole($request, ['management', 'hr']);
@@ -224,6 +232,15 @@ class AppController extends Controller
             // pageTitle/pageSub (the shared layout's <title> tag, breadcrumb h1) shows the
             // real greeting rather than the static "Dashboard" placeholder.
             $page = array_merge($page, ['title' => $dashData['head']['h1'], 'title_ms' => $dashData['head']['h1_ms'] ?? $dashData['head']['h1'], 'sub' => $dashData['head']['sub'], 'sub_ms' => $dashData['head']['sub']]);
+        }
+        // Once setup is finished the same page is Settings: one name in the sidebar, the
+        // title and the card (DESIGN.md rule 1).
+        if ($screen === 'setup') {
+            $page = array_merge($page, match (true) {
+                $data['setupMode'] === 'settings' && $data['setupComplete'] => ['title' => 'Settings', 'title_ms' => 'Tetapan', 'sub' => 'Find one setting and change it. Every company setting is here.', 'sub_ms' => 'Cari satu tetapan dan ubahnya. Semua tetapan syarikat ada di sini.'],
+                $data['setupMode'] === 'guide' => ['title' => 'Settings · Setup guide', 'title_ms' => 'Tetapan · Panduan persediaan', 'sub' => 'The setup steps again, for reference.', 'sub_ms' => 'Langkah persediaan sekali lagi, untuk rujukan.'],
+                default => ['title' => 'Company Setup', 'title_ms' => 'Persediaan Syarikat', 'sub' => 'Follow the steps. All settings stay one click away.', 'sub_ms' => 'Ikut langkah di bawah. Semua tetapan sentiasa satu klik sahaja.'],
+            });
         }
         // Profile header reflects the actual employee being viewed.
         if ($screen === 'profile' && ! empty($data['profile'])) {
