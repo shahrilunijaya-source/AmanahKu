@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AppNotification;
 use App\Tenancy\CurrentTenant;
+use App\Timesheet\DayReminder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -67,6 +68,8 @@ class NotificationController extends Controller
                 ->whereNull('read_at')
                 ->where('id', '>', $since)
                 ->where('id', '<=', $max)
+                // The daily timesheet reminder is a bell row only, never a phone alert.
+                ->where(fn ($q) => $q->whereNull('dedupe_key')->orWhere('dedupe_key', 'not like', DayReminder::KEY_PREFIX.'%'))
                 ->orderByDesc('id')
                 ->limit(5)
                 ->get(['id', 'title', 'body', 'url']),
@@ -99,14 +102,7 @@ class NotificationController extends Controller
 
         return response()->json([
             'unread' => $unread,
-            'notifications' => $notifications->map(fn (AppNotification $n) => [
-                'id' => $n->id,
-                'title' => $n->title,
-                'body' => $n->body,
-                'url' => $n->url,
-                'read_at' => $n->read_at !== null,
-                'at' => $n->created_at->diffForHumans(),
-            ])->values(),
+            'notifications' => $notifications->map(fn (AppNotification $n) => $n->bellRow())->values(),
         ]);
     }
 }

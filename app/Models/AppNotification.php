@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
 use App\Notifications\AppNotificationMail;
+use App\Timesheet\DayReminder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -23,6 +24,24 @@ class AppNotification extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * The row as the header bell shows it. The daily timesheet reminder also carries its
+     * Malay words (the language is a page setting, so the stored English text is not enough).
+     *
+     * @return array<string, mixed>
+     */
+    public function bellRow(): array
+    {
+        return [
+            'id' => $this->id,
+            'title' => $this->title,
+            'body' => $this->body,
+            'url' => $this->url,
+            'read_at' => $this->read_at !== null,
+            'at' => $this->created_at->diffForHumans(),
+        ] + (DayReminder::bellMalay($this->dedupe_key) ?? []);
     }
 
     /**
