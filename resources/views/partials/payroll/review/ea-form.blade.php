@@ -1,4 +1,4 @@
-@php $year = (int) request('year', now()->year); @endphp
+@php $year = (int) request('year', request()->filled('run') && ($activeRun ?? null) ? substr($activeRun->period, 0, 4) : now()->year); @endphp
 <div class="uj-card" style="max-width:820px;padding:0;">
     <div class="uj-card-head" style="gap:10px;">
         <h3 class="uj-card-title">EA Form</h3>

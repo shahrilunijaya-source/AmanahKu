@@ -36,6 +36,9 @@ class LeaveAttachmentTest extends TestCase
     {
         parent::setUp();
 
+        // The leave below is dated 2026 and balances open for the current year: keep the clock in 2026.
+        $this->travelTo('2026-12-15 10:00:00');
+
         Storage::fake('local');
 
         $this->tenant = Tenant::create(['slug' => 'acme', 'name' => 'Acme', 'initials' => 'AC']);

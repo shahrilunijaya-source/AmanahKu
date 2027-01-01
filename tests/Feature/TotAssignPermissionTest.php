@@ -397,6 +397,8 @@ class TotAssignPermissionTest extends TestCase
 
     public function test_the_presenter_of_a_slot_still_sees_the_material_fields(): void
     {
+        // /app/tot shows the current year's sessions; the slot is September 2026.
+        $this->travelTo('2026-12-15 10:00:00');
         $this->seedWorkspace();
         $session = $this->slot();
         $presenterEmployee = Employee::where('user_id', $this->manager->id)->firstOrFail();

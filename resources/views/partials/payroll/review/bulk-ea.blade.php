@@ -1,4 +1,4 @@
-@php $year = (int) request('year', now()->year); @endphp
+@php $year = (int) request('year', request()->filled('run') && ($activeRun ?? null) ? substr($activeRun->period, 0, 4) : now()->year); @endphp
 <div class="uj-card" style="max-width:520px;padding:22px;">
     <h3 class="uj-card-title" style="margin-bottom:12px;">Bulk EA Form</h3>
     <form method="get" action="{{ route('payroll.export.ea-forms', ['year' => $year]) }}" x-data="{ y: {{ $year }} }" @submit.prevent="location.href = '{{ url('/app/payroll/ea-forms') }}/' + y">

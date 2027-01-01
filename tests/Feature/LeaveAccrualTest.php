@@ -32,6 +32,9 @@ class LeaveAccrualTest extends TestCase
     {
         parent::setUp();
 
+        // Rows written in Arrange take the year of the clock: start every test in 2026.
+        Carbon::setTestNow(Carbon::create(2026, 2, 15, 9, 0));
+
         $this->tenant = Tenant::create([
             'name' => 'Acme', 'slug' => 'acme', 'initials' => 'AC', 'color' => '#123456',
         ]);
