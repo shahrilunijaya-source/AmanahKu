@@ -42,6 +42,27 @@ export function showSaving(submit, saving, en) {
     }
 }
 
+/** A save that never answers (Stop, a dead connection) hands the button back after this long. */
+export const SAVE_TIMEOUT_MS = 10000;
+
+/**
+ * Called from a form's submit listener. Whether the submit goes ahead is only known once every handler has run (a later
+ * handler or a confirm question may cancel it), so the saving state waits a tick and looks at defaultPrevented.
+ * Cancelled: onCancelled. Going ahead: onSending, and onStuck if the page is still here after `limit` ms.
+ */
+export function settleSubmit(event, { onCancelled, onSending, onStuck }, schedule = setTimeout, limit = SAVE_TIMEOUT_MS) {
+    schedule(() => {
+        if (event.defaultPrevented) {
+            onCancelled();
+
+            return null;
+        }
+        onSending();
+
+        return schedule(onStuck, limit);
+    }, 0);
+}
+
 /**
  * Keyboard: Edit moves focus to the first field of its card, and Cancel (or Escape on a card with no changes) puts it back
  * on the Edit button, so nobody is left on the page body.
@@ -80,6 +101,7 @@ export function registerChangedOnly(Alpine) {
         summary: '',
         saving: false,
         pruned: [],
+        timer: null,
 
         init() {
             const form = this.$el;
@@ -97,10 +119,26 @@ export function registerChangedOnly(Alpine) {
 
                     return;
                 }
+                if (e.defaultPrevented) {
+                    return;
+                }
+                // Blocks a second press at once; the button itself changes once nothing has cancelled the submit.
                 this.prune();
                 this.saving = true;
-                showSaving(form.querySelector('[type=submit]'), true, Alpine.store('ui').lang === 'en');
+                settleSubmit(e, {
+                    onCancelled: () => this.endSaving(),
+                    onSending: () => showSaving(form.querySelector('[type=submit]'), true, Alpine.store('ui').lang === 'en'),
+                    onStuck: () => this.endSaving(),
+                }, (fn, ms) => {
+                    const id = setTimeout(fn, ms);
+                    if (ms > 0) {
+                        this.timer = id;
+                    }
+
+                    return id;
+                });
             });
+            window.addEventListener('pagehide', () => clearTimeout(this.timer));
             // Back (or a restored page) brings the form back exactly as it was sent: make it usable again, typed values kept.
             window.addEventListener('pageshow', (e) => {
                 if (e.persisted && this.saving) {
@@ -267,6 +305,8 @@ export function registerChangedOnly(Alpine) {
         },
         /** The save did not take us away (Back, or the page came from the cache): let the person press Save again. */
         endSaving() {
+            clearTimeout(this.timer);
+            this.timer = null;
             this.pruned.forEach((c) => {
                 c.disabled = false;
             });

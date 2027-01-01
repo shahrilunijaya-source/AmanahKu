@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { changedNames, showSaving, signature } from './changed-only';
+import { changedNames, settleSubmit, showSaving, signature } from './changed-only';
 
 test('a text or select field is its value; a checkbox group is the ticked values', () => {
     expect(signature([{ type: 'text', value: 'Ops' }])).toBe('Ops');
@@ -49,4 +49,35 @@ test('after a failed or abandoned save the button can be pressed again and the s
     expect(button.attrs['aria-busy']).toBeUndefined();
     expect(button.dataset.defaultLabel).toBe('Save 2 changes');
     showSaving(null, true, true); // a form with no submit button is left alone
+});
+
+function runSettle(event) {
+    const queue = [];
+    const calls = [];
+    settleSubmit(event, {
+        onCancelled: () => calls.push('cancelled'),
+        onSending: () => calls.push('sending'),
+        onStuck: () => calls.push('stuck'),
+    }, (fn, ms) => { queue.push({ fn, ms }); return queue.length; }, 10000);
+
+    return { queue, calls };
+}
+
+test('a submit cancelled by a later handler or a confirm question leaves the button usable: no saving state', () => {
+    const event = { defaultPrevented: false };
+    const { queue, calls } = runSettle(event);
+    event.defaultPrevented = true; // a later handler cancelled it
+    queue.shift().fn();
+    expect(calls).toEqual(['cancelled']);
+    expect(queue.length).toBe(0);
+});
+
+test('a submit that goes ahead shows saving, and a save that never answers is handed back after 10 seconds', () => {
+    const event = { defaultPrevented: false };
+    const { queue, calls } = runSettle(event);
+    queue.shift().fn();
+    expect(calls).toEqual(['sending']);
+    expect(queue[0].ms).toBe(10000);
+    queue.shift().fn();
+    expect(calls).toEqual(['sending', 'stuck']);
 });
