@@ -25,6 +25,24 @@ export function changedNames(snapshot, current) {
 }
 
 /**
+ * The save button while a save runs: disabled, reading "Saving…" / "Menyimpan…", so a second press cannot
+ * happen. Turning it off only re-enables the button; the caller puts the normal label back.
+ */
+export function showSaving(submit, saving, en) {
+    if (!submit) {
+        return;
+    }
+    submit.dataset.defaultLabel ??= submit.innerHTML;
+    submit.disabled = saving;
+    if (saving) {
+        submit.setAttribute('aria-busy', 'true');
+        submit.textContent = en ? 'Saving…' : 'Menyimpan…';
+    } else {
+        submit.removeAttribute('aria-busy');
+    }
+}
+
+/**
  * Keyboard: Edit moves focus to the first field of its card, and Cancel (or Escape on a card with no changes) puts it back
  * on the Edit button, so nobody is left on the page body.
  */
@@ -60,6 +78,8 @@ export function registerChangedOnly(Alpine) {
         was: {},
         count: 0,
         summary: '',
+        saving: false,
+        pruned: [],
 
         init() {
             const form = this.$el;
@@ -71,7 +91,22 @@ export function registerChangedOnly(Alpine) {
             this.showErrors(form);
             form.addEventListener('input', () => this.refresh());
             form.addEventListener('change', () => this.refresh());
-            form.addEventListener('submit', () => this.prune());
+            form.addEventListener('submit', (e) => {
+                if (this.saving) {
+                    e.preventDefault();
+
+                    return;
+                }
+                this.prune();
+                this.saving = true;
+                showSaving(form.querySelector('[type=submit]'), true, Alpine.store('ui').lang === 'en');
+            });
+            // Back (or a restored page) brings the form back exactly as it was sent: make it usable again, typed values kept.
+            window.addEventListener('pageshow', (e) => {
+                if (e.persisted && this.saving) {
+                    this.endSaving();
+                }
+            });
             form.addEventListener('reset', () => setTimeout(() => this.refresh()));
             window.addEventListener('beforeunload', (e) => {
                 if (form.dataset.dirty === 'true') {
@@ -222,10 +257,23 @@ export function registerChangedOnly(Alpine) {
             const submit = this.$el.querySelector('[type=submit]');
             if (submit) {
                 submit.dataset.defaultLabel ??= submit.innerHTML;
+                if (this.saving) {
+                    return;
+                }
                 submit.innerHTML = this.count > 0
                     ? (en ? `Save ${this.count} change${this.count === 1 ? '' : 's'}` : `Simpan ${this.count} perubahan`)
                     : submit.dataset.defaultLabel;
             }
+        },
+        /** The save did not take us away (Back, or the page came from the cache): let the person press Save again. */
+        endSaving() {
+            this.pruned.forEach((c) => {
+                c.disabled = false;
+            });
+            this.pruned = [];
+            this.saving = false;
+            showSaving(this.$el.querySelector('[type=submit]'), false, true);
+            this.refresh();
         },
         prune() {
             this.keep(this.$el);
@@ -237,6 +285,7 @@ export function registerChangedOnly(Alpine) {
                 if (sig === this.snapshot[name]) {
                     controls.forEach((c) => {
                         c.disabled = true;
+                        this.pruned.push(c);
                     });
                 }
             }
