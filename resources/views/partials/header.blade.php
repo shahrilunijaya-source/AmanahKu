@@ -180,8 +180,9 @@
             <div style="max-height:360px;overflow-y:auto;">
                 <template x-for="n in $store.notifbell.notifications" :key="n.id">
                     <a :href="n.url || '#'" @click="$store.notifbell.markOne(n.id)" style="display:block;padding:12px 16px;border-bottom:1px solid var(--hairline-soft);text-decoration:none;" :style="{ background: n.read_at ? '#fff' : 'var(--red-tint)' }">
-                        <div style="font-size:var(--t-base);font-weight:600;color:var(--ink);" x-text="n.title"></div>
-                        <div x-show="n.body" style="font-size:var(--t-sm);color:var(--body);margin-top:2px;line-height:1.45;" x-text="n.body"></div>
+                        <div style="font-size:var(--t-base);font-weight:600;color:var(--ink);" x-text="$store.ui.lang==='ms' && n.title_ms ? n.title_ms : n.title"></div>
+                        {{-- The timesheet reminder's body is its link: underlined, in the darker red. --}}
+                        <div x-show="n.body" style="font-size:var(--t-sm);color:var(--body);margin-top:2px;line-height:1.45;" :style="n.title_ms ? { color: 'var(--red-active)', fontWeight: 600, textDecoration: 'underline', textUnderlineOffset: '3px' } : {}" x-text="$store.ui.lang==='ms' && n.body_ms ? n.body_ms : n.body"></div>
                         <div style="font-size:var(--t-micro);color:var(--muted);margin-top:4px;font-family:var(--font-mono);" x-text="n.at"></div>
                     </a>
                 </template>
@@ -244,7 +245,7 @@
                 </a>
                 <a href="{{ route('app.screen', 'security') }}" class="uj-acct-item" style="display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:8px;font-size:var(--t-base);color:var(--body);text-decoration:none;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                    <span x-text="$store.ui.lang==='en' ? 'Settings' : 'Tetapan'">Settings</span>
+                    <span x-text="$store.ui.lang==='en' ? 'My settings' : 'Tetapan saya'">My settings</span>
                 </a>
                 <a href="{{ route('tenant.select') }}" class="uj-acct-item" style="display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:8px;font-size:var(--t-base);color:var(--body);text-decoration:none;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3"></path></svg>

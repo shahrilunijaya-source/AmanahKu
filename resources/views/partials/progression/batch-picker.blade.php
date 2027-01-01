@@ -24,7 +24,7 @@
             <tr data-emp="{{ $s->id }}" data-dept="{{ $s->department_id }}" data-branch="{{ $s->branch_id }}" data-pos="{{ $s->position_id }}" data-status="{{ $s->status }}" data-name="{{ $s->name }}"
                 data-cur-department_id="{{ $s->department?->name ?? '—' }}" data-cur-branch_id="{{ $s->branch?->name ?? '—' }}" data-cur-position_id="{{ $s->positionBand?->title ?? '—' }}"
                 data-cur-reports_to_id="{{ $s->reportsTo?->name ?? '—' }}" data-cur-employment_type_id="{{ $s->employmentType?->name ?? '—' }}" data-cur-division="{{ $s->division ?? '—' }}" data-cur-section="{{ $s->section ?? '—' }}"
-                data-cur-payment_term="{{ $s->payment_term ?? '—' }}" data-cur-payment_method="{{ $s->payment_method ?? '—' }}" @if ($canSeeSalary ?? false) data-salary="{{ number_format((float) ($s->salary ?? 0), 2, '.', '') }}" @endif
+                @if ($canSeeSalary ?? false) data-cur-payment_term="{{ $s->payment_term ?? '—' }}" data-cur-payment_method="{{ $s->payment_method ?? '—' }}" @endif @if ($canSeeSalary ?? false) data-salary="{{ number_format((float) ($s->salary ?? 0), 2, '.', '') }}" @endif
                 x-show="show($el)" style="border-top:1px solid var(--hairline-soft);">
                 <td style="padding:6px 8px;"><input type="checkbox" name="employee_ids[]" value="{{ $s->id }}" x-model="ids" /></td>
                 <td style="padding:6px 8px;color:var(--ink);font-weight:500;">{{ $s->name }}</td>

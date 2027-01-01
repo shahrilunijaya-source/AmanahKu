@@ -276,6 +276,15 @@ final class WeekWriter
         $timesheet->refresh();
         $timesheet->refreshStatusFromDays();
 
+        // A submitted day no longer owes the bell reminder. Never lets a reminder problem fail the save.
+        try {
+            foreach (array_keys($daysToSubmit) as $iso) {
+                app(DayReminder::class)->clear($employee, Carbon::parse($iso));
+            }
+        } catch (\Throwable $e) {
+            report($e);
+        }
+
         return ['timesheet' => $timesheet, 'entries' => $entries, 'locked' => $locked];
     }
 

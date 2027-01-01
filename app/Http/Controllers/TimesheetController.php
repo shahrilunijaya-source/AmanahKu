@@ -752,14 +752,29 @@ class TimesheetController extends Controller
             'tsDeadline' => app(TimesheetCompliance::class)->deadline(Carbon::now()->startOfWeek()),
             'tsWeekStart' => Carbon::now()->startOfWeek()->toDateString(),
             'tsNudged' => $tsNudged,
-            // "To approve" tab: submitted days from the viewer's own reports, grouped by
-            // person. Empty for HR / management without reports (see ApprovalQueue).
-            'approvalQueue' => $employee ? app(ApprovalQueue::class)->forManager($employee) : [],
             // Filter dropdown options + current selection.
             'filterCategories' => TimesheetCategory::where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'filterProjects' => Project::where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'selCategory' => $categoryId,
             'selProject' => $projectId,
+        ];
+    }
+
+    /**
+     * Approvals > Timesheet: the days the viewer's own reports sent in (Waiting) and the days
+     * already approved or sent back (Decided). The queue the "To approve" tab on Timesheet
+     * Reports used to hold, now on a page of its own that also opens when nothing waits.
+     * Empty for HR / management without reports (see ApprovalQueue).
+     *
+     * @return array{approvalQueue: list<array<string, mixed>>, approvalDecided: Collection<int, TimesheetDay>}
+     */
+    public function approvalsData(?Employee $employee): array
+    {
+        $queue = app(ApprovalQueue::class);
+
+        return [
+            'approvalQueue' => $employee ? $queue->forManager($employee) : [],
+            'approvalDecided' => $employee ? $queue->decided($employee) : collect(),
         ];
     }
 

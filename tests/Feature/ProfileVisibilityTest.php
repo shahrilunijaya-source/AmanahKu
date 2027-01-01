@@ -91,7 +91,7 @@ class ProfileVisibilityTest extends TestCase
         $response->assertDontSee('Workload');
         $response->assertDontSee('Open tasks');
         $response->assertDontSee('Annual leave');
-        $response->assertDontSee('data-tab="work"', false);
+        $response->assertDontSee('data-section="work"', false);
         $response->assertDontSee('Assigned tasks');
     }
 
@@ -107,7 +107,7 @@ class ProfileVisibilityTest extends TestCase
         $response->assertDontSee('name="salary"', false);
         // No Money tab for a manager, even on a direct report.
         $response->assertDontSee('Money</button>', false);
-        $response->assertSee('data-tab="work"', false);
+        $response->assertSee('data-section="work"', false);
     }
 
     public function test_work_items_list_only_shows_in_progress_items(): void
@@ -153,7 +153,7 @@ class ProfileVisibilityTest extends TestCase
 
         $response->assertViewHas('canViewFull', true);
         $response->assertViewHas('canSeeMoney', true);
-        $response->assertSee('Money</button>', false);
+        $response->assertSee('data-section="money"', false);
     }
 
     public function test_employee_opening_own_record_gets_full_profile_including_own_money(): void

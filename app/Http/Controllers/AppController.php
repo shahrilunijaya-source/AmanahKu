@@ -134,6 +134,29 @@ class AppController extends Controller
             : redirect()->route('app.screen', 'dash');
     }
 
+    /** The three queue pages of the Approvals section. */
+    private const APPROVAL_SCREENS = ['approvals-leave', 'approvals-claims', 'approvals-timesheet'];
+
+    /**
+     * The page an old queue address belongs to now. Only people who can open the queue are
+     * moved: anyone else keeps what the old address gave them (the Apply tab, a 403 from the
+     * gates above), so a typed address is refused or served exactly as before.
+     */
+    private function canonicalScreen(Request $request, string $screen): string
+    {
+        $tab = $request->query('tab');
+
+        return match (true) {
+            $screen === 'leave' && $tab === 'approvals' && $this->approvalAccess($request, 'approvals-leave') => 'approvals-leave',
+            $screen === 'claims' && $tab === 'approvals' && $this->approvalAccess($request, 'approvals-claims') => 'approvals-claims',
+            $screen === 'claims' && $tab === 'all' && $this->hasTenantRole($request, ['management', 'hr']) => 'claims-all',
+            $screen === 'claims-approvals' => 'approvals-claims',
+            $screen === 'claim-approvals' => $this->approvalAccess($request, 'approvals-claims') ? 'approvals-claims' : 'claims',
+            $screen === 'timesheet-reports' && $tab === 'approve' && $this->approvalAccess($request, 'approvals-timesheet') => 'approvals-timesheet',
+            default => $screen,
+        };
+    }
+
     /** Render an app screen inside the shared shell with tenant-scoped data. */
     public function screen(Request $request, string $screen = 'dash'): ViewContract|RedirectResponse
     {
@@ -209,6 +232,20 @@ class AppController extends Controller
         if (in_array($screen, ['claims-approvals', 'claims-all', 'claims-settings'], true)) {
             $this->authorizeTenantRole($request, ['management', 'hr']);
         }
+        // Old addresses that held a queue open (`?tab=approvals`, the claim-approvals slugs,
+        // the timesheet "To approve" tab) land on the Approvals page that holds it now, so
+        // bookmarks and stored notification links still open the queue.
+        $screen = $this->canonicalScreen($request, $screen);
+        // Approvals pages: a module that is off reads as absent (404); anyone who fails the
+        // page's own test (BuildsNav::approvalAccess) gets the no-access page, not a blank one.
+        if (in_array($screen, self::APPROVAL_SCREENS, true)) {
+            abort_unless(app(FeatureManager::class)->screenAllowed($tenant, $screen), 404);
+            if (! $this->approvalAccess($request, $screen)) {
+                $denied = ['title' => 'You do not have access to this page', 'title_ms' => 'Anda tiada akses ke halaman ini', 'sub' => 'Approvals are for people who verify or approve requests.', 'sub_ms' => 'Kelulusan untuk orang yang mengesahkan atau meluluskan permohonan.', 'crumb' => ['Approvals']];
+
+                throw new HttpResponseException(response($this->wrapScreen($request, $screen, $role, $persona, $employee, $tenant, $denied, [], 'screens.approvals-denied'), 403));
+            }
+        }
         // Feature gate: a screen whose gating module is disabled for this tenant reads
         // as absent (404), so a switched-off module looks like it was never installed.
         // Core screens have no gating module and always pass.
@@ -225,6 +262,12 @@ class AppController extends Controller
         $data = $this->screenData($request, $screen, $persona, $employee);
 
         $page = Amanahku::page($screen);
+        // Page words follow today's rule: a verifier verifies, the final approvers approve.
+        if (in_array($screen, ['approvals-leave', 'approvals-claims'], true)) {
+            $final = $this->hasTenantRole($request, Permissions::FINAL_APPROVAL_ROLES);
+            $page['sub'] = $final ? 'You give the final approval.' : 'You verify. Management gives the final approval.';
+            $page['sub_ms'] = $final ? 'Anda memberi kelulusan akhir.' : 'Anda mengesahkan. Pengurusan memberi kelulusan akhir.';
+        }
         if ($screen === 'dash') {
             $dashData = $this->dashboardData($request, $employee, $role);
             $data = array_merge($data, $dashData);
@@ -244,11 +287,14 @@ class AppController extends Controller
         }
         // Profile header reflects the actual employee being viewed.
         if ($screen === 'profile' && ! empty($data['profile'])) {
-            $p = $data['profile'];
+            // A person looking at their own page, with no right to edit staff, sees "My profile"; HR and management keep "Staff profile".
+            $ownSimple = $employee?->id === $data['profile']->id && ! ($data['canEdit'] ?? false);
             $page = [
-                'title' => $p->name,
-                'sub' => trim("{$p->positionBand?->title} · {$p->department?->name} · {$p->branch?->name}", ' ·'),
-                'crumb' => ['People', 'Employees', $p->name],
+                'title' => $ownSimple ? 'My profile' : 'Staff profile',
+                'title_ms' => $ownSimple ? 'Profil saya' : 'Profil staf',
+                'sub' => $ownSimple ? 'Your details, leave and pay in a few groups.' : 'Everything about this person, in a few groups.',
+                'sub_ms' => $ownSimple ? 'Butiran, cuti dan gaji anda dalam beberapa kumpulan.' : 'Semua tentang staf ini dalam beberapa kumpulan.',
+                'crumb' => ['People', 'Employees', $data['profile']->name],
             ];
         }
 
@@ -273,7 +319,8 @@ class AppController extends Controller
         // project-quick-create into the Projects register; both slugs still resolve
         // (deep links, bookmarks) and land on the screen that replaced them.
         $viewScreen = $viewOverride ?? match ($screen) {
-            'claim-approvals', 'claims-approvals', 'claims-all' => 'claims',
+            'approvals-claims', 'claims-all' => 'claims',
+            'approvals-leave' => 'leave',
             'project-quick-create' => 'projects',
             default => $screen,
         };
@@ -670,14 +717,18 @@ class AppController extends Controller
             'team-board' => $this->teamBoardData($request),
             'workload' => $this->workloadData(),
             'attendance' => $this->attendanceData($employee),
-            'leave' => $this->leaveData($request, $employee),
+            'leave' => $this->leaveData($request, $employee, queues: false),
+            'approvals-leave' => $this->leaveData($request, $employee),
             'payroll-my', 'payroll-transaction', 'payroll-process', 'payroll-review', 'payroll-payment', 'payroll-form' => $this->payrollData($request, $employee),
             'kpi' => ['items' => $employee?->kpiItems()->get() ?? collect()],
             'achievements' => $this->achievementsData($request->attributes->get('tenantRole', 'employee')),
             'reviews' => $this->reviewsData($employee, $request->attributes->get('tenantRole', 'employee')),
-            // Both slugs render the unified claims screen (claim-approvals just defaults to
-            // the Approvals tab — see screens/claims.blade.php and the view resolve below).
-            'claims', 'claim-approvals', 'claims-approvals', 'claims-all' => $this->claimsData($request, $employee),
+            // One claims view serves My Claims, Approvals > Claims and All Claims, each showing
+            // its own part (see screens/claims.blade.php and the view resolve below).
+            'claims' => $this->claimsData($request, $employee),
+            'approvals-claims' => $this->claimsData($request, $employee, 'queue'),
+            'claims-all' => $this->claimsData($request, $employee, 'all'),
+            'approvals-timesheet' => app(TimesheetController::class)->approvalsData($employee),
             'claims-settings' => app(ClaimController::class)->settingsData(),
             'assets' => $this->assetsData($request),
             'training' => $this->trainingData($request),

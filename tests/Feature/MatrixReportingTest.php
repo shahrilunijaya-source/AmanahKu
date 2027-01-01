@@ -147,8 +147,7 @@ class MatrixReportingTest extends TestCase
         $this->submittedLeave($mine);
         $this->submittedLeave($stranger);
 
-        $this->actingAsEmployee($extra)->get('/app/leave')->assertOk()
-            ->assertSee('Yours to verify')
+        $this->actingAsEmployee($extra)->get('/app/approvals-leave')->assertOk()
             ->assertSee('Dotted Reportee')
             ->assertDontSee('Stranger Person');
     }

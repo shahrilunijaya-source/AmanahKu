@@ -171,6 +171,9 @@ return [
     */
 
     'custom' => [
+        'staff_id' => [
+            'unique' => 'This staff ID is already in use.',
+        ],
         'attribute-name' => [
             'rule-name' => 'custom-message',
         ],
@@ -188,6 +191,33 @@ return [
     */
 
     'attributes' => [
+        'staff_id' => 'staff ID',
+        'joined_at' => 'joined date',
+        'confirmed_at' => 'confirmation date',
+        'work_arrangement' => 'work arrangement',
+        'effective_on' => 'effective date',
+        'nickname' => 'nickname',
+        'gender' => 'gender',
+        'marital_status' => 'marital status',
+        'work_phone' => 'work phone',
+        'address' => 'address',
+        'nationality' => 'nationality',
+        'emergency_contact_name' => 'emergency contact name',
+        'emergency_contact_phone' => 'emergency contact phone',
+        'remark' => 'remark',
+        'employment_remark' => 'remark',
+        'division' => 'division',
+        'job_grade' => 'job grade',
+        'employment_type_id' => 'employment type',
+        'position_band' => 'position band',
+        'payment_term' => 'payment term',
+        'payment_method' => 'payment method',
+        'pay_mode' => 'pay mode',
+        'salary' => 'basic salary',
+        'tax_no' => 'tax number',
+        'position_id' => 'position',
+        'reports_to_id' => 'reports to',
+        'section' => 'section',
         'action' => 'action',
         'actual' => 'actual',
         'actual_hours' => 'actual hours',

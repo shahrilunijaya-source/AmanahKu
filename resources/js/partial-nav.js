@@ -85,11 +85,35 @@ function syncNavState(doc) {
     const fresh = new Map();
     doc.querySelectorAll(NAV_LINKS).forEach((a) => fresh.set(a.getAttribute('href'), a.hasAttribute('data-on')));
 
+    // The rail flyout is mounted only while open, so it is built from stale markup: it reads this.
+    window.ujNavOn = new Set([...fresh].filter(([, on]) => on).map(([href]) => href));
+
     document.querySelectorAll(NAV_LINKS).forEach((a) => {
         const on = fresh.get(a.getAttribute('href'));
         if (on === undefined) { return; }
         a.toggleAttribute('data-on', on);
+        if (on) { a.setAttribute('aria-current', 'page'); } else { a.removeAttribute('aria-current'); }
     });
+
+    // The section that holds the page: lit, and (via the event) opened by the tree.
+    const here = new Map();
+    doc.querySelectorAll('.uj-nav-tree [data-sec]').forEach((b) => here.set(b.getAttribute('data-sec'), b.hasAttribute('data-here')));
+    let slug = '';
+    document.querySelectorAll('.uj-nav-tree [data-sec]').forEach((b) => {
+        const on = here.get(b.getAttribute('data-sec')) === true;
+        b.toggleAttribute('data-here', on);
+        if (on) { slug = b.getAttribute('data-sec'); }
+    });
+
+    // Red numbers and Due marks, matched by key, so they follow what the page just read.
+    const marks = new Map();
+    doc.querySelectorAll('[data-nav-badge]').forEach((m) => { if (!marks.has(m.dataset.navBadge)) { marks.set(m.dataset.navBadge, m.innerHTML); } });
+    document.querySelectorAll('[data-nav-badge]').forEach((m) => {
+        const html = marks.get(m.dataset.navBadge);
+        if (html !== undefined) { m.innerHTML = html; } else if (m.tagName === 'SPAN') { m.innerHTML = ''; }
+    });
+
+    window.dispatchEvent(new CustomEvent('uj-nav-here', { detail: { slug } }));
 }
 
 /**
@@ -151,6 +175,62 @@ function morphSwap(link, swap) {
     transition.finished.finally(() => { if (card) { card.style.viewTransitionName = ''; } });
 }
 
+/** Approvals pages (leave, claims, timesheet) get a loading and an error state on partial loads. */
+export function isQueueUrl(url) {
+    try { return /^\/app\/approvals-[a-z]+\/?$/.test(new URL(url, window.location.origin).pathname); } catch { return false; }
+}
+
+/**
+ * Put an Approvals loading or error state in the page body. The page head and the lit menu row
+ * follow the page the person clicked; the error one carries a Try again button.
+ */
+function showTemplate(main, id, url, retry = null) {
+    const tpl = document.getElementById(id);
+    if (!tpl) { return false; }
+    const screen = new URL(url, window.location.origin).pathname.split('/').pop();
+    let heads = {};
+    try { heads = JSON.parse(document.getElementById('uj-ap-heads')?.textContent || '{}'); } catch { heads = {}; }
+    const head = heads[screen];
+    const lang = window.Alpine?.store('ui')?.lang === 'ms' ? 'ms' : 'en';
+    const body = main.querySelector('#uj-screen') || main;
+    const frag = tpl.content.cloneNode(true);
+    const holder = main.querySelector('.uj-pagehead [x-data]');
+    if (holder && head && window.Alpine) {
+        const d = window.Alpine.$data(holder);
+        d.t = { en: head.en, ms: head.ms };
+        d.s = { en: head.sub, ms: head.sub_ms };
+        d.s0 = d.s;
+        frag.querySelector('[data-ap-head]')?.remove();
+    } else if (head) {
+        // Built here, not written in the template: the page source keeps one heading.
+        const box = document.createElement('div');
+        const h = document.createElement('h1');
+        const p = document.createElement('p');
+        h.textContent = head[lang];
+        p.textContent = lang === 'ms' ? head.sub_ms : head.sub;
+        box.append(h, p);
+        frag.querySelector('[data-ap-head]').append(box);
+    } else {
+        frag.querySelector('[data-ap-head]')?.remove();
+    }
+    body.replaceChildren(frag);
+    main.removeAttribute('data-nav-busy');
+    if (retry) { body.querySelector('[data-retry]')?.addEventListener('click', retry); }
+    return true;
+}
+
+/** Light the menu row of the page just clicked, before the page arrives. */
+function litNav(url) {
+    const path = new URL(url, window.location.origin).pathname;
+    document.querySelectorAll(NAV_LINKS).forEach((a) => {
+        try {
+            const on = new URL(a.getAttribute('href'), window.location.origin).pathname === path;
+            a.toggleAttribute('data-on', on);
+            if (on) { a.setAttribute('aria-current', 'page'); } else { a.removeAttribute('aria-current'); }
+        } catch { /* ignore */ }
+    });
+}
+
 async function go(url, { push = true, morph = null } = {}) {
     const main = document.querySelector(MAIN);
     if (!main) { window.location.assign(url); return; }
@@ -159,6 +239,10 @@ async function go(url, { push = true, morph = null } = {}) {
     controller = new AbortController();
 
     main.setAttribute('data-nav-busy', '');
+    // Approvals pages read their queues from the server and can take a moment: show the
+    // skeleton in the page area while they load (a full page load has none).
+    const queueScreen = isQueueUrl(url);
+    if (queueScreen) { litNav(url); showTemplate(main, 'uj-ap-loading', url); }
 
     let doc;
     try {
@@ -184,6 +268,9 @@ async function go(url, { push = true, morph = null } = {}) {
     } catch (e) {
         if (e.name === 'AbortError') { return; }
         main.removeAttribute('data-nav-busy');
+        // A queue page that fails says so, with a way to try again, instead of leaving the
+        // page for a blank reload.
+        if (queueScreen && showTemplate(main, 'uj-ap-error', url, () => go(url, { push, morph }))) { return; }
         window.location.assign(url);
         return;
     }

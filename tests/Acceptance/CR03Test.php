@@ -265,7 +265,7 @@ class CR03Test extends TestCase
     }
 
     #[Test]
-    public function test_acceptance_7_dashboard_timesheet_percent_counts_approved_days_only(): void
+    public function test_acceptance_7_approving_a_day_is_audited_and_staff_cannot_approve_their_own(): void
     {
         Carbon::setTestNow('2026-06-17 12:00:00');
         $this->actingInTenantAs($this->staff)
@@ -276,8 +276,6 @@ class CR03Test extends TestCase
             ], ['submit_now' => 1]))
             ->assertOk();
 
-        $this->assertDockPercent('0');
-
         foreach (['2026-06-15', '2026-06-16'] as $date) {
             $this->actingInTenantAs($this->manager)
                 ->postJson("/app/timesheets/{$this->staff->id}/days/{$date}/approve")
@@ -287,13 +285,9 @@ class CR03Test extends TestCase
         $this->assertDatabaseHas('timesheet_days', ['timesheet_id' => $sheet->id, 'entry_date' => '2026-06-15', 'status' => 'approved']);
         $this->assertNotNull(AuditLog::query()->where('subject_type', $sheet->getMorphClass())->where('subject_id', $sheet->id)->where('field', 'day.2026-06-15.status')->where('new_value', json_encode('approved'))->first(), 'no audit entry for the approval');
 
-        // two approved of three working days to date
-        $this->assertDockPercent('66.7');
-
         $this->actingInTenantAs($this->manager)
             ->postJson("/app/timesheets/{$this->staff->id}/days/2026-06-17/approve")
             ->assertOk();
-        $this->assertDockPercent('100');
 
         // staff cannot approve their own day
         $this->actingInTenantAs($this->staff)
@@ -342,15 +336,5 @@ class CR03Test extends TestCase
         $this->assertNotNull($sheet, 'no timesheet row for the week');
 
         return $sheet;
-    }
-
-    private function assertDockPercent(string $expected): void
-    {
-        $html = $this->actingInTenantAs($this->staff)->get('/app/dash')->assertOk()->getContent();
-        $this->assertMatchesRegularExpression(
-            '/Timesheet<\/span>\s*<span[^>]*>'.preg_quote($expected, '/').'%<\/span>/',
-            $html,
-            "the sidebar Timesheet figure is not {$expected}%",
-        );
     }
 }

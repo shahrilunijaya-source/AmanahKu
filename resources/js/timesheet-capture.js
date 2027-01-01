@@ -244,6 +244,11 @@ export function registerTimesheetCapture(Alpine) {
                     : 'Minggu ini sudah sedia — jangan lupa hantar.');
             }
 
+            // Deep link from a reminder (?day=Y-m-d): open on that day when it is in this week.
+            if (cfg.focusDay && this.dayDates().includes(cfg.focusDay)) {
+                this.selected = cfg.focusDay;
+            }
+
             // Deep link from the Review tab ("open this entry"). Skipped on a submitted
             // week: Record shows it locked with a reopen banner, there is no row to edit
             // until it's recalled, and openEditRow() assumes an editable this.selected day.

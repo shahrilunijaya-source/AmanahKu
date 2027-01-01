@@ -599,9 +599,10 @@ class AttendanceScreenTest extends TestCase
             ->get('/app/attendance');
 
         $response->assertOk();
-        $response->assertSee('<span class="uj-sb-clock">23:00</span>', false);
+        $response->assertSee('uj-sb-clock-state', false);
+        $response->assertSee('</small> 23:00</span>', false);
         $response->assertSee("'clocked in' : 'sudah masuk'", false);
-        $response->assertSee("'Clock out' : 'Clock-out'", false);
+        $response->assertSee("'Clock out' : 'Clock out'", false);
         $response->assertDontSee("'not clocked in' : 'belum masuk'", false);
     }
 

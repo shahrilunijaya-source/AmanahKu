@@ -2,7 +2,7 @@
     Profile Wall (CR-13 birthday wishes + CR-23 flowers): everything a person
     has received, newest first, grouped by year. Re-rendered wholesale by
     FlowerController on every give/hide (targeted by DOM id — the give-a-flower
-    button lives in the profile header, in partials.flower-give, not here), same
+    button lives in this card's own header (partials.flower-give)), same
     pattern the dashboard birthday band uses for its wishes region: no full
     reload. The wrapper always renders (with its stable id, `hidden` when
     empty) rather than being omitted, so the header button has something to
@@ -12,8 +12,10 @@
     $wall            Collection<year, Collection<row>> from App\Support\ProfileWall
                       row: ['type' => 'wish'|'flower', 'date' => Carbon, 'model' => ...]
     $canHideFlowers  bool  viewer is HR
+    $canGiveFlower, $flowersLeft, $alreadyGaveThisMonth  from FlowerController::wallViewData, so a re-render keeps the button
 --}}
-<div class="uj-card" id="uj-wall-{{ $employee->id }}" style="padding:20px;" @if ($wall->isEmpty()) hidden @endif x-data="{
+@php $wallEmpty = $wall->isEmpty(); @endphp
+<section class="uj-card pf-card" id="uj-wall-{{ $employee->id }}" data-card="wall" @if ($wallEmpty && ! ($canGiveFlower ?? false)) hidden @endif x-data="{
             busy: false,
             async hide(flowerId) {
                 if (this.busy) return;
@@ -32,46 +34,32 @@
                 } finally { this.busy = false; }
             },
          }">
-        <div style="font-size:13px;font-weight:600;color:var(--ink);margin-bottom:14px;"><span x-text="$store.ui.lang==='en' ? 'Wall' : 'Dinding'">Wall</span></div>
-        @foreach ($wall as $year => $rows)
-            <div style="margin-bottom:16px;">
-                <div style="font-size:11px;font-weight:600;color:var(--muted-soft);letter-spacing:.08em;text-transform:uppercase;margin-bottom:8px;">{{ $year }}</div>
-                <div style="display:flex;flex-direction:column;gap:10px;">
-                    @foreach ($rows as $row)
-                        @if ($row['type'] === 'wish')
-                            @php $w = $row['model']; @endphp
-                            <div style="display:flex;gap:10px;">
-                                <span style="flex:none;width:26px;height:26px;border-radius:50%;background:{{ $w->author->avatar_color ?? '#3a6ea5' }};color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;">{{ $w->author->initials }}</span>
-                                <div style="min-width:0;flex:1 1 auto;">
-                                    <div style="display:flex;align-items:baseline;gap:6px;">
-                                        <span style="font-size:12.5px;font-weight:600;color:var(--ink);">{{ $w->author->display_name }}</span>
-                                        @if ($w->is_thanks)<span style="font-size:12px;">🙏</span>@endif
-                                        <span style="font-size:11px;color:var(--muted-soft);margin-left:auto;">{{ $w->celebrated_on->format('j M Y') }}</span>
-                                    </div>
-                                    <div style="font-size:12.5px;color:var(--body);word-break:break-word;">{{ $w->body }}</div>
-                                </div>
-                            </div>
-                        @else
-                            @php $f = $row['model']; @endphp
-                            <div style="display:flex;gap:10px;">
-                                <span style="flex:none;width:26px;height:26px;border-radius:50%;background:{{ $f->giver->avatar_color ?? '#3a6ea5' }};color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;">{{ $f->giver->initials }}</span>
-                                <div style="min-width:0;flex:1 1 auto;">
-                                    <div style="display:flex;align-items:baseline;gap:6px;">
-                                        <span style="font-size:12.5px;font-weight:600;color:var(--ink);">{{ $f->giver->display_name }}</span>
-                                        <span style="font-size:12px;">🌸</span>
-                                        <span style="font-size:11px;color:var(--muted-soft);margin-left:auto;">{{ $f->created_at->format('j M Y') }}</span>
-                                        @if ($canHideFlowers ?? false)
-                                            <button type="button" style="font-size:10.5px;color:var(--muted);background:transparent;cursor:pointer;text-decoration:underline;" @click="hide({{ $f->id }})">
-                                                <span x-text="$store.ui.lang==='en' ? 'Hide' : 'Sembunyi'">Hide</span>
-                                            </button>
-                                        @endif
-                                    </div>
-                                    <div style="font-size:12.5px;color:var(--body);word-break:break-word;">{{ $f->note }}</div>
-                                </div>
-                            </div>
-                        @endif
-                    @endforeach
-                </div>
-            </div>
-        @endforeach
+    <div class="pf-sh"><h3><span x-text="$store.ui.lang==='en' ? 'Wall' : 'Dinding'">Wall</span></h3>
+        @if ($canGiveFlower ?? false)@include('partials.flower-give', ['employee' => $employee, 'flowersLeft' => $flowersLeft ?? 0, 'alreadyGaveThisMonth' => $alreadyGaveThisMonth ?? false])@endif
     </div>
+    @if ($wallEmpty)
+        <p style="margin:0;padding:0 20px 16px;font-size:12.5px;color:var(--muted);" x-text="$store.ui.lang==='en' ? 'Nothing here yet.' : 'Belum ada apa-apa di sini.'">Nothing here yet.</p>
+    @else
+        <div class="pf-rows" style="padding-bottom:12px;">
+            @foreach ($wall as $year => $rows)
+                @foreach ($rows as $row)
+                    @php
+                        $isWish = $row['type'] === 'wish';
+                        $m = $row['model'];
+                        $who = $isWish ? $m->author : $m->giver;
+                        $when = $isWish ? $m->celebrated_on : $m->created_at;
+                        $text = $isWish ? $m->body : $m->note;
+                    @endphp
+                    <div class="pf-r" data-wall-item="{{ $isWish ? 'wish' : 'flower' }}">
+                        <div style="font-size:14px;color:var(--ink);word-break:break-word;">@if ($isWish && $m->is_thanks)🙏 @elseif (! $isWish)🌸 @endif{{ $text }}</div>
+                        <div style="margin-top:4px;font-size:12px;color:var(--muted);">{{ $who->display_name }} · {!! \App\Support\ProfileText::date($when) !!}
+                            @if (! $isWish && ($canHideFlowers ?? false))
+                                <button type="button" style="font-size:12px;color:var(--muted);background:transparent;cursor:pointer;text-decoration:underline;margin-left:6px;" @click="hide({{ $m->id }})"><span x-text="$store.ui.lang==='en' ? 'Hide' : 'Sembunyi'">Hide</span></button>
+                            @endif
+                        </div>
+                    </div>
+                @endforeach
+            @endforeach
+        </div>
+    @endif
+</section>

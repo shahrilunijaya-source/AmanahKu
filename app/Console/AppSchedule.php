@@ -38,6 +38,11 @@ class AppSchedule
         // fully filled the current week. Idempotent, so a retry is safe.
         $schedule->command('timesheet:remind')->fridays()->at('17:00')
             ->withoutOverlapping()->onFailure($onFailure('timesheet:remind'));
+        // Daily timesheet bell: every 5 minutes across the working day, because each person's
+        // time is their own shift end minus 15 minutes. One row per person per day (dedupe
+        // key), so the short cadence and a double run cost nothing.
+        $schedule->command('timesheet:remind-day')->everyFiveMinutes()->between('6:00', '22:00')
+            ->withoutOverlapping()->onFailure($onFailure('timesheet:remind-day'));
         // Auto-archive departed staff: daily 00:30. Archives anyone whose acknowledged
         // resignation last working day has passed — runs the full detach cascade and closes
         // the resignation. Idempotent, so a missed/duplicate run is safe.

@@ -22,7 +22,7 @@
 
     // Links keep the other filters; a new filter always starts again on page 1.
     $current = ['pm' => $f['pm'], 'cst' => $f['status'], 'ctype' => $f['type'], 'cq' => $f['q']];
-    $lurl = fn (array $over = []) => route('app.screen', array_filter(['screen' => 'claims', 'tab' => 'all', ...$current, ...$over], fn ($v) => $v !== null && $v !== ''));
+    $lurl = fn (array $over = []) => route('app.screen', array_filter(['screen' => 'claims-all', ...$current, ...$over], fn ($v) => $v !== null && $v !== ''));
     $exportUrl = route('claims.export', array_filter($current, fn ($v) => $v !== ''));
 
     $stageTone = ['submitted' => 'amber', 'verified' => 'amber', 'approved' => 'success', 'in_payroll' => 'info', 'paid' => 'success', 'rejected' => 'error', 'cancelled' => 'muted'];

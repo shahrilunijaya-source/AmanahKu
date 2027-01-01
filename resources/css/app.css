@@ -104,6 +104,13 @@ button, input, select, textarea { font: inherit; }
 @keyframes uj-slide { from { transform: translateX(24px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 @keyframes uj-fade { from { opacity: 0; } to { opacity: 1; } }
 .uj-slide { animation: uj-slide .22s ease; }
+
+/* The quiet timesheet line on the clock card. On a phone the link drops to its own row. */
+.uj-notice-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; text-align: left; background: var(--canvas); border: 1px solid var(--hairline); border-radius: 10px; padding: 6px 6px 6px 14px; margin: 0 0 18px; }
+.uj-notice-line p { flex: 1 1 170px; margin: 0; padding: 6px 0; font-size: 13px; line-height: 1.45; color: var(--body); }
+.uj-notice-line a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; font-size: 13px; font-weight: 600; color: var(--red-active); text-decoration: underline; text-underline-offset: 3px; border-radius: 8px; }
+.uj-notice-line a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 30rem) { .uj-notice-line p { flex-basis: 100%; } .uj-notice-line a { margin-left: -10px; } }
 .uj-fade { animation: uj-fade .15s ease; }
 
 /* Knowledge Bank slide-over views (partials/knowledge-panel.blade.php): x-show
@@ -610,45 +617,65 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
 /* Today dock: reports clock state, navigates nowhere. Attendance, T.A.A. and
    Timesheet are ordinary nav rows — they used to live only here, which meant
    collapsing the sidebar hid three daily screens outright. */
-.uj-sb-today { margin: 0 12px 6px; padding: 12px 13px; border-radius: 12px; background: rgba(255, 255, 255, .045); border: 1px solid var(--sidebar-line); display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+.uj-sb-envwrap:not(:has(*)) { display: none; }
+.uj-sb-today { margin: 0 12px 6px; padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, .045); border: 1px solid var(--sidebar-line); display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+.uj-sb-clock-state { display: inline-flex; flex-direction: column; gap: 2px; font-size: 18px; }
+.uj-sb-today-row { min-height: 32px; }
+.uj-sb-today-row .uj-sb-ghost { white-space: nowrap; flex-shrink: 0; padding-left: 12px; padding-right: 12px; }
+.uj-sb-clock small { font-family: var(--font-sans, inherit); font-size: 10px; font-weight: 500; color: var(--sidebar-dim); letter-spacing: 0; line-height: 1; }
 .uj-sb-clock { font-family: var(--font-mono); font-size: var(--t-xl); font-weight: 600; color: #fff; letter-spacing: -.02em; line-height: 1; }
 .uj-sb-ghost { flex: 1; height: 32px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid rgba(255, 255, 255, .16); border-radius: 8px; background: rgba(255, 255, 255, .05); color: #e9e7df; font-size: var(--t-sm); font-weight: 500; cursor: pointer; }
 .uj-sb-ghost:hover { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .28); }
 .uj-sb-ghost:active { transform: scale(.97); }
+.uj-sb-today-row { display: flex; align-items: center; gap: 12px; }
+.uj-sb-today-row .uj-sb-ghost { flex: 1; }
+.uj-sb-foot-row { display: flex; gap: 8px; }
+.uj-sb-foot-row > * { min-width: 0; justify-content: center; height: 34px; padding: 0 8px; gap: 5px; font-size: 12px; white-space: nowrap; flex: 0 0 auto; }
+.uj-sb-foot-row .uj-nav-lbl { flex: none; overflow: visible; text-overflow: clip; }
+.uj-sb-foot-row > .uj-feedback-btn svg { width: 14px; height: 14px; }
+.uj-sb-foot-row > :last-child { flex: 1 1 auto; }
+.uj-ico-rail { display: none; }
+.uj-sb-collapsed .uj-ico-rail { display: block; }
 .uj-tsbar { height: 3px; border-radius: 9999px; background: rgba(255, 255, 255, .10); overflow: hidden; }
 .uj-tsbar > span { display: block; height: 100%; border-radius: 9999px; background: var(--amber); }
 
-.uj-sb-nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px 10px 14px; }
+.uj-sb-nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6px 10px 8px; }
 .uj-sb-nav::-webkit-scrollbar { width: 8px; }
 .uj-sb-nav::-webkit-scrollbar-thumb { background: #3a3730; border: 2px solid transparent; }
-.uj-nav-row { display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 10px; border-radius: 8px; font-size: var(--t-base); font-weight: 500; color: var(--sidebar-text); background: none; border: 0; text-align: left; text-decoration: none; cursor: pointer; margin-bottom: 1px; }
+/* Current page: soft wash, brand-red bar at the left edge and a soft red icon (Adri, 31 Dec).
+   [data-here] is the section that holds the current page; [data-on] the page itself. */
+.uj-nav-row, .uj-tree-lnk { position: relative; }
+.uj-nav-row { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 36px; padding: 7px 10px; border-radius: 8px; font-size: var(--t-base); font-weight: 500; color: var(--sidebar-text); background: none; border: 0; text-align: left; text-decoration: none; cursor: pointer; margin-bottom: 1px; font-family: inherit; }
 .uj-nav-row > svg { flex-shrink: 0; color: var(--muted-soft); transition: color .14s ease; }
 .uj-nav-row:hover { background: rgba(255, 255, 255, .06); color: #fff; }
 .uj-nav-row:hover > svg { color: #c9c6bc; }
-/* Active is a soft wash with a red icon, not a solid red pill: at twenty-plus
-   rows a filled bar dominates the whole column. */
-.uj-nav-row[data-on] { background: rgba(255, 255, 255, .09); color: #fff; }
-.uj-nav-row[data-on] > svg { color: var(--red); }
+.uj-nav-row[data-on], .uj-nav-row[data-here] { background: rgba(255, 255, 255, .09); color: #fff; }
+.uj-nav-row[data-on] > svg, .uj-nav-row[data-here] > svg { color: #ee7b80; }
+.uj-nav-row[data-on]::before, .uj-nav-row[data-here]::before,
+.uj-tree-lnk[data-on]::before, .uj-fly-lnk[data-on]::before { content: ""; position: absolute; left: -10px; top: 6px; bottom: 6px; width: 4px; border-radius: 0 3px 3px 0; background: var(--red); }
+.uj-nav-row[aria-expanded="true"][data-here] { background: rgba(255, 255, 255, .05); }
 .uj-nav-lbl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The "needs you" dot on a nav row (BuildsNav::navAttention). Pushed to the right end
-   of the row so it lands in the same place on every line; on the collapsed rail the label
-   is gone and it sits beside the icon instead. */
-.uj-nav-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex-shrink: 0; margin-left: auto; box-shadow: 0 0 0 3px rgba(214, 35, 43, .22); }
-.uj-fly-lnk .uj-nav-dot, .uj-tree-lnk .uj-nav-dot { width: 6px; height: 6px; box-shadow: 0 0 0 2px rgba(214, 35, 43, .2); }
+:focus-visible.uj-nav-row, .uj-nav-row:focus-visible, .uj-tree-lnk:focus-visible, .uj-fly-lnk:focus-visible { outline: 2px solid #fff; outline-offset: -2px; box-shadow: 0 0 0 4px rgba(214, 35, 43, .55); }
 
+/* Marks. Filled red pill with a number = waiting for you. Amber outline "Due" tag =
+   Knowledge Bank reminder (BuildsNav::navAttention). An amber ring stands for a section or
+   a rail icon that holds such a reminder. Text is also read aloud (sr-only in nav-badge). */
+.uj-nav-wait { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9999px; background: var(--red); color: #fff; font-family: var(--font-mono); font-size: 11px; font-weight: 600; line-height: 1; flex-shrink: 0; margin-left: auto; }
+.uj-nav-due { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9999px; border: 1px solid #b88a3a; color: #ecd6a4; font-size: 11px; font-weight: 600; line-height: 1; flex-shrink: 0; margin-left: auto; white-space: nowrap; }
+.uj-nav-ring { display: block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #d9b25f; flex-shrink: 0; margin-left: auto; box-sizing: border-box; }
+.uj-nav-key { padding: 2px 10px 6px 32px; font-size: 11px; color: var(--sidebar-dim); }
 .uj-nav-chev { flex-shrink: 0; color: var(--sidebar-dim); transition: transform .16s cubic-bezier(.23, 1, .32, 1); }
+.uj-nav-wait + .uj-nav-chev, .uj-nav-ring + .uj-nav-chev, .uj-nav-due + .uj-nav-chev { margin-left: 0; }
+.uj-nav-lbl + .uj-nav-chev, [data-nav-badge] + .uj-nav-chev { margin-left: auto; }
+[data-nav-badge] + .uj-nav-chev { margin-left: 4px; }
 .uj-nav-row[aria-expanded="true"] .uj-nav-chev { transform: rotate(90deg); }
 .uj-nav-pill { font-family: var(--font-mono); font-size: var(--t-micro); font-weight: 600; color: var(--sidebar-dim); background: rgba(255, 255, 255, .08); border-radius: 9999px; padding: 1px 7px; flex-shrink: 0; }
 
 /* ── The two nav bodies ──
-   Both are in the HTML on every page; which one shows is a class on the shell.
-   Collapsing wins over the choice: the listed-down tree has nowhere to open in a
-   64px rail, so the rail always falls back to sections plus the panel. */
-.uj-nav-tree { display: none; }
-.uj-sb-tree .uj-nav-sections { display: none; }
-.uj-sb-tree .uj-nav-tree { display: block; }
-.uj-sb-tree.uj-sb-collapsed .uj-nav-sections { display: block; }
-.uj-sb-tree.uj-sb-collapsed .uj-nav-tree { display: none; }
+   Both are in the HTML on every page; the rail shows only when the sidebar is collapsed. */
+.uj-nav-sections { display: none; }
+.uj-sb-collapsed .uj-nav-sections { display: block; }
+.uj-sb-collapsed .uj-nav-tree { display: none; }
 
 /* The accordion box. A 0fr → 1fr row is the only way to open to a height nobody
    measured, and the chevron beside it already glides (.uj-tree-chev below) — before
@@ -665,9 +692,9 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
 /* No padding here. min-height:0 clamps the content box but not padding, so a closed
    0fr row would still stand 6px tall — five sections' worth of dead space down the
    column. The rows carry their own vertical padding already. */
-.uj-tree-kids-in { min-height: 0; overflow: hidden; }
+.uj-tree-kids-in { min-height: 0; overflow: hidden; margin: 0 -10px; padding: 0 10px; }
 .uj-tree-kids.is-open > .uj-tree-kids-in { padding-bottom: 4px; }
-.uj-tree-lnk { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 10px 5px 32px; border-radius: 7px; font-size: var(--t-sm); font-weight: 500; color: var(--sidebar-text); background: none; border: 0; text-align: left; cursor: pointer; text-decoration: none; opacity: 0; transform: translateY(-2px); }
+.uj-tree-lnk { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 5px 10px 5px 32px; border-radius: 7px; font-size: 13px; font-family: inherit; font-weight: 500; color: var(--sidebar-text); background: none; border: 0; text-align: left; cursor: pointer; text-decoration: none; opacity: 0; transform: translateY(-2px); }
 .uj-tree-kids.is-open > .uj-tree-kids-in > .uj-tree-lnk,
 .uj-tree-kids.is-open > .uj-tree-kids-in > div > .uj-tree-lnk { opacity: 1; transform: none; transition: opacity 110ms var(--ease), transform 110ms var(--ease); }
 /* Every other pill in the app presses down on :active (.kb-chip, .uj-seg). Listed
@@ -675,8 +702,8 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
 .uj-tree-lnk:active, .uj-tree-kids.is-open .uj-tree-lnk:active { transform: scale(.98); transition: transform 140ms ease-out; }
 .uj-tree-lnk > svg { flex-shrink: 0; color: var(--muted-soft); }
 .uj-tree-lnk:hover { background: rgba(255, 255, 255, .06); color: #fff; }
-.uj-tree-lnk[data-on] { background: rgba(255, 255, 255, .09); color: #fff; }
-.uj-tree-lnk[data-on] > svg { color: var(--red); }
+.uj-tree-lnk[data-on], .uj-tree-lnk[data-here] { background: rgba(255, 255, 255, .09); color: #fff; }
+.uj-tree-lnk[data-on] > svg, .uj-tree-lnk[data-here] > svg { color: #ee7b80; }
 .uj-tree-deep { padding-left: 46px; }
 .uj-tree-chev { flex-shrink: 0; margin-left: auto; color: var(--sidebar-dim); transition: transform .16s cubic-bezier(.23, 1, .32, 1); }
 @media (prefers-reduced-motion: reduce) {
@@ -688,8 +715,8 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
     .uj-tree-chev { transition: none; }
 }
 
-.uj-sb-foot { flex-shrink: 0; border-top: 1px solid var(--sidebar-line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.uj-sb-ws { display: flex; align-items: center; gap: 11px; padding: 8px 10px; margin-top: 8px; border-radius: 9px; text-decoration: none; }
+.uj-sb-foot { flex-shrink: 0; border-top: 1px solid var(--sidebar-line); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+.uj-sb-ws { display: flex; align-items: center; gap: 11px; padding: 6px 10px; margin-top: 0; border-radius: 9px; text-decoration: none; }
 .uj-sb-ws:hover { background: rgba(255, 255, 255, .06); }
 
 /* ── Rail (collapsed sidebar, desktop only) ──
@@ -704,16 +731,23 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
     .uj-sb-collapsed .uj-sb-hide { display: none !important; }
     .uj-sb-collapsed .uj-sb-brand { padding: 0; justify-content: center; }
     .uj-sb-collapsed .uj-sb-today { margin: 0 8px 4px; padding: 6px 0; gap: 2px; align-items: center; background: none; border: 0; border-bottom: 1px solid var(--sidebar-line); border-radius: 0; }
-    .uj-sb-collapsed .uj-nav-row { justify-content: center; padding: 9px 0; gap: 0; position: relative; }
-    /* The attention dot has no label to sit after in the rail, so it becomes a badge
-       on the icon's top-right corner, ringed in the sidebar colour instead of the halo. */
-    .uj-sb-collapsed .uj-nav-row > .uj-nav-dot { position: absolute; top: 7px; left: calc(50% + 6px); margin: 0; width: 6px; height: 6px; box-shadow: 0 0 0 2px var(--sidebar); }
-    .uj-sb-collapsed .uj-sb-foot { padding: 10px 8px; }
+    .uj-sb-collapsed .uj-sb-nav { padding: 10px 8px; overflow: visible; overflow-y: auto; }
+    .uj-rail-row { justify-content: center; width: 48px; height: 44px; margin: 0 auto 2px; padding: 0; gap: 0; }
+    .uj-rail-row > .uj-nav-wait, .uj-rail-row > [data-nav-badge] > .uj-nav-wait { position: absolute; top: 2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; margin: 0; box-shadow: 0 0 0 2px var(--sidebar); }
+    .uj-rail-row .uj-nav-ring { position: absolute; top: 6px; right: 6px; margin: 0; box-shadow: 0 0 0 2px var(--sidebar); }
+    .uj-rail-row .uj-nav-due { display: none; }
+    /* Name tip: on hover AND keyboard focus; never while its flyout is open. */
+    .uj-rail-tip { position: absolute; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); background: #000; color: #fff; font-size: 12px; font-weight: 500; padding: 5px 9px; border-radius: 7px; white-space: nowrap; opacity: 0; pointer-events: none; z-index: 95; transition: opacity .1s ease; }
+    .uj-rail-row:hover > .uj-rail-tip, .uj-rail-row:focus-visible > .uj-rail-tip { opacity: 1; }
+    .uj-rail-row[aria-expanded="true"] > .uj-rail-tip { opacity: 0 !important; }
+    .uj-sb-collapsed .uj-sb-foot { padding: 10px 8px; align-items: center; }
+    .uj-sb-collapsed .uj-sb-foot-row { flex-direction: column; }
     .uj-sb-collapsed .uj-sb-ws { justify-content: center; padding: 9px 0; gap: 0; }
-    .uj-sb-collapsed .uj-feedback-btn { justify-content: center; padding: 9px 0 !important; gap: 0 !important; }
+    .uj-sb-collapsed .uj-feedback-btn { justify-content: center; padding: 9px 0 !important; gap: 0 !important; width: 44px; height: 44px; }
     .uj-sb-collapsed .uj-rail-only { display: flex; }
     .uj-sb-collapsed .uj-nav-toggle.uj-hd-ib { display: inline-flex; }
 }
+.uj-rail-row { position: relative; }
 
 /* Rail flyout: hovering a rail icon opens that row in full, with its children.
    position:fixed so it escapes the nav's own overflow; no border, because a dark
@@ -726,16 +760,17 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
    columns so eleven of them (My Work) read as a menu rather than a scroll. Width
    is content-driven and capped, and the column count steps down on a short screen
    so the panel never has to scroll itself. */
-.uj-fly-grid { min-width: 268px; max-width: 460px; padding: 9px; }
+.uj-fly-grid { min-width: 236px; max-width: 260px; padding: 9px; }
 .uj-fly-h { font-size: var(--t-micro); font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: var(--sidebar-dim); padding: 3px 9px 8px; }
-.uj-fly-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 6px; }
-.uj-fly-lnk { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 8px; font-size: var(--t-sm); font-weight: 500; color: var(--sidebar-text); text-decoration: none; min-width: 0; }
+.uj-fly-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.uj-fly-lnk { position: relative; display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 6px 9px; border-radius: 8px; font-size: var(--t-sm); font-weight: 500; color: var(--sidebar-text); text-decoration: none; min-width: 0; }
 .uj-fly-lnk > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uj-fly-lnk > svg { flex-shrink: 0; color: var(--muted-soft); transition: color .14s ease; }
 .uj-fly-lnk:hover { background: rgba(255, 255, 255, .07); color: #fff; }
 .uj-fly-lnk:hover > svg { color: #c9c6bc; }
+.uj-fly-lnk[data-on]::before { left: -9px; }
 .uj-fly-lnk[data-on] { background: rgba(255, 255, 255, .1); color: #fff; }
-.uj-fly-lnk[data-on] > svg { color: var(--red); }
+.uj-fly-lnk[data-on] > svg { color: #ee7b80; }
 /* A group's cell: same row, plus a chevron saying there is a panel behind it. */
 .uj-fly-grp { width: 100%; background: none; border: 0; text-align: left; cursor: pointer; font-family: inherit; }
 .uj-fly-grp > span { flex: 1; }
@@ -745,10 +780,6 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
    at a dimmer weight — same family, one level down. */
 .uj-fly-sub .uj-fly-lnk > svg { color: var(--sidebar-dim); }
 .uj-fly-sub { position: absolute; min-width: 208px; max-width: 250px; padding: 9px; display: flex; flex-direction: column; }
-@media (max-width: 1100px) {
-    .uj-fly-cols { grid-template-columns: minmax(0, 1fr); }
-    .uj-fly-grid { max-width: 260px; }
-}
 
 /* ── Responsive shell ──
    Below 900px the sidebar does not render at all: the bottom dock and its More
@@ -781,62 +812,72 @@ main.uj-main[data-nav-busy] { opacity: .55; transition: opacity .12s ease .09s; 
    screen (attendance's action dock). Zero above the breakpoint, where no dock renders. */
 :root { --uj-dock-h: 0px; }
 @media (max-width: 900px) {
-    :root { --uj-dock-h: calc(61px + env(safe-area-inset-bottom)); }
+    :root { --uj-dock-h: calc(62px + env(safe-area-inset-bottom)); }
     .uj-dock {
         display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
         position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
-        padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
-        background: color-mix(in srgb, var(--card) 88%, transparent);
+        padding: 0 4px env(safe-area-inset-bottom);
+        background: color-mix(in srgb, var(--card) 92%, transparent);
         border-top: 1px solid var(--hairline);
         box-shadow: 0 -1px 14px rgba(31, 30, 26, .06);
     }
     .uj-dock-tab {
+        position: relative;
         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-        min-height: 48px; padding: 4px 2px; border: 0; border-radius: 10px;
+        min-height: 62px; padding: 4px 2px; border: 0; border-radius: 0;
         background: none; font-family: inherit; font-size: var(--t-micro); font-weight: 500;
         color: var(--muted); text-decoration: none; cursor: pointer;
         -webkit-tap-highlight-color: transparent;
     }
-    .uj-dock-tab > span {
-        max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2;
-    }
+    .uj-dock-tab > span:not(.uj-nav-wait) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; }
     .uj-dock-tab > svg { color: var(--muted-soft); }
     .uj-dock-tab:active { background: var(--shelf); }
     .uj-dock-tab[data-on] { color: var(--red); font-weight: 600; }
     .uj-dock-tab[data-on] > svg { color: var(--red); }
+    .uj-dock-more-open .uj-dock-tab[data-on]:not(button) { color: var(--muted); font-weight: inherit; }
+    .uj-dock-more-open .uj-dock-tab[data-on]:not(button) > svg { color: var(--muted-soft); }
+    .uj-dock-more-open .uj-dock-tab[data-on]:not(button)::before { display: none; }
+    .uj-dock-tab[data-on]::before { content: ""; position: absolute; top: 0; left: 22%; right: 22%; height: 3px; border-radius: 0 0 3px 3px; background: var(--red); }
+    .uj-dock-count { position: absolute; top: 6px; left: calc(50% + 6px); min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; margin: 0; }
 
-    /* The More grid: every screen this person can reach, as thumb-sized tiles.
-       Stops at the top of the dock (bottom: var(--uj-dock-h)) so the tab that
-       opened it is still there to close it. z-index 51 — one above the dock,
-       below the drawer and every modal. */
+    /* The More sheet: every page this person can reach, thumb-sized tiles. Stops at the top of
+       the dock so the tab that opened it is still there to close it; the bottom padding keeps
+       the last tile clear of the dock on every phone. */
     .uj-dockmore {
         position: fixed; inset: 0 0 var(--uj-dock-h); z-index: 51;
         overflow-y: auto; -webkit-overflow-scrolling: touch;
         background: var(--canvas);
     }
-    .uj-dockmore-sheet { padding: 14px 14px 20px; }
-    .uj-dockmore-sec {
-        margin: 14px 2px 8px; font-size: var(--t-micro); font-weight: 700;
-        letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
-    }
+    .uj-dockmore-sheet { padding: 14px 14px 28px; }
+    .uj-dockmore-sec { display: flex; align-items: center; gap: 8px; margin: 16px 2px 8px; }
+    .uj-dockmore-sec > h2 { font-size: var(--t-micro); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0; }
     .uj-dockmore-sheet > .uj-dockmore-sec:first-child { margin-top: 2px; }
     .uj-dockmore-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .uj-dockmore-tile {
-        display: flex; align-items: center; gap: 11px; min-height: 62px;
-        padding: 12px 13px; border-radius: 14px;
+        position: relative; display: flex; align-items: center; gap: 10px; min-height: 56px;
+        padding: 10px 12px; border-radius: 14px;
         background: var(--card); border: 1px solid var(--hairline);
         font-size: var(--t-base); font-weight: 500; line-height: 1.25;
         color: var(--ink); text-decoration: none;
         -webkit-tap-highlight-color: transparent;
     }
     .uj-dockmore-tile:active { background: var(--hairline-soft); }
+    .uj-dockmore-lbl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .uj-dockmore-mark { position: absolute; top: -9px; right: 10px; display: flex; }
+    .uj-dockmore-mark .uj-nav-wait, .uj-dockmore-mark .uj-nav-due { margin: 0; }
+    .uj-dockmore-mark .uj-nav-due { background: #fff; color: var(--amber-ink); border-color: #c9a14d; }
+    .uj-dockmore-mark { top: -7px; right: 8px; }
+    .uj-dockmore-tile:has(.uj-nav-due) { flex-wrap: wrap; row-gap: 2px; }
+    .uj-dockmore-mark:has(.uj-nav-due) { position: static; flex: 0 0 100%; padding-left: 44px; }
+    .uj-dockmore-sec .uj-nav-wait { font-family: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; height: 20px; padding: 0 8px; margin-left: 0; }
     .uj-dockmore-ico {
         flex-shrink: 0; width: 34px; height: 34px; border-radius: 10px;
         display: flex; align-items: center; justify-content: center;
         background: var(--shelf); color: var(--muted);
     }
-    .uj-dockmore-tile[data-on] { border-color: var(--red); color: var(--red); font-weight: 600; }
+    .uj-dockmore-tile[data-on] { border: 2px solid var(--red); padding: 9px 11px; color: var(--red); font-weight: 600; }
     .uj-dockmore-tile[data-on] .uj-dockmore-ico { background: var(--red-tint); color: var(--red); }
+    .uj-dockmore-key { margin: 16px 2px 0; font-size: var(--t-sm); color: var(--muted); line-height: 1.45; }
 }
 /* The blur is inline on the element, not here: Lightning CSS (Tailwind v4)
    rewrites a `backdrop-filter` in this file to the -webkit- prefix alone and drops

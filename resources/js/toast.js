@@ -79,11 +79,15 @@ export function registerToast(Alpine) {
         timeout: 2000,
         action: null,
         corner: false,
+        // Optional quiet line under the title: `{ en, ms, link_en, link_ms, url }`. A card
+        // with the line never closes by itself (no countdown bar either): only OK closes it.
+        line: null,
         _timer: null,
 
-        show({ title, body = '', tone = 'success', timeout = 2000, action = null, corner = false }) {
+        show({ title, body = '', tone = 'success', timeout = 2000, action = null, corner = false, line = null }) {
             clearTimeout(this._timer);
-            Object.assign(this, { title, body, tone, timeout, action, corner, open: true });
+            if (line) timeout = 0;
+            Object.assign(this, { title, body, tone, timeout, action, corner, line, open: true });
             this.seq++;
             if (timeout > 0) this._timer = setTimeout(() => this.close(), timeout);
         },
@@ -115,9 +119,11 @@ export function registerToast(Alpine) {
         placeholder: '',
         text: '',
         _resolve: null,
+        _from: null,
 
         ask({ title, body = '', ok = null, match = null, input = false, required = false, placeholder = '', value = '' }) {
             this._resolve?.(input || match !== null ? null : false);
+            this._from = document.activeElement;
             const en = Alpine.store('ui')?.lang !== 'ms';
             Object.assign(this, {
                 title, body, match, input, required, placeholder,
@@ -146,6 +152,19 @@ export function registerToast(Alpine) {
             const resolve = this._resolve;
             this._resolve = null;
             this.open = false;
+            // A dialog that was cancelled gives focus back to the control that opened it.
+            const from = this._from;
+            this._from = null;
+            if (from && from.isConnected && (result === false || result === null)) {
+                setTimeout(() => {
+                    from.focus();
+                    // The opener may sit in a menu that Escape just closed: then focus goes to the button that opened the menu.
+                    if (document.activeElement !== from) {
+                        from.closest('[aria-haspopup], [data-account-actions]')?.querySelector('[aria-haspopup]')?.focus();
+                        from.closest('[x-data]')?.querySelector(':scope > button[aria-haspopup]')?.focus();
+                    }
+                }, 60);
+            }
             resolve?.(this.match !== null ? result !== null && result !== false : result);
         },
 
